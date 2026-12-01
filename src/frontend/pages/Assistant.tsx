@@ -9,9 +9,9 @@ import { Nix, type NixMood } from "../components/Nix";
 import { findMerchant, inferCategory } from "../merchants";
 import { cardLabel, dateLabel, money } from "../format";
 import {
-  actionsGuide, assistantIntent, cancellationProposals, cancellationRequestFor, cancellationTarget, followUpMonth, isSubscriptionForecast, mentionedMonth, parsePurchaseQuestion, parseQuickEntry,
+  actionsGuide, assistantIntent, cancellationProposals, cancellationRequestFor, cancellationTarget, followUpMonth, isSubscriptionForecast, parsePurchaseQuestion, parseQuickEntry,
   proposalFromSimulation, proposalProblem, proposalsFrom, purchaseName, splitAnswer, subscriptionForecastInput,
-  toMutations, visibleAnswer, type Proposal, type ProposedAction,
+  subscriptionForecastMonths, toMutations, visibleAnswer, type Proposal, type ProposedAction,
 } from "../assistantActions";
 import { describeSimulation, financialSummary, forecastSubscription, simulatePurchase, type PurchaseSimulation } from "../purchase";
 import type { FinanceCommands, Page } from "../types";
@@ -190,16 +190,27 @@ export default function Assistant({ data, commands, showNotice }: Props) {
       }
       setBusy(true);
       try {
-        const forecastMonth = monthReply ?? mentionedMonth(text, today).month ?? month;
-        const current = data.month === forecastMonth ? data : await commands.dashboard(forecastMonth);
-        const forecast = forecastSubscription(current, price.amount, price.cadence);
+        const requestedMonths = monthReply ? [monthReply] : subscriptionForecastMonths(priceReply ? latestQuestion ?? text : text, today);
+        const forecastMonths = requestedMonths.length ? requestedMonths : [month];
+        if (forecastMonths.length > 3) {
+          reply("Para comparar os cenários, refaça a pergunta com até três meses e o valor da assinatura.", { subscriptionPrice: price });
+          return;
+        }
+        const forecasts = await Promise.all(forecastMonths.map(async (forecastMonth) => {
+          const current = data.month === forecastMonth ? data : await commands.dashboard(forecastMonth);
+          return forecastSubscription(current, price.amount, price.cadence);
+        }));
+        const [forecast] = forecasts;
         const frequency = forecast.cadence === "monthly" ? "por mês" : "por ano";
-        const first = `${shortMonth(forecast.firstMonth)}: ${money(forecast.firstSurplus)} de sobra prevista.`;
-        const next = `${shortMonth(forecast.nextMonth)}: ${money(forecast.nextSurplus)} de sobra estimada.`;
-        const goal = forecast.monthlyGoal > 0
-          ? `\n\nDepois de reservar ${money(forecast.monthlyGoal)} para sua meta mensal, o saldo seria ${money(forecast.firstSurplus - forecast.monthlyGoal)} em ${shortMonth(forecast.firstMonth)} e ${money(forecast.nextSurplus - forecast.monthlyGoal)} em ${shortMonth(forecast.nextMonth)}.`
-          : "";
-        reply(`Se a primeira cobrança for em ${shortMonth(forecastMonth)}, a assinatura de ${money(forecast.amount)} ${frequency} custaria ${money(forecast.yearlyCost)} em 12 meses.\n\n${first}\n${next}${goal}`, { subscriptionPrice: price });
+        const scenarios = forecasts.map((scenario) => {
+          const first = `Início em ${shortMonth(scenario.firstMonth)} · ${money(scenario.firstSurplus)} de sobra prevista.`;
+          const next = `${shortMonth(scenario.nextMonth)}: ${money(scenario.nextSurplus)} de sobra estimada.`;
+          const goal = scenario.monthlyGoal > 0
+            ? `\nDepois de reservar ${money(scenario.monthlyGoal)} para sua meta mensal, o saldo seria ${money(scenario.firstSurplus - scenario.monthlyGoal)} em ${shortMonth(scenario.firstMonth)} e ${money(scenario.nextSurplus - scenario.monthlyGoal)} em ${shortMonth(scenario.nextMonth)}.`
+            : "";
+          return `${first}\n${next}${goal}`;
+        });
+        reply(`A assinatura de ${money(forecast.amount)} ${frequency} custaria ${money(forecast.yearlyCost)} em 12 meses.\n\n${scenarios.join("\n\n")}`, { subscriptionPrice: price });
       } catch {
         reply("Não consegui carregar seu orçamento para simular a assinatura. Tente de novo.", { failed: true });
       } finally {

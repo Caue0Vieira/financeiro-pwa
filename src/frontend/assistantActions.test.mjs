@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  assistantIntent, cancellationProposals, cancellationRequestFor, cancellationTarget, followUpMonth, isSubscriptionForecast, mentionedMonth, subscriptionForecastInput,
+  assistantIntent, cancellationProposals, cancellationRequestFor, cancellationTarget, followUpMonth, isSubscriptionForecast, mentionedMonth, subscriptionForecastInput, subscriptionForecastMonths,
   parseMoney, parsePurchaseQuestion, parseQuickEntry, proposalFromSimulation, proposalProblem, proposalsFrom, purchaseName,
   splitAnswer, toMutations, visibleAnswer,
 } from "./assistantActions.ts";
@@ -29,11 +29,29 @@ test("asking about a hypothetical subscription never counts as requesting a reco
   assert.equal(assistantIntent("Pode cancelar a assinatura do Claude?"), "cancel");
   assert.equal(assistantIntent("Pode cancelar Claude? Só quero saber como funciona."), "question");
   assert.equal(assistantIntent("Cancelar Claude? É só uma dúvida."), "question");
+  for (const qualifier of ["É só pra eu entender.", "Só queria confirmar se é possível.", "Como funciona?", "Apenas para saber."])
+    assert.equal(cancellationRequestFor(`Pode cancelar Claude? ${qualifier}`, today), undefined);
+  assert.equal(cancellationRequestFor("Pode cancelar Claude?", today).message, "Pode cancelar Claude?");
   assert.equal(mentionedMonth("Quanto sobraria se eu assinasse Claude por R$ 800 em dezembro?", today).month, "2026-12");
   assert.equal(mentionedMonth("Em dezembro, quanto sobraria se eu assinasse Claude por R$ 800?", today).month, "2026-12");
   assert.equal(mentionedMonth("Se eu assinar em dezembro de 2027 por R$ 800, quanto sobra?", today).month, "2027-12");
   assert.equal(mentionedMonth("Se eu assinar no próximo mês por R$ 800, quanto sobra?", today).month, "2026-12");
   assert.equal(assistantIntent("Pode cadastrar a Assinatura Teste de R$ 49,90?"), "create");
+});
+
+test("a subscription forecast compares each requested start month across the turn of the year", async () => {
+  const question = "Quanto sobra se eu assinar Claude por R$ 800 em dezembro ou janeiro?";
+  const startMonths = subscriptionForecastMonths(question, today);
+  assert.deepEqual(startMonths, ["2026-12", "2027-01"]);
+  assert.deepEqual(subscriptionForecastMonths("Em dezembro e em janeiro de 2027?", today), startMonths);
+  assert.deepEqual(subscriptionForecastMonths("No próximo mês ou em março?", today), ["2026-12", "2027-03"]);
+  const service = createDemoService();
+  const price = subscriptionForecastInput(question);
+  const scenarios = await Promise.all(startMonths.map(async (month) =>
+    forecastSubscription(await service.dashboard(month), price.amount, price.cadence)));
+  assert.deepEqual(scenarios.map(({ firstMonth, nextMonth }) => [firstMonth, nextMonth]), [
+    ["2026-12", "2027-01"], ["2027-01", "2027-02"],
+  ]);
 });
 
 test("subscription forecast shows the remainder and twelve-month cost without changing the budget", async () => {
@@ -129,6 +147,11 @@ test("purchase questions become simulations", () => {
   assert.equal(parsePurchaseQuestion("Posso comprar uma TV em 12x de R$ 89,90?", cards).total, 107880);
   assert.equal(parsePurchaseQuestion("Posso comprar uma TV por R$ 89,90 a parcela em 12x?", cards).total, 107880);
   assert.equal(parsePurchaseQuestion("Posso comprar uma TV por R$ 1.078,80 em 12x?", cards).total, 107880);
+  for (const wording of ["em 12 parcelas a R$ 89,90", "por R$ 89,90 por mês em 12x", "por R$ 89,90 ao mês em 12 vezes", "em 12 vezes de R$ 89,90"]) {
+    const purchase = parsePurchaseQuestion(`Posso comprar uma TV ${wording}?`, cards);
+    assert.equal(purchase.count, 12);
+    assert.equal(purchase.total, 107880);
+  }
 });
 
 test("item names come from the question", () => {

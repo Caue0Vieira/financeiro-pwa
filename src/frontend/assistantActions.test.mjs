@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  assistantIntent, cancellationProposals, isSubscriptionForecast, subscriptionForecastInput,
+  assistantIntent, cancellationProposals, cancellationRequestFor, cancellationTarget, followUpMonth, isSubscriptionForecast, subscriptionForecastInput,
   parseMoney, parsePurchaseQuestion, parseQuickEntry, proposalFromSimulation, proposalProblem, proposalsFrom, purchaseName,
   splitAnswer, toMutations, visibleAnswer,
 } from "./assistantActions.ts";
@@ -56,6 +56,42 @@ test("confirming a named test subscription ends the real recurrence, including w
   for (const action of toMutations(proposal.action, today)) await service.mutate(action);
   assert.deepEqual(cancellationProposals(request, await service.expenseRecurrences(month)), []);
   assert.ok(!(await service.dashboard("2026-12")).upcoming.some(({ description }) => description === "Assinatura Teste"));
+});
+
+test("a month-only reply keeps the Claude cancellation request and matches its price and merchant alias", () => {
+  const request = "remova a assinatura do claude de 800";
+  const cancellation = cancellationRequestFor("em dezembro", today, undefined, request);
+  assert.deepEqual(cancellation, { message: request, month: "2026-12" });
+  assert.deepEqual(cancellationRequestFor(`${request} em dezembro`, today), cancellation);
+  assert.equal(cancellationRequestFor("em dezembro", today, undefined, "Quanto sobraria se eu assinasse por R$ 49,90?"), undefined);
+  assert.equal(followUpMonth("E em janeiro?", today), "2027-01");
+  assert.deepEqual(cancellationTarget("Remova a assinatura do Claude de 800 reais."), { name: "claude", amount: 80000 });
+
+  const rule = { id: "max", description: "ANTHROPIC · Claude Max", amount: -80000, startMonth: "2026-12" };
+  const [proposal, ...others] = cancellationProposals(cancellation.message, [
+    rule, { ...rule, id: "pro", description: "Claude Pro", amount: -9900 },
+    { ...rule, id: "claudeville", description: "Claudeville" },
+  ], { month: cancellation.month, merchantName: (label) => /\b(?:claude|anthropic)\b/i.test(label) ? "Claude" : undefined });
+  assert.equal(others.length, 0);
+  assert.deepEqual(toMutations(proposal.action, today), [{ type: "endRecurrence", id: "max", endMonth: "2026-12" }]);
+  assert.equal(cancellationProposals("Cancelar Claude Pro de 800", [rule]).length, 0);
+});
+
+test("the Nix can propose a detected subscription or a planned manual expense and protects confirmed charges", async () => {
+  const service = createDemoService();
+  const item = { date: "2026-12-05", description: "Claude Max", amount: -80000, kind: "expense", category: "Contas", status: "planned" };
+  await service.mutate({ type: "saveEntry", entry: item });
+  const planned = await service.search({ status: "planned", text: "Claude" });
+  const detected = { key: "anthropic claude", name: "Anthropic Claude Max", amount: 80000, cadence: "monthly", status: "confirmed" };
+  const proposals = cancellationProposals("Cancelar Claude de R$ 800", [], { planned, detected: [detected] });
+  assert.deepEqual(proposals.map(({ action }) => action.type), ["removePlanned", "cancelDetected"]);
+  const [mutation] = toMutations(proposals[0].action, today);
+  await service.mutate(mutation);
+  assert.equal((await service.search({ status: "planned", text: "Claude" })).length, 0);
+  await service.mutate({ type: "saveEntry", entry: { ...item, status: "confirmed" } });
+  const [confirmed] = await service.search({ status: "confirmed", text: "Claude" });
+  assert.equal(cancellationProposals("Cancelar Claude de 800", [], { planned: [confirmed] }).length, 0);
+  await assert.rejects(service.mutate({ ...mutation, id: confirmed.id }), /não está mais disponível/);
 });
 
 test("money in the ways people type it", () => {

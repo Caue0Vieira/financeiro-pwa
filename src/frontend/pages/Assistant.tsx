@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { Account, Card, Dashboard } from "../../contracts";
-import { todayInSaoPaulo } from "../../date";
+import { addDays, shiftMonth, todayInSaoPaulo } from "../../date";
 import MoneyField from "../components/MoneyField";
 import { Field } from "../components/Field";
 import { Select } from "../components/Select";
 import { Icon, PageHeading, type IconName } from "../components/common";
 import { Nix, type NixMood } from "../components/Nix";
 import { findMerchant, inferCategory } from "../merchants";
-import { cardLabel, money } from "../format";
+import { cardLabel, dateLabel, money } from "../format";
 import {
-  actionsGuide, assistantIntent, cancellationProposals, isSubscriptionForecast, parsePurchaseQuestion, parseQuickEntry,
+  actionsGuide, assistantIntent, cancellationProposals, cancellationRequestFor, cancellationTarget, followUpMonth, isSubscriptionForecast, parsePurchaseQuestion, parseQuickEntry,
   proposalFromSimulation, proposalProblem, proposalsFrom, purchaseName, splitAnswer, subscriptionForecastInput,
   toMutations, visibleAnswer, type Proposal, type ProposedAction,
 } from "../assistantActions";
@@ -29,6 +29,8 @@ interface ChatMessage {
   /** Card and item, for an explicit request to register the simulated purchase. */
   purchase?: { cardId?: string; name: string };
   proposals?: Proposal[];
+  cancellationRequest?: string;
+  subscriptionPrice?: NonNullable<ReturnType<typeof subscriptionForecastInput>>;
   awaitingSubscriptionPrice?: boolean;
   failed?: boolean;
 }
@@ -66,8 +68,14 @@ function saveMessages(messages: ChatMessage[]) {
 
 type Props = {
   data: Dashboard;
-  commands: Pick<FinanceCommands, "assistant" | "dashboard" | "expenseRecurrences" | "mutate" | "refresh">;
+  commands: Pick<FinanceCommands, "assistant" | "dashboard" | "expenseRecurrences" | "search" | "subscriptions" | "mutate" | "refresh">;
   showNotice: (message: string, kind?: "success" | "error") => void;
+};
+
+const cancellationLabel = {
+  endRecurrence: { button: "Encerrar recorrência", done: "Encerramento salvo no app" },
+  cancelDetected: { button: "Marcar como cancelada", done: "Assinatura marcada como cancelada no app" },
+  removePlanned: { button: "Remover lançamento previsto", done: "Lançamento previsto removido" },
 };
 
 export default function Assistant({ data, commands, showNotice }: Props) {
@@ -116,21 +124,54 @@ export default function Assistant({ data, commands, showNotice }: Props) {
     const month = today.slice(0, 7);
     const intent = assistantIntent(text);
     const previous = messages.at(-1);
+    const latestQuestion = messages.findLast((message) => message.role === "user" && !followUpMonth(message.content, today))?.content;
+    const monthReply = followUpMonth(text, today);
+    const cancellation = cancellationRequestFor(text, today, previous?.cancellationRequest, latestQuestion);
     const userMessage = { id: crypto.randomUUID(), role: "user" as const, content: text };
     const reply = (content: string, details: Partial<ChatMessage> = {}) =>
       setMessages((list) => [...list, userMessage, { id: crypto.randomUUID(), role: "assistant", content, ...details }]);
 
-    if (intent === "cancel") {
+    if (cancellation) {
+      const { message: cancelRequest, month: requestedMonth } = cancellation;
+      if (monthReply && previous?.proposals?.length) {
+        update(previous.id, (message) => ({
+          ...message,
+          proposals: message.proposals?.map((proposal) => proposal.status === "pending" ? { ...proposal, status: "discarded" } : proposal),
+        }));
+      }
+      const effectiveMonth = requestedMonth ?? month;
+      const target = cancellationTarget(cancelRequest);
+      if (!target.name || effectiveMonth < month) {
+        reply(!target.name ? "Qual assinatura você quer encerrar? Pode informar o nome do serviço e o valor." : "Informe o mês atual ou um mês futuro para encerrar a recorrência.", { cancellationRequest: cancelRequest });
+        return;
+      }
       setBusy(true);
       try {
-        const proposals = cancellationProposals(text, await commands.expenseRecurrences(month));
+        const [rules, planned, detected] = await Promise.allSettled([
+          commands.expenseRecurrences(effectiveMonth),
+          commands.search({
+            status: "planned", from: `${effectiveMonth}-01`,
+            ...(requestedMonth && { to: addDays(`${shiftMonth(effectiveMonth, 1)}-01`, -1) }),
+            ...(target.amount && { min: target.amount, max: target.amount }),
+          }),
+          effectiveMonth === month && commands.subscriptions ? commands.subscriptions.list() : Promise.resolve([]),
+        ]);
+        const proposals = cancellationProposals(cancelRequest, rules.status === "fulfilled" ? rules.value : [], {
+          month: effectiveMonth,
+          planned: planned.status === "fulfilled" ? planned.value : [],
+          detected: detected.status === "fulfilled" ? detected.value : [],
+          merchantName: (name) => findMerchant(name)?.name,
+        });
         if (!proposals.length) {
-          reply("Não encontrei uma recorrência ativa com esse nome. Escreva “cancelar” seguido do nome que aparece em Contas. Para uma cobrança detectada pelo extrato, use a tela Assinaturas.");
+          const failed = [rules, planned, detected].some((result) => result.status === "rejected");
+          reply(failed ? "Não consegui consultar todos os registros. Tente de novo."
+            : `Não encontrei “${target.name}”${target.amount ? ` por ${money(target.amount)}` : ""}${requestedMonth ? ` em ${shortMonth(effectiveMonth)}` : ""}. Confira o nome e o valor em Contas ou Assinaturas.`,
+          { failed, cancellationRequest: cancelRequest });
         } else {
-          reply(proposals.length === 1 ? "Confirme abaixo para encerrar a recorrência no app." : "Encontrei mais de uma recorrência. Confira o nome e o valor antes de confirmar.", { proposals });
+          reply(proposals.length === 1 ? "Confira o registro abaixo e confirme a alteração no app." : "Encontrei mais de um registro. Confira o nome, o tipo e o valor antes de confirmar.", { proposals, cancellationRequest: cancelRequest });
         }
       } catch {
-        reply("Não consegui consultar suas recorrências. Tente de novo.", { failed: true });
+        reply("Não consegui consultar seus registros. Tente de novo.", { failed: true, cancellationRequest: cancelRequest });
       } finally {
         setBusy(false);
       }
@@ -138,15 +179,17 @@ export default function Assistant({ data, commands, showNotice }: Props) {
     }
 
     const priceReply = previous?.awaitingSubscriptionPrice && /^(?:(?:é|custa|seria)\s+)?(?:r\$\s*)?\d/i.test(text);
-    if (priceReply || isSubscriptionForecast(text)) {
-      const price = subscriptionForecastInput(text, Boolean(priceReply));
+    const previousPrice = monthReply ? previous?.subscriptionPrice ?? (latestQuestion && isSubscriptionForecast(latestQuestion) ? subscriptionForecastInput(latestQuestion) : undefined) : undefined;
+    if (priceReply || previousPrice || isSubscriptionForecast(text)) {
+      const price = previousPrice ?? subscriptionForecastInput(text, Boolean(priceReply));
       if (!price) {
         reply("Qual é o valor da assinatura? Pode responder, por exemplo, “R$ 49,90 por mês” ou “R$ 499 por ano”.", { awaitingSubscriptionPrice: true });
         return;
       }
       setBusy(true);
       try {
-        const current = data.month === month ? data : await commands.dashboard(month);
+        const forecastMonth = monthReply ?? month;
+        const current = data.month === forecastMonth ? data : await commands.dashboard(forecastMonth);
         const forecast = forecastSubscription(current, price.amount, price.cadence);
         const frequency = forecast.cadence === "monthly" ? "por mês" : "por ano";
         const first = `${shortMonth(forecast.firstMonth)}: ${money(forecast.firstSurplus)} de sobra prevista.`;
@@ -154,7 +197,7 @@ export default function Assistant({ data, commands, showNotice }: Props) {
         const goal = forecast.monthlyGoal > 0
           ? `\n\nDepois de reservar ${money(forecast.monthlyGoal)} para sua meta mensal, o saldo seria ${money(forecast.firstSurplus - forecast.monthlyGoal)} em ${shortMonth(forecast.firstMonth)} e ${money(forecast.nextSurplus - forecast.monthlyGoal)} em ${shortMonth(forecast.nextMonth)}.`
           : "";
-        reply(`Se a primeira cobrança for neste mês, a assinatura de ${money(forecast.amount)} ${frequency} custaria ${money(forecast.yearlyCost)} em 12 meses.\n\n${first}\n${next}${goal}`);
+        reply(`Se a primeira cobrança for em ${shortMonth(forecastMonth)}, a assinatura de ${money(forecast.amount)} ${frequency} custaria ${money(forecast.yearlyCost)} em 12 meses.\n\n${first}\n${next}${goal}`, { subscriptionPrice: price });
       } catch {
         reply("Não consegui carregar seu orçamento para simular a assinatura. Tente de novo.", { failed: true });
       } finally {
@@ -163,6 +206,10 @@ export default function Assistant({ data, commands, showNotice }: Props) {
       return;
     }
 
+    if (monthReply) {
+      reply(`O que você quer consultar ou simular em ${shortMonth(monthReply)}?`);
+      return;
+    }
     if (intent === "create" && previous?.simulation && /^(?:cadastr[ae]|anot[ae]|registr[ae]|lanc[aeç])\s+(?:(?:essa|esta|a)\s+)?compra[.!]?$/i.test(text)) {
       const proposal = proposalFromSimulation(previous.simulation, previous.purchase?.cardId, previous.purchase?.name ?? "Compra", today);
       reply("Confira os dados e toque em Cadastrar.", { proposals: [proposal] });
@@ -187,7 +234,7 @@ export default function Assistant({ data, commands, showNotice }: Props) {
     }
     const purchase = intent === "create" ? null : parsePurchaseQuestion(text, cards);
     const simulation = purchase ? simulatePurchase(data, { ...purchase, today }) : undefined;
-    const lastSimulation = [...messages].reverse().find((m) => m.simulation)?.simulation;
+    const lastSimulation = previous?.simulation;
     const context = [
       actionsGuide(today, cards),
       financialSummary(data),
@@ -235,17 +282,27 @@ export default function Assistant({ data, commands, showNotice }: Props) {
   async function confirm(messageId: string, proposal: Proposal) {
     if (saving || proposalProblem(proposal.action)) return;
     setSaving(proposal.id);
-    const ending = proposal.action.type === "endRecurrence";
+    const action = proposal.action;
+    const change = action.type === "endRecurrence" || action.type === "cancelDetected" || action.type === "removePlanned"
+      ? cancellationLabel[action.type] : undefined;
     try {
-      for (const action of toMutations(proposal.action, todayInSaoPaulo(), cards)) await commands.mutate(action);
+      const today = todayInSaoPaulo();
+      if (action.type === "cancelDetected") {
+        if (!commands.subscriptions) throw new Error("A lista de assinaturas não está disponível.");
+        await commands.subscriptions.decide(action.key, "cancelled");
+      } else {
+        if (action.type === "endRecurrence" && action.effectiveMonth && action.effectiveMonth < today.slice(0, 7))
+          throw new Error("O mês deste pedido já passou. Peça o encerramento novamente.");
+        for (const mutation of toMutations(action, today, cards)) await commands.mutate(mutation);
+      }
       update(messageId, (m) => ({
         ...m,
         proposals: m.proposals?.map((p) => (p.id === proposal.id ? { ...p, status: "saved" } : p)),
       }));
-      showNotice(ending ? "Recorrência encerrada no app." : "Cadastrado.");
+      showNotice(change ? `${change.done}.` : "Cadastrado.");
       await commands.refresh().catch(() => undefined);
     } catch (failure) {
-      showNotice(failure instanceof Error ? failure.message : ending ? "Não foi possível encerrar a recorrência." : "Não foi possível cadastrar.", "error");
+      showNotice(failure instanceof Error ? failure.message : change ? "Não foi possível salvar a alteração." : "Não foi possível cadastrar.", "error");
     } finally {
       setSaving("");
     }
@@ -449,7 +506,8 @@ const proposalTitle: Record<string, string> = {
 
 function proposalIcon(action: ProposedAction): IconName {
   if (action.type === "installments") return "card";
-  if (action.type === "recurring" || action.type === "endRecurrence") return "repeat";
+  if (action.type === "recurring") return "repeat";
+  if (action.type === "endRecurrence" || action.type === "cancelDetected" || action.type === "removePlanned") return "close";
   return action.flow === "income" ? "arrowDown" : "receipt";
 }
 
@@ -471,26 +529,35 @@ function ProposalCard({
   onDiscard: () => void;
 }) {
   const { action, status } = proposal;
-  if (action.type === "endRecurrence") {
+  if (action.type === "endRecurrence" || action.type === "cancelDetected" || action.type === "removePlanned") {
+    const label = cancellationLabel[action.type];
     if (status !== "pending") {
       return (
         <p className={`assistant-card assistant-proposal-done ${status}`}>
           <Icon name={status === "saved" ? "check" : "close"} size={16} />
-          {status === "saved" ? "Recorrência encerrada no app" : "Pedido descartado"} · {action.description}
+          {status === "saved" ? label.done : "Pedido descartado"} · {action.description}
         </p>
       );
     }
+    const info = action.type === "endRecurrence"
+      ? `${money(action.amount)}/mês · recorrência desde ${shortMonth(action.startMonth)}`
+      : action.type === "removePlanned" ? `${money(action.amount)} · previsto para ${dateLabel(action.date)}`
+      : `${money(action.amount)}/${action.cadence === "monthly" ? "mês" : "ano"} · detectada no extrato`;
+    const explanation = action.type === "endRecurrence"
+      ? `A recorrência para a partir de ${action.effectiveMonth ? shortMonth(action.effectiveMonth) : "hoje"}. Cobranças já registradas ficam no histórico.`
+      : action.type === "removePlanned" ? "Este lançamento previsto será retirado de Contas."
+      : "A assinatura sai do total no app. O cancelamento no serviço é feito com o fornecedor.";
     return (
-      <section className="assistant-card assistant-proposal" aria-label={`Encerrar ${action.description}`}>
+      <section className="assistant-card assistant-proposal" aria-label={`${label.button} · ${action.description}`}>
         <header>
           <Icon name="repeat" size={17} />
           <strong>{action.description}</strong>
-          <small>{money(action.amount)}/mês · início em {shortMonth(action.startMonth)}</small>
+          <small>{info}</small>
         </header>
-        <p>O encerramento vale a partir deste mês no app. Cobranças já registradas ficam no histórico.</p>
+        <p>{explanation}</p>
         <div className="assistant-proposal-actions">
           <button type="button" className="button secondary" onClick={onDiscard} disabled={saving}>Descartar</button>
-          <button type="button" className="button" onClick={onConfirm} disabled={saving}>{saving ? "Encerrando…" : "Encerrar recorrência"}</button>
+          <button type="button" className="button" onClick={onConfirm} disabled={saving}>{saving ? "Salvando…" : label.button}</button>
         </div>
       </section>
     );

@@ -281,11 +281,14 @@ export function createSupabaseService(
       url: link.get(row.path) ?? "", thumbnailUrl: row.thumb_path ? link.get(row.thumb_path) : undefined,
     }));
   };
-  const removeReceiptFiles = async (column: "id" | "transaction_id", value: string) => {
+  const receiptPaths = async (column: "id" | "transaction_id", value: string) => {
     const { data, error } = await db.from("receipts").select("path, thumb_path").eq(column, value);
     // Without the receipts migration there is nothing to remove.
-    if (error || !data?.length) return;
-    await db.storage.from("receipts").remove(data.flatMap((row) => [row.path, ...(row.thumb_path ? [row.thumb_path] : [])]));
+    return error ? [] : (data ?? []).flatMap((row) => [row.path, ...(row.thumb_path ? [row.thumb_path] : [])]);
+  };
+  const removeReceiptFiles = async (column: "id" | "transaction_id", value: string) => {
+    const paths = await receiptPaths(column, value);
+    if (paths.length) await db.storage.from("receipts").remove(paths);
   };
   const receipts: Receipts = {
     async list(entryId) {
@@ -424,6 +427,7 @@ export function createSupabaseService(
       let query = db.from("transactions").select("*").neq("status", "review")
         .order("occurred_on", { ascending: false }).order("id", { ascending: false }).limit(limit);
       const text = filterText(filters.text ?? "");
+      if (filters.status) query = query.eq("status", filters.status);
       if (text) query = query.or(`description.ilike."*${text}*",category.ilike."*${text}*"`);
       // The value range applies to the amount whatever its sign (expenses are negative).
       if (filters.min || filters.max) {
@@ -503,6 +507,16 @@ export function createSupabaseService(
           break;
         }
         case "deleteEntry":
+          if (action.plannedExpenseOnly) {
+            const paths = await receiptPaths("transaction_id", action.id);
+            const { data, error } = await db.from("transactions").delete().eq("id", action.id)
+              .eq("status", "planned").eq("source", "manual").eq("kind", "expense")
+              .is("recurring_rule_id", null).is("installment_count", null).select("id").maybeSingle();
+            fail(error);
+            if (!data) throw new Error("O lançamento previsto não está mais disponível.");
+            if (paths.length) await db.storage.from("receipts").remove(paths);
+            break;
+          }
           // The rows go with the entry (on delete cascade); the files in storage are removed here.
           await removeReceiptFiles("transaction_id", action.id);
           await remove("transactions", action.id);

@@ -1,4 +1,4 @@
-import type { Account, Action, Card, Dashboard, Recurrence } from "../contracts.ts";
+import type { Account, Action, Card, Dashboard, DetectedSubscription, Entry, Recurrence } from "../contracts.ts";
 import { addDays, dateInMonth, invoiceMonthOf, shiftMonth } from "../date.ts";
 import { chargeInvoiceMonth } from "../recurring.ts";
 import type { PaymentMode, PurchaseInput, PurchaseSimulation } from "./purchase.ts";
@@ -11,8 +11,13 @@ import type { PaymentMode, PurchaseInput, PurchaseSimulation } from "./purchase.
 
 export type Flow = "income" | "expense";
 
+export type CancellationAction =
+  | { type: "endRecurrence"; ruleId: string; description: string; amount: number; startMonth: string; effectiveMonth?: string }
+  | { type: "cancelDetected"; key: string; description: string; amount: number; cadence: DetectedSubscription["cadence"] }
+  | { type: "removePlanned"; entryId: string; description: string; amount: number; date: string };
+
 export type ProposedAction =
-  | { type: "endRecurrence"; ruleId: string; description: string; amount: number; startMonth: string }
+  | CancellationAction
   | { type: "once"; flow: Flow; description: string; amount: number; date: string; category: string }
   | {
       type: "installments";
@@ -57,24 +62,81 @@ export function assistantIntent(message: string) {
   return "question";
 }
 
-/** Matches the full name of a local rule, so two similarly named charges require a choice. */
-export function cancellationProposals(message: string, rules: readonly Recurrence[]): Proposal[] {
-  const normalize = (value: string) => fold(value).replace(/[^a-z0-9]+/g, " ").trim();
-  const words = ` ${normalize(message)} `;
-  return rules.filter((rule) => {
-    const name = normalize(rule.description);
-    return name && words.includes(` ${name} `);
-  }).map((rule) => ({
-    id: crypto.randomUUID(), status: "pending",
-    action: { type: "endRecurrence", ruleId: rule.id, description: rule.description, amount: Math.abs(rule.amount), startMonth: rule.startMonth },
-  }));
-}
-
 export function isSubscriptionForecast(message: string) {
   return assistantIntent(message) === "forecast" && /\b(assinatura[s]?|assin[aeo]\w*|mensalidade[s]?|por mes|ao mes|mensal|mensais|todo mes)\b/.test(fold(message));
 }
 
 const numberPattern = String.raw`(\d{1,3}(?:\.\d{3})+|\d+)(?:[,.]\d{1,2})?(?:\s*(?:mil|k))?`;
+const cancellationPrice = new RegExp(String.raw`(?:\b(?:de|por|no valor de)\s+(?:r\$\s*)?|r\$\s*)(${numberPattern})(?:\s+(?:reais|por mes|mensais))*(?=\s*[.!?]*$)`);
+const nameWords = (value: string) => fold(value).replace(/[^a-z0-9]+/g, " ").trim();
+const containsName = (text: string, name: string) => Boolean(name) && ` ${text} `.includes(` ${name} `);
+
+export function cancellationTarget(message: string) {
+  const words = fold(message).replace(/\s+(?:que eu|por favor|pra mim|para mim)\b.*$/, "");
+  const amount = parseMoney(words.match(cancellationPrice)?.[1]);
+  const name = nameWords(words.replace(cancellationPrice, " "))
+    .replace(/^.*?\b(?:cancel\w*|remov\w*|exclu\w*|encerr\w*|apaga\w*|deleta\w*|tira\w*)\s*/, "")
+    .replace(/^(?:(?:a|o|minha|meu|essa|esse|esta|este|assinatura|mensalidade|conta|plano|cobranca|d[aeo])(?: |$))+/, "")
+    .trim();
+  return { name, amount };
+}
+
+export function cancellationProposals(
+  message: string, rules: readonly Recurrence[],
+  options: { month?: string; detected?: readonly DetectedSubscription[]; planned?: readonly Entry[]; merchantName?: (name: string) => string | undefined } = {},
+): Proposal[] {
+  const { name, amount } = cancellationTarget(message);
+  if (!name) return [];
+  const requestedMerchant = options.merchantName?.(name);
+  const matches = (description: string, value: number) => {
+    if (amount !== undefined && amount !== Math.abs(value)) return false;
+    const label = nameWords(description).replace(/^(?:assinatura|mensalidade|plano) (?:d[aeo] )?/, "");
+    if (containsName(label, name)) return true;
+    return Boolean(requestedMerchant && !name.includes(" ") && options.merchantName?.(description) === requestedMerchant);
+  };
+  const actions: CancellationAction[] = [
+    ...rules.filter((rule) => matches(rule.description, rule.amount)).map((rule): CancellationAction => ({
+      type: "endRecurrence", ruleId: rule.id, description: rule.description, amount: Math.abs(rule.amount),
+      startMonth: rule.startMonth, effectiveMonth: options.month,
+    })),
+    ...(options.planned ?? []).filter((item) => item.status === "planned" && item.source === "manual" &&
+      item.kind === "expense" && !item.recurrenceId && !item.installmentCount && matches(item.description, item.amount))
+      .map((item): CancellationAction => ({
+        type: "removePlanned", entryId: item.id, description: item.description, amount: Math.abs(item.amount), date: item.date,
+      })),
+    ...(options.detected ?? []).filter((item) => (item.status === "confirmed" || item.status === "suggested") &&
+      matches(item.name, item.amount)).map((item): CancellationAction => ({
+      type: "cancelDetected", key: item.key, description: item.name, amount: item.amount, cadence: item.cadence,
+    })),
+  ];
+  return actions.map((action) => ({ id: crypto.randomUUID(), status: "pending", action }));
+}
+
+const monthNames = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+
+export function followUpMonth(message: string, today: string) {
+  const words = fold(message).trim().replace(/[.!?]+$/, "").replace(/^e\s+/, "");
+  const current = today.slice(0, 7);
+  if (/^(?:no )?(?:mes que vem|proximo mes)$/.test(words)) return shiftMonth(current, 1);
+  if (/^(?:neste|nesse|este) mes$/.test(words)) return current;
+  const match = words.match(/^(?:(?:em|para|a partir de)\s+)?([a-z]+)(?:\s+(?:de\s+)?(\d{4}))?$/);
+  const index = match ? monthNames.indexOf(match[1]) : -1;
+  if (index < 0 || !match) return undefined;
+  const year = match[2] ?? String(Number(today.slice(0, 4)) + Number(index + 1 < Number(today.slice(5, 7))));
+  return `${year}-${String(index + 1).padStart(2, "0")}`;
+}
+
+export function cancellationRequestFor(message: string, today: string, previousRequest?: string, latestQuestion?: string) {
+  const monthReply = followUpMonth(message, today);
+  if (monthReply) {
+    const request = previousRequest ?? (latestQuestion && assistantIntent(latestQuestion) === "cancel" ? latestQuestion : undefined);
+    if (request) return { message: request, month: monthReply };
+  }
+  if (assistantIntent(message) !== "cancel") return undefined;
+  const suffix = message.match(/\s+(?:(?:em|para|a partir de)\s+\p{L}+(?:\s+(?:de\s+)?\d{4})?|(?:no\s+)?mês que vem)[.!?]*$/iu);
+  const month = suffix ? followUpMonth(suffix[0], today) : undefined;
+  return { message: month && suffix ? message.slice(0, suffix.index) : message, month };
+}
 
 export function subscriptionForecastInput(message: string, awaitingPrice = false) {
   const words = fold(message);
@@ -278,6 +340,7 @@ export function proposalFromSimulation(sim: PurchaseSimulation, cardId: string |
 /** Why the proposal can't be saved yet; empty when it can. */
 export function proposalProblem(action: ProposedAction) {
   if (action.type === "endRecurrence") return action.ruleId ? "" : "Recorrência não encontrada.";
+  if (action.type === "removePlanned" || action.type === "cancelDetected") return "";
   if (!action.description.trim()) return "Informe uma descrição.";
   if (action.type === "entry" && !/^\d{4}-\d{2}-\d{2}$/.test(action.date)) return "Informe a data.";
   const amount = action.type === "installments" ? action.total : action.amount;
@@ -294,7 +357,11 @@ export function proposalProblem(action: ProposedAction) {
 export function toMutations(action: ProposedAction, today: string, cards: readonly Card[] = []): Action[] {
   switch (action.type) {
     case "endRecurrence":
-      return [{ type: "endRecurrence", id: action.ruleId, endMonth: today.slice(0, 7) }];
+      return [{ type: "endRecurrence", id: action.ruleId, endMonth: action.effectiveMonth ?? today.slice(0, 7) }];
+    case "removePlanned":
+      return [{ type: "deleteEntry", id: action.entryId, plannedExpenseOnly: true }];
+    case "cancelDetected":
+      return [];
     case "entry": {
       const cardId = action.payWith.startsWith("card:") ? action.payWith.slice(5) : undefined;
       const accountId = action.payWith.startsWith("account:") ? action.payWith.slice(8) : undefined;

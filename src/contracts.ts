@@ -98,6 +98,7 @@ export interface SpendingAnalysis {
 export interface EntrySearch {
   /** Description, category or tag. */
   text?: string;
+  status?: EntryStatus;
   /** Value range in cents, whatever the sign. */
   min?: number;
   max?: number;
@@ -173,7 +174,7 @@ export interface CategoryBudget { category: string; amount: number }
 
 export type Action =
   | { type: 'saveEntry'; entry: Omit<Entry, 'id' | 'source'> & { id?: string } }
-  | { type: 'deleteEntry'; id: string }
+  | { type: 'deleteEntry'; id: string; plannedExpenseOnly?: boolean }
   | { type: 'saveAccount'; account: Omit<Account, 'id'> & { id?: string } }
   | { type: 'saveCard'; card: Pick<Card, 'name' | 'dueDay' | 'closingDay'> & { id?: string; bank?: string; design?: string | null } }
   | { type: 'archiveCard'; id: string }

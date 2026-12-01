@@ -303,6 +303,10 @@ export function createDemoService(): FinanceService {
           return;
         }
         case 'deleteEntry':
+          if (action.plannedExpenseOnly && !entries.some((item) => item.id === action.id && item.status === 'planned' &&
+            item.source === 'manual' && item.kind === 'expense' && !item.recurrenceId && !item.installmentCount)) {
+            throw new Error('O lançamento previsto não está mais disponível.');
+          }
           if (allocations.some((item) => item.paymentId === action.id)) throw new Error('O pagamento está vinculado a uma fatura.');
           remove(entries, action.id);
           receiptFiles.get(action.id)?.forEach(releaseReceipt);

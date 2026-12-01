@@ -21,9 +21,10 @@ export function normalizeTags(input: readonly string[] | string): string[] {
 
 /** Whether any filter is set (otherwise there is nothing to search). */
 export const hasFilters = (filters: EntrySearch) =>
-  Boolean(filters.text?.trim() || filters.min || filters.max || filters.from || filters.to || filters.source || filters.category?.trim() || filters.tag);
+  Boolean(filters.text?.trim() || filters.status || filters.min || filters.max || filters.from || filters.to || filters.source || filters.category?.trim() || filters.tag);
 
 export function matchesSearch(entry: Entry, filters: EntrySearch) {
+  if (filters.status && entry.status !== filters.status) return false;
   const text = fold(filters.text ?? '');
   if (text && !fold(`${entry.description} ${entry.category} ${(entry.tags ?? []).join(' ')}`).includes(text)) return false;
   const value = Math.abs(entry.amount);

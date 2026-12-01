@@ -9,7 +9,7 @@ import { Nix, type NixMood } from "../components/Nix";
 import { findMerchant, inferCategory } from "../merchants";
 import { cardLabel, dateLabel, money } from "../format";
 import {
-  actionsGuide, assistantIntent, cancellationProposals, cancellationRequestFor, cancellationTarget, followUpMonth, isSubscriptionForecast, parsePurchaseQuestion, parseQuickEntry,
+  actionsGuide, assistantIntent, cancellationProposals, cancellationRequestFor, cancellationTarget, followUpMonth, isSubscriptionForecast, mentionedMonth, parsePurchaseQuestion, parseQuickEntry,
   proposalFromSimulation, proposalProblem, proposalsFrom, purchaseName, splitAnswer, subscriptionForecastInput,
   toMutations, visibleAnswer, type Proposal, type ProposedAction,
 } from "../assistantActions";
@@ -17,7 +17,7 @@ import { describeSimulation, financialSummary, forecastSubscription, simulatePur
 import type { FinanceCommands, Page } from "../types";
 import "./assistant.css";
 
-const storageKey = "financeiro-assistente";
+const legacyStorageKey = "financeiro-assistente";
 const keptMessages = 30;
 const sentHistory = 6;
 
@@ -49,8 +49,9 @@ const shortMonth = (month: string) =>
     .replace(".", "")}/${month.slice(2, 4)}`;
 const months = (n: number | null) => (n === null ? "sem previsão" : n === 1 ? "1 mês" : `${n} meses`);
 
-function loadMessages(): ChatMessage[] {
+function loadMessages(storageKey: string): ChatMessage[] {
   try {
+    localStorage.removeItem(legacyStorageKey);
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
     return Array.isArray(saved) ? saved.filter((m) => m && typeof m.content === "string" && m.id).slice(-keptMessages) : [];
   } catch {
@@ -58,7 +59,7 @@ function loadMessages(): ChatMessage[] {
   }
 }
 
-function saveMessages(messages: ChatMessage[]) {
+function saveMessages(storageKey: string, messages: ChatMessage[]) {
   try {
     localStorage.setItem(storageKey, JSON.stringify(messages.slice(-keptMessages)));
   } catch {
@@ -68,7 +69,7 @@ function saveMessages(messages: ChatMessage[]) {
 
 type Props = {
   data: Dashboard;
-  commands: Pick<FinanceCommands, "assistant" | "dashboard" | "expenseRecurrences" | "search" | "subscriptions" | "mutate" | "refresh">;
+  commands: Pick<FinanceCommands, "assistantHistoryScope" | "assistant" | "dashboard" | "expenseRecurrences" | "search" | "subscriptions" | "mutate" | "refresh">;
   showNotice: (message: string, kind?: "success" | "error") => void;
 };
 
@@ -80,7 +81,8 @@ const cancellationLabel = {
 
 export default function Assistant({ data, commands, showNotice }: Props) {
   const cards = data.cards.filter((card) => !card.archived);
-  const [messages, setMessages] = useState<ChatMessage[]>(loadMessages);
+  const storageKey = `${legacyStorageKey}:${commands.assistantHistoryScope}`;
+  const [messages, setMessages] = useState<ChatMessage[]>(() => loadMessages(storageKey));
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState("");
@@ -109,9 +111,9 @@ export default function Assistant({ data, commands, showNotice }: Props) {
   }, []);
 
   useEffect(() => {
-    if (!busy) saveMessages(messages);
+    if (!busy) saveMessages(storageKey, messages);
     end.current?.scrollIntoView({ block: "end" });
-  }, [messages, busy]);
+  }, [messages, busy, storageKey]);
 
   const update = (id: string, change: (message: ChatMessage) => ChatMessage) =>
     setMessages((list) => list.map((message) => (message.id === id ? change(message) : message)));
@@ -188,7 +190,7 @@ export default function Assistant({ data, commands, showNotice }: Props) {
       }
       setBusy(true);
       try {
-        const forecastMonth = monthReply ?? month;
+        const forecastMonth = monthReply ?? mentionedMonth(text, today).month ?? month;
         const current = data.month === forecastMonth ? data : await commands.dashboard(forecastMonth);
         const forecast = forecastSubscription(current, price.amount, price.cadence);
         const frequency = forecast.cadence === "monthly" ? "por mês" : "por ano";
@@ -293,7 +295,7 @@ export default function Assistant({ data, commands, showNotice }: Props) {
       } else {
         if (action.type === "endRecurrence" && action.effectiveMonth && action.effectiveMonth < today.slice(0, 7))
           throw new Error("O mês deste pedido já passou. Peça o encerramento novamente.");
-        for (const mutation of toMutations(action, today, cards)) await commands.mutate(mutation);
+        for (const mutation of toMutations(action, today, cards, proposal.id)) await commands.mutate(mutation);
       }
       update(messageId, (m) => ({
         ...m,
@@ -310,7 +312,7 @@ export default function Assistant({ data, commands, showNotice }: Props) {
 
   function clear() {
     setMessages([]);
-    saveMessages([]);
+    saveMessages(storageKey, []);
   }
 
   return (

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  assistantIntent, cancellationProposals, cancellationRequestFor, cancellationTarget, followUpMonth, isSubscriptionForecast, subscriptionForecastInput,
+  assistantIntent, cancellationProposals, cancellationRequestFor, cancellationTarget, followUpMonth, isSubscriptionForecast, mentionedMonth, subscriptionForecastInput,
   parseMoney, parsePurchaseQuestion, parseQuickEntry, proposalFromSimulation, proposalProblem, proposalsFrom, purchaseName,
   splitAnswer, toMutations, visibleAnswer,
 } from "./assistantActions.ts";
@@ -24,6 +24,10 @@ test("asking about a hypothetical subscription never counts as requesting a reco
   assert.deepEqual(subscriptionForecastInput("499/ano", true), { amount: 49900, cadence: "annual" });
   assert.equal(assistantIntent("E se eu cancelar a Assinatura Teste?"), "forecast");
   assert.equal(assistantIntent("Não quero cancelar a Assinatura Teste"), "question");
+  for (const question of ["Qual assinatura eu cancelei?", "Como cancelar Claude no site?", "Se a gente cancelar Claude, o que acontece?"])
+    assert.equal(assistantIntent(question), "question");
+  assert.equal(assistantIntent("Pode cancelar a assinatura do Claude?"), "cancel");
+  assert.equal(mentionedMonth("Quanto sobraria se eu assinasse Claude por R$ 800 em dezembro?", today).month, "2026-12");
   assert.equal(assistantIntent("Pode cadastrar a Assinatura Teste de R$ 49,90?"), "create");
 });
 
@@ -116,6 +120,8 @@ test("purchase questions become simulations", () => {
   assert.equal(parsePurchaseQuestion("vou assumir parcela de R$ 400 em 10x no inter", cards).cardId, "inter");
   assert.equal(parsePurchaseQuestion("como estou este mês?", cards), null);
   assert.equal(parsePurchaseQuestion("vou receber 1500 de freela", cards), null);
+  assert.equal(parsePurchaseQuestion("Posso comprar uma TV em 12x por R$ 89,90 cada?", cards).total, 107880);
+  assert.equal(parsePurchaseQuestion("Posso comprar uma TV por R$ 1.078,80 em 12x?", cards).total, 107880);
 });
 
 test("item names come from the question", () => {
@@ -176,10 +182,23 @@ test("confirmed proposals become the same mutations the screens send", () => {
     type: "addInstallments", cardId: "nu", description: "TV", category: "Compras", total: 400000, count: 10, firstMonth: "2026-12",
   }]);
   assert.equal(toMutations(gym, today)[0].recurrence.amount, -12000);
-  const boleto = toMutations({ type: "installments", description: "Moto", total: 100000, count: 3, payWith: "account", cardId: "", firstMonth: "2026-12", category: "Compras" }, today);
-  assert.deepEqual(boleto.map(({ entry }) => [entry.date, entry.description, entry.amount]), [
+  const [boleto] = toMutations({ type: "installments", description: "Moto", total: 100000, count: 3, payWith: "account", cardId: "", firstMonth: "2026-12", category: "Compras" }, today);
+  assert.equal(boleto.type, "savePlannedInstallments");
+  assert.deepEqual(boleto.entries.map((entry) => [entry.date, entry.description, entry.amount]), [
     ["2026-12-21", "Moto (1/3)", -33334], ["2027-01-21", "Moto (2/3)", -33333], ["2027-02-21", "Moto (3/3)", -33333],
   ]);
+});
+
+test("retrying a boleto proposal writes the same batch without duplicating installments", async () => {
+  const service = createDemoService();
+  const id = crypto.randomUUID();
+  const action = { type: "installments", description: "Boleto de teste", total: 10000, count: 3, payWith: "account", cardId: "", firstMonth: "2026-12", category: "Compras" };
+  const [initial] = toMutations(action, today, [], id);
+  const [retry] = toMutations(action, today, [], id);
+  assert.deepEqual(initial, retry);
+  await service.mutate(initial);
+  await service.mutate(retry);
+  assert.equal((await service.search({ status: "planned", text: "Boleto de teste" })).length, 3);
 });
 
 test("a simulation can be recorded as it was simulated", () => {

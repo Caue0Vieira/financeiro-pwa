@@ -24,25 +24,30 @@ export default function App() {
   const [error, setError] = useState('');
   const [welcomeSeen, setWelcomeSeen] = useState(() => localStorage.getItem('finance-welcome-seen') === 'yes');
   const request = useRef(0);
+  const sessionOwner = useRef<string | undefined>(undefined);
   const service = demo ?? (session ? backend : null);
+  const accountScope = demo ? 'demo' : session?.id ?? 'signed-out';
 
   useEffect(() => {
     if (!backend) return;
     let active = true;
     let eventReceived = false;
-    const unsubscribe = backend.onSessionChange((next) => {
-      eventReceived = true;
-      if (!next) {
+    const receiveSession = (next: Session | null) => {
+      if (sessionOwner.current !== next?.id) {
         request.current++;
+        sessionOwner.current = next?.id;
         setData(null);
       }
       setSession(next);
       setReady(true);
+    };
+    const unsubscribe = backend.onSessionChange((next) => {
+      eventReceived = true;
+      receiveSession(next);
     });
     void backend.session().then((next) => {
       if (active && !eventReceived) {
-        setSession(next);
-        setReady(true);
+        receiveSession(next);
       }
     }).catch(() => {
       if (active && !eventReceived) setReady(true);
@@ -64,7 +69,7 @@ export default function App() {
       if (request.current === id) setError('Não foi possível carregar o painel. Tente novamente em instantes.');
       throw failure;
     }
-  }, [service, month]);
+  }, [service, month, accountScope]);
 
   useEffect(() => {
     void refresh().catch(() => {});
@@ -125,6 +130,7 @@ export default function App() {
     );
   }
   const commands: FinanceCommands = {
+    assistantHistoryScope: accountScope,
     history: service.history,
     entries: service.entries,
     search: service.search,
@@ -148,6 +154,7 @@ export default function App() {
     <>
       {error && <div role="alert" className="connection-notice">{error}</div>}
       <FinanceApp
+        key={commands.assistantHistoryScope}
         data={data}
         selectedMonth={month}
         onMonth={(next) => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(next)) setMonth(next); }}

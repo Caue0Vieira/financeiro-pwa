@@ -28,6 +28,19 @@ const card=(await db.query("insert into public.cards(name,closing_day,due_day) v
 await db.query("select public.add_installments($1,'Compra','Casa',-10000,3,'2026-01-01')",[card]);
 const installments=(await db.query("select amount_cents from public.transactions order by installment_number")).rows.map(r=>Number(r.amount_cents));
 assert.deepEqual(installments,[-3334,-3333,-3333]);
+const plannedBatch = `
+  insert into public.transactions(id, occurred_on, description, amount_cents, category, kind, status, source)
+  values ('00000000-0000-4000-8000-000000000100', '2026-01-21', 'Boleto 1/2', -200, 'Contas', 'expense', 'planned', 'manual'),
+         ('00000000-0000-4000-8000-000000000101', '2026-02-21', 'Boleto 2/2', $1, 'Contas', 'expense', 'planned', 'manual')
+  on conflict (id) do nothing
+`;
+const plannedCount = async () => (await db.query("select count(*)::int as n from public.transactions where description like 'Boleto %'")).rows[0].n;
+await assert.rejects(() => db.query(plannedBatch, [0]));
+assert.equal(await plannedCount(), 0);
+await db.query(plannedBatch, [-200]);
+await db.query(plannedBatch, [-200]);
+assert.equal(await plannedCount(), 2);
+await db.query("delete from public.transactions where description like 'Boleto %'");
 const dueCard=(await db.query("insert into public.cards(name,closing_day,due_day) values ('Último dia',10,31) returning id")).rows[0].id;
 await db.query("select public.add_installments($1,'Parcelas','Casa',-10000,3,'2026-01-01')",[dueCard]);
 const dates=(await db.query("select occurred_on::text as day,invoice_month::text as month from public.transactions where card_id=$1 order by installment_number",[dueCard])).rows;

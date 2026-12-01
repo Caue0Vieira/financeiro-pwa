@@ -204,7 +204,7 @@ export function createDemoService(): FinanceService {
   const lastMonth = () => shiftMonth(currentMonth(), -1);
 
   return {
-    async session() { return { email: 'demo@example.test' }; },
+    async session() { return { id: 'demo', email: 'demo@example.test' }; },
     onSessionChange() { return () => {}; },
     async signIn() {},
     async signOut() {
@@ -399,6 +399,12 @@ export function createDemoService(): FinanceService {
           target.saved += action.amount;
           return;
         }
+        case 'savePlannedInstallments':
+          for (const item of action.entries) {
+            if (entries.some(({ id }) => id === item.id)) continue;
+            entries.push({ ...item, kind: 'expense', source: 'manual', status: 'planned' });
+          }
+          return;
         case 'addInstallments': {
           const card = cards.find((item) => item.id === action.cardId);
           if (!card) throw new Error('Escolha um cartão.');

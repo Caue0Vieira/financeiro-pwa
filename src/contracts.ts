@@ -80,7 +80,7 @@ export interface Invoice {
 }
 export interface Coverage { month: string; from: string; to: string }
 export interface Profile { name: string; avatarUrl?: string }
-export interface Session { email: string }
+export interface Session { id: string; email: string }
 export interface SavingsTarget { id: string; name: string; amount: number; saved: number }
 export interface Valuation { date: string; value: number }
 export type AnalysisPeriod = 'week' | 'month' | 'year';
@@ -183,6 +183,7 @@ export type Action =
   | { type: 'saveRecurrence'; recurrence: Omit<Recurrence, 'id'> & { id?: string }; effectiveMonth?: string }
   | { type: 'endRecurrence'; id: string; endMonth: string }
   | { type: 'addInstallments'; cardId: string; description: string; category: string; total: number; count: number; firstMonth: string }
+  | { type: 'savePlannedInstallments'; entries: Pick<Entry, 'id' | 'date' | 'description' | 'amount' | 'category'>[] }
   | { type: 'saveGoal'; month: string; amount: number }
   | { type: 'saveBudget'; month: string; amount: number }
   | { type: 'saveTarget'; target: Pick<SavingsTarget, 'name' | 'amount'> & { id?: string } }

@@ -119,7 +119,7 @@ export function createSupabaseService(
   const session = async (): Promise<Session | null> => {
     const { data, error } = await db.auth.getSession();
     fail(error);
-    return data.session?.user.email ? { email: data.session.user.email } : null;
+    return data.session?.user.email ? { id: data.session.user.id, email: data.session.user.email } : null;
   };
   /** Calls the Worker's /api with the session token; the Pluggy secrets stay on the server. */
   const api = async <T>(path: string, method = "POST", body?: unknown): Promise<T> => {
@@ -334,7 +334,7 @@ export function createSupabaseService(
     receipts,
     onSessionChange(listener) {
       const { data } = db.auth.onAuthStateChange((_event, s) =>
-        listener(s?.user.email ? { email: s.user.email } : null),
+        listener(s?.user.email ? { id: s.user.id, email: s.user.email } : null),
       );
       return () => data.subscription.unsubscribe();
     },
@@ -592,6 +592,15 @@ export function createSupabaseService(
           fail(error);
           break;
         }
+        case "savePlannedInstallments": {
+          // One statement is atomic. Stable IDs make retries safe even if the response was lost.
+          const { error } = await db.from("transactions").upsert(action.entries.map((entry) => ({
+            id: entry.id, occurred_on: entry.date, description: entry.description, amount_cents: entry.amount,
+            category: entry.category, kind: "expense", status: "planned", source: "manual",
+          })), { onConflict: "id", ignoreDuplicates: true });
+          fail(error);
+          break;
+        }
         case "addInstallments": {
           const { error } = await db.rpc("add_installments", {
             p_card: action.cardId,
@@ -842,29 +851,28 @@ export function createSupabaseService(
         ...entries.filter((e) => e.cardId && e.id.startsWith("recurrence:") && e.invoiceMonth === period),
         ...earlierCardCharges,
       ];
-      const invoiceList = cards.map((c: any) => {
+      const invoiceList = cards.flatMap((c: any) => {
         const i = invoices.find((x: any) => x.card_id === c.id);
-        const total = -sum(
-          invoiceEntries.filter(
-            (e) => e.cardId === c.id && ["expense", "refund"].includes(e.kind),
-          ),
+        const charges = invoiceEntries.filter(
+          (e) => e.cardId === c.id && ["expense", "refund"].includes(e.kind),
         );
         const paid = i
           ? payments
               .filter((p: any) => p.invoice_id === i.id)
               .reduce((a: number, p: any) => a + Number(p.amount_cents), 0)
           : 0;
+        if (c.archived === true && charges.length === 0 && paid === 0) return [];
         const override = dateOverrides.find((x) => x.card_id === c.id);
-        return {
+        return [{
           cardId: c.id,
           month,
           ...invoiceDates(month, c.closing_day ?? null, c.due_day ?? null, {
             closingDate: override?.closing_on,
             dueDate: override?.due_on,
           }),
-          total,
+          total: -sum(charges),
           paid,
-        };
+        }];
       });
       const received = sum(income.filter((e) => e.status === "confirmed")),
         expectedIncome = sum(income),

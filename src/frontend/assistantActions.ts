@@ -57,7 +57,7 @@ export function assistantIntent(message: string) {
   const words = fold(message);
   if (/\b(se eu|e se|assinasse|comprasse|cancelasse|cancelaria|contratasse|hipotetic\w*|simul\w*|previsao|proje[cç]\w*|estim\w*|quanto|sobraria|caberia|vale a pena|cabe no|posso (?:gastar|comprar|assinar))\b/.test(words)) return "forecast";
   if (/\bnao\s+(?:(?:quero|precisa|deve|vou)\s+)?(?:cancele?|cancelar|apague|apagar|remova|remover|exclua|excluir|encerre|encerrar|cadastre|cadastrar|registre|registrar|lance|lancar|anote|anotar)\b/.test(words)) return "question";
-  if (/\b(cancel\w*|remov\w*|exclu\w*|encerr\w*|apaga\w*|deleta\w*|tira\w*)\b/.test(words)) return "cancel";
+  if (/^(?:por favor[, ]+)?(?:(?:eu\s+)?(?:quero|preciso|gostaria de|pode|poderia|voce pode|voce poderia|da para)\s+)?(?:cancela|cancele|cancelar|remove|remova|remover|exclui|exclua|excluir|encerra|encerre|encerrar|apaga|apague|apagar|deleta|delete|deletar|tira|tire|tirar)\b/.test(words.trim())) return "cancel";
   if (/\b(cadastr[ae]|cadastrar|anot[ae]|anotar|registr[ae]|registrar|lanc[ae]|lancar|adicion[ae]|adicionar)\b/.test(words)) return "create";
   return "question";
 }
@@ -126,6 +126,12 @@ export function followUpMonth(message: string, today: string) {
   return `${year}-${String(index + 1).padStart(2, "0")}`;
 }
 
+export function mentionedMonth(message: string, today: string) {
+  const suffix = message.match(/\b(?:(?:em|para|a partir de)\s+\p{L}+(?:\s+(?:de\s+)?\d{4})?|(?:no\s+)?(?:mês que vem|próximo mês))(?=[.!?]*$)/iu);
+  const month = suffix ? followUpMonth(suffix[0], today) : undefined;
+  return { month, message: month && suffix ? message.slice(0, suffix.index).trimEnd() : message };
+}
+
 export function cancellationRequestFor(message: string, today: string, previousRequest?: string, latestQuestion?: string) {
   const monthReply = followUpMonth(message, today);
   if (monthReply) {
@@ -133,9 +139,7 @@ export function cancellationRequestFor(message: string, today: string, previousR
     if (request) return { message: request, month: monthReply };
   }
   if (assistantIntent(message) !== "cancel") return undefined;
-  const suffix = message.match(/\s+(?:(?:em|para|a partir de)\s+\p{L}+(?:\s+(?:de\s+)?\d{4})?|(?:no\s+)?mês que vem)[.!?]*$/iu);
-  const month = suffix ? followUpMonth(suffix[0], today) : undefined;
-  return { message: month && suffix ? message.slice(0, suffix.index) : message, month };
+  return mentionedMonth(message.trim(), today);
 }
 
 export function subscriptionForecastInput(message: string, awaitingPrice = false) {
@@ -190,7 +194,8 @@ export function parsePurchaseQuestion(text: string, cards: readonly Card[]): Pur
   const countMatch = folded.match(/(\d{1,2})\s*(?:x|vezes|parcelas)\b/);
   const count = countMatch ? Number(countMatch[1]) : 1;
   const rest = countMatch ? folded.replace(countMatch[0], " ") : folded;
-  const perInstallment = rest.match(/parcelas?\s+de\s+((?:r\$\s*)?[\d.,]+\s*(?:mil|k)?)/);
+  const perInstallment = rest.match(/parcelas?\s+de\s+((?:r\$\s*)?[\d.,]+\s*(?:mil|k)?)/)
+    ?? (count > 1 ? rest.match(new RegExp(String.raw`((?:r\$\s*)?${numberPattern})\s+(?:cada\b|por parcela\b)`)) : null);
   const amounts = [...rest.matchAll(/(r\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?)\s*(mil|k)?\b/g)]
     .map((match) => ({ cents: parseMoney(match[0]) ?? 0, explicit: Boolean(match[1] || match[3]) }))
     .filter(({ cents }) => cents >= 1000);
@@ -354,7 +359,7 @@ export function proposalProblem(action: ProposedAction) {
 }
 
 /** The app actions that record a confirmed proposal (same shapes the screens send). */
-export function toMutations(action: ProposedAction, today: string, cards: readonly Card[] = []): Action[] {
+export function toMutations(action: ProposedAction, today: string, cards: readonly Card[] = [], proposalId?: string): Action[] {
   switch (action.type) {
     case "endRecurrence":
       return [{ type: "endRecurrence", id: action.ruleId, endMonth: action.effectiveMonth ?? today.slice(0, 7) }];
@@ -406,15 +411,14 @@ export function toMutations(action: ProposedAction, today: string, cards: readon
       const base = Math.floor(action.total / action.count);
       const remainder = action.total - base * action.count;
       const day = Number(today.slice(8, 10));
-      return Array.from({ length: action.count }, (_, index) => ({
-        type: "saveEntry" as const,
-        entry: {
+      const batchId = proposalId ?? crypto.randomUUID();
+      return [{ type: "savePlannedInstallments", entries: Array.from({ length: action.count }, (_, index) => ({
+          id: batchId.slice(0, -2) + index.toString(16).padStart(2, "0"),
           date: dateInMonth(shiftMonth(action.firstMonth, index), day),
           description: `${action.description.trim()} (${index + 1}/${action.count})`,
           amount: -(base + (index < remainder ? 1 : 0)),
-          kind: "expense" as const, status: "planned" as const, category: action.category,
-        },
-      }));
+          category: action.category,
+      })) }];
     }
   }
 }

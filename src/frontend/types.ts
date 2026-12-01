@@ -40,4 +40,4 @@ export type OpenEditor = (modal: EditModal) => void;
 export type FinanceCommands = Pick<
   FinanceService,
   "history" | "entries" | "search" | "tags" | "expenseRecurrences" | "mutate" | "confirmImport" | "saveProfile" | "changePassword" | "dashboard" | "analysis" | "bankConnections" | "assistant" | "push" | "summaries" | "subscriptions" | "receipts"
-> & { refresh: () => Promise<void> };
+> & { refresh: () => Promise<void>; assistantHistoryScope: string };

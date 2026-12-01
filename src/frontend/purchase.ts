@@ -182,6 +182,20 @@ export function simulatePurchase(data: Dashboard, input: PurchaseInput): Purchas
   };
 }
 
+export function forecastSubscription(data: Dashboard, amount: number, cadence: "monthly" | "annual") {
+  const nextMonth = shiftMonth(data.month, 1);
+  const next = baselineOf(data).project(nextMonth).surplus;
+  return {
+    amount, cadence,
+    firstMonth: data.month,
+    firstSurplus: data.projectedSurplus - amount,
+    nextMonth,
+    nextSurplus: next - (cadence === "monthly" ? amount : 0),
+    yearlyCost: cadence === "monthly" ? amount * 12 : amount,
+    monthlyGoal: data.goal,
+  };
+}
+
 const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const brl = (cents: number) => currency.format((cents || 0) / 100);
 const percent = (share: number) => `${Math.round(share * 1000) / 10}%`.replace(".", ",");

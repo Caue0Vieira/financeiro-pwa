@@ -1,4 +1,4 @@
-import type { Account, Action, Card, Dashboard } from "../contracts.ts";
+import type { Account, Action, Card, Dashboard, Recurrence } from "../contracts.ts";
 import { addDays, dateInMonth, invoiceMonthOf, shiftMonth } from "../date.ts";
 import { chargeInvoiceMonth } from "../recurring.ts";
 import type { PaymentMode, PurchaseInput, PurchaseSimulation } from "./purchase.ts";
@@ -12,6 +12,7 @@ import type { PaymentMode, PurchaseInput, PurchaseSimulation } from "./purchase.
 export type Flow = "income" | "expense";
 
 export type ProposedAction =
+  | { type: "endRecurrence"; ruleId: string; description: string; amount: number; startMonth: string }
   | { type: "once"; flow: Flow; description: string; amount: number; date: string; category: string }
   | {
       type: "installments";
@@ -46,6 +47,46 @@ export interface Proposal {
 const fold = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const maxCents = 100_000_000_00;
 const maxActions = 3;
+
+export function assistantIntent(message: string) {
+  const words = fold(message);
+  if (/\b(se eu|e se|assinasse|comprasse|cancelasse|cancelaria|contratasse|hipotetic\w*|simul\w*|previsao|proje[cç]\w*|estim\w*|quanto|sobraria|caberia|vale a pena|cabe no|posso (?:gastar|comprar|assinar))\b/.test(words)) return "forecast";
+  if (/\bnao\s+(?:(?:quero|precisa|deve|vou)\s+)?(?:cancele?|cancelar|apague|apagar|remova|remover|exclua|excluir|encerre|encerrar|cadastre|cadastrar|registre|registrar|lance|lancar|anote|anotar)\b/.test(words)) return "question";
+  if (/\b(cancel\w*|remov\w*|exclu\w*|encerr\w*|apaga\w*|deleta\w*|tira\w*)\b/.test(words)) return "cancel";
+  if (/\b(cadastr[ae]|cadastrar|anot[ae]|anotar|registr[ae]|registrar|lanc[ae]|lancar|adicion[ae]|adicionar)\b/.test(words)) return "create";
+  return "question";
+}
+
+/** Matches the full name of a local rule, so two similarly named charges require a choice. */
+export function cancellationProposals(message: string, rules: readonly Recurrence[]): Proposal[] {
+  const normalize = (value: string) => fold(value).replace(/[^a-z0-9]+/g, " ").trim();
+  const words = ` ${normalize(message)} `;
+  return rules.filter((rule) => {
+    const name = normalize(rule.description);
+    return name && words.includes(` ${name} `);
+  }).map((rule) => ({
+    id: crypto.randomUUID(), status: "pending",
+    action: { type: "endRecurrence", ruleId: rule.id, description: rule.description, amount: Math.abs(rule.amount), startMonth: rule.startMonth },
+  }));
+}
+
+export function isSubscriptionForecast(message: string) {
+  return assistantIntent(message) === "forecast" && /\b(assinatura[s]?|assin[aeo]\w*|mensalidade[s]?|por mes|ao mes|mensal|mensais|todo mes)\b/.test(fold(message));
+}
+
+const numberPattern = String.raw`(\d{1,3}(?:\.\d{3})+|\d+)(?:[,.]\d{1,2})?(?:\s*(?:mil|k))?`;
+
+export function subscriptionForecastInput(message: string, awaitingPrice = false) {
+  const words = fold(message);
+  const cadence = /\b(anua(?:l|is)|por ano|ao ano|todo ano)\b|\/\s*ano\b/.test(words) ? "annual" : "monthly";
+  const stated = words.match(new RegExp(String.raw`r\$\s*${numberPattern}\b`))
+    ?? words.match(new RegExp(String.raw`\b${numberPattern}\s*(?:reais\b|/\s*(?:mes|ano)\b|\s+(?:(?:por|ao|todo)\s+(?:mes|ano)|mensa(?:l|is)|anua(?:l|is))\b)`))
+    ?? words.match(new RegExp(String.raw`\b(?:de|por|custa|custasse)\s+${numberPattern}\b(?![.,]\d|\s+(?:dias?|semanas?|m[eê]s(?:es)?|anos?|parcelas?|vezes)\b)`))
+    ?? (awaitingPrice ? words.match(new RegExp(String.raw`^(?:(?:e|custa|seria)\s+)?${numberPattern}\s*[.!]?$`)) : null);
+  if (!stated) return null;
+  const amount = parseMoney(stated[0]);
+  return amount && amount <= maxCents ? { amount, cadence } as const : null;
+}
 
 /** "R$ 4.000,00", "4000", "1.500,5", "4 mil", "4k", or a number in reais from the AI → cents. */
 export function parseMoney(value: unknown): number | undefined {
@@ -236,6 +277,7 @@ export function proposalFromSimulation(sim: PurchaseSimulation, cardId: string |
 
 /** Why the proposal can't be saved yet; empty when it can. */
 export function proposalProblem(action: ProposedAction) {
+  if (action.type === "endRecurrence") return action.ruleId ? "" : "Recorrência não encontrada.";
   if (!action.description.trim()) return "Informe uma descrição.";
   if (action.type === "entry" && !/^\d{4}-\d{2}-\d{2}$/.test(action.date)) return "Informe a data.";
   const amount = action.type === "installments" ? action.total : action.amount;
@@ -251,6 +293,8 @@ export function proposalProblem(action: ProposedAction) {
 /** The app actions that record a confirmed proposal (same shapes the screens send). */
 export function toMutations(action: ProposedAction, today: string, cards: readonly Card[] = []): Action[] {
   switch (action.type) {
+    case "endRecurrence":
+      return [{ type: "endRecurrence", id: action.ruleId, endMonth: today.slice(0, 7) }];
     case "entry": {
       const cardId = action.payWith.startsWith("card:") ? action.payWith.slice(5) : undefined;
       const accountId = action.payWith.startsWith("account:") ? action.payWith.slice(8) : undefined;
@@ -397,6 +441,8 @@ export function parseQuickEntry(
   },
 ): ProposedAction | null {
   const folded = fold(message);
+  const intent = assistantIntent(message);
+  if (intent === "forecast" || intent === "cancel") return null;
   if (/\?|\b(posso|devo|quanto|vale a pena|consigo|e se|deveria)\b/.test(folded)) return null;
   const verb = folded.match(/\b(gastei|paguei|comprei|torrei|recebi|ganhei)\b/);
   if (!verb) return null;

@@ -87,7 +87,6 @@
 .assistant-targets strong { color: var(--text); font-weight: 650; }
 .assistant-legend, .assistant-note { color: var(--muted); font-size: .74rem; }
 
-.assistant-record { min-height: 38px; font-size: .84rem; }
 
 .assistant-proposal { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .assistant-proposal-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }

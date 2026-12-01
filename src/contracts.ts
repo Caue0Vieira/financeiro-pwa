@@ -230,6 +230,7 @@ export interface FinanceService {
   search(filters: EntrySearch, limit?: number): Promise<Entry[]>;
   /** Tags already used, for suggestions. */
   tags(): Promise<string[]>;
+  expenseRecurrences(month: string): Promise<Recurrence[]>;
   mutate(action: Action): Promise<void>;
   confirmImport(payload: ImportPayload): Promise<ImportResult>;
   saveProfile(name: string, avatar?: File | null): Promise<void>;

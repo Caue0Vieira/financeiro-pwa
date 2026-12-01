@@ -129,6 +129,7 @@ export default function App() {
     entries: service.entries,
     search: service.search,
     tags: service.tags,
+    expenseRecurrences: service.expenseRecurrences,
     mutate: service.mutate,
     confirmImport: service.confirmImport,
     saveProfile: service.saveProfile,

@@ -278,6 +278,10 @@ export function createDemoService(): FinanceService {
     async tags() {
       return [...new Set(entries.flatMap((entry) => entry.tags ?? []))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
     },
+    async expenseRecurrences(month) {
+      return recurrences.filter((rule) => rule.kind === 'expense' && (!rule.endMonth || rule.endMonth >= month))
+        .map((rule) => ({ ...rule }));
+    },
     async entries(from, to) {
       return entries.filter((entry) => entry.date >= from && entry.date <= to)
         .map((entry) => ({ ...entry }))
@@ -365,7 +369,9 @@ export function createDemoService(): FinanceService {
         }
         case 'endRecurrence': {
           const rule = recurrences.find((item) => item.id === action.id);
-          if (rule) rule.endMonth = action.endMonth;
+          if (!rule) throw new Error('Recorrência não encontrada.');
+          const lastMonth = shiftMonth(action.endMonth, -1);
+          if (!rule.endMonth || rule.endMonth > lastMonth) rule.endMonth = lastMonth;
           return;
         }
         case 'saveGoal':

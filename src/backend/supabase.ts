@@ -21,6 +21,7 @@ import type {
   MonthlySummary,
   SubscriptionDetector,
   Receipts,
+  Recurrence,
   Session,
   SavingsTarget,
   Valuation,
@@ -63,6 +64,16 @@ const entry = (r: any): Entry => ({
 const fail = (error: any) => {
   if (error) throw error;
 };
+
+const recurrence = (r: {
+  id: string; description: string; amount_cents: number | string; kind: Recurrence["kind"];
+  category: string; starts_on: string; day_of_month: number; ends_on: string | null;
+  card_id: string | null; auto_record?: boolean;
+}): Recurrence => ({
+  id: r.id, description: r.description, amount: Number(r.amount_cents), kind: r.kind,
+  category: r.category, startMonth: r.starts_on.slice(0, 7), day: r.day_of_month,
+  endMonth: r.ends_on?.slice(0, 7), cardId: r.card_id ?? undefined, autoRecord: r.auto_record === true,
+});
 
 /** Adds the balance Open Finance reported for the bank account(s) linked to this app account. */
 function withBankBalance(
@@ -449,6 +460,13 @@ export function createSupabaseService(
       if (data?.inserted) void api("/api/categorize").catch(() => undefined);
       return data;
     },
+    async expenseRecurrences(month) {
+      const { data, error } = await db.from("recurring_rules")
+        .select("id, description, amount_cents, kind, category, starts_on, day_of_month, ends_on, card_id, auto_record")
+        .eq("kind", "expense").or(`ends_on.is.null,ends_on.gte.${first(month)}`);
+      fail(error);
+      return (data ?? []).map(recurrence);
+    },
     async mutate(action: Action) {
       switch (action.type) {
         case "saveEntry": {
@@ -588,13 +606,15 @@ export function createSupabaseService(
           break;
         }
         case "endRecurrence": {
-          const end = new Date(`${monthEnd(action.endMonth)}T00:00:00Z`);
-          end.setUTCDate(0);
-          const { error } = await db
+          const lastDay = addDays(first(action.endMonth), -1);
+          const { data, error } = await db
             .from("recurring_rules")
-            .update({ ends_on: end.toISOString().slice(0, 10) })
-            .eq("id", action.id);
+            .update({ ends_on: lastDay })
+            .eq("id", action.id)
+            .or(`ends_on.is.null,ends_on.gte.${lastDay}`)
+            .select("id").maybeSingle();
           fail(error);
+          if (!data) throw new Error("A recorrência já foi encerrada ou não está disponível.");
           break;
         }
         case "saveInvoiceDates": {
@@ -903,18 +923,7 @@ export function createSupabaseService(
           value: Number(x.value_cents),
           updatedOn: x.as_of,
         })),
-        recurrences: rules.map((r: any) => ({
-          id: r.id,
-          description: r.description,
-          amount: Number(r.amount_cents),
-          kind: r.kind,
-          category: r.category,
-          startMonth: r.starts_on.slice(0, 7),
-          day: r.day_of_month,
-          endMonth: r.ends_on?.slice(0, 7),
-          cardId: r.card_id ?? undefined,
-          autoRecord: r.auto_record === true,
-        })),
+        recurrences: rules.map(recurrence),
         invoices: invoiceList,
         // Until the push_notifications migration is applied there are no category limits.
         categoryBudgets: (categoryLimits.error ? [] : categoryLimits.data ?? []).map((x) => ({

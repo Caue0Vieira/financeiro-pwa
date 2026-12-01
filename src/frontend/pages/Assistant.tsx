@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { Account, Action, Card, Dashboard } from "../../contracts";
+import type { Account, Card, Dashboard } from "../../contracts";
 import { todayInSaoPaulo } from "../../date";
 import MoneyField from "../components/MoneyField";
 import { Field } from "../components/Field";
@@ -9,10 +9,11 @@ import { Nix, type NixMood } from "../components/Nix";
 import { findMerchant, inferCategory } from "../merchants";
 import { cardLabel, money } from "../format";
 import {
-  actionsGuide, parsePurchaseQuestion, parseQuickEntry, proposalFromSimulation, proposalProblem, proposalsFrom, purchaseName,
-  splitAnswer, toMutations, visibleAnswer, type Proposal, type ProposedAction,
+  actionsGuide, assistantIntent, cancellationProposals, isSubscriptionForecast, parsePurchaseQuestion, parseQuickEntry,
+  proposalFromSimulation, proposalProblem, proposalsFrom, purchaseName, splitAnswer, subscriptionForecastInput,
+  toMutations, visibleAnswer, type Proposal, type ProposedAction,
 } from "../assistantActions";
-import { describeSimulation, financialSummary, simulatePurchase, type PurchaseSimulation } from "../purchase";
+import { describeSimulation, financialSummary, forecastSubscription, simulatePurchase, type PurchaseSimulation } from "../purchase";
 import type { FinanceCommands, Page } from "../types";
 import "./assistant.css";
 
@@ -25,9 +26,10 @@ interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   simulation?: PurchaseSimulation;
-  /** Card the simulated purchase goes on, and the item name, for "Cadastrar esta compra". */
+  /** Card and item, for an explicit request to register the simulated purchase. */
   purchase?: { cardId?: string; name: string };
   proposals?: Proposal[];
+  awaitingSubscriptionPrice?: boolean;
   failed?: boolean;
 }
 
@@ -64,7 +66,7 @@ function saveMessages(messages: ChatMessage[]) {
 
 type Props = {
   data: Dashboard;
-  commands: Pick<FinanceCommands, "assistant" | "mutate" | "refresh">;
+  commands: Pick<FinanceCommands, "assistant" | "dashboard" | "expenseRecurrences" | "mutate" | "refresh">;
   showNotice: (message: string, kind?: "success" | "error") => void;
 };
 
@@ -111,6 +113,61 @@ export default function Assistant({ data, commands, showNotice }: Props) {
     if (!text || busy) return;
     setDraft("");
     const today = todayInSaoPaulo();
+    const month = today.slice(0, 7);
+    const intent = assistantIntent(text);
+    const previous = messages.at(-1);
+    const userMessage = { id: crypto.randomUUID(), role: "user" as const, content: text };
+    const reply = (content: string, details: Partial<ChatMessage> = {}) =>
+      setMessages((list) => [...list, userMessage, { id: crypto.randomUUID(), role: "assistant", content, ...details }]);
+
+    if (intent === "cancel") {
+      setBusy(true);
+      try {
+        const proposals = cancellationProposals(text, await commands.expenseRecurrences(month));
+        if (!proposals.length) {
+          reply("Não encontrei uma recorrência ativa com esse nome. Escreva “cancelar” seguido do nome que aparece em Contas. Para uma cobrança detectada pelo extrato, use a tela Assinaturas.");
+        } else {
+          reply(proposals.length === 1 ? "Confirme abaixo para encerrar a recorrência no app." : "Encontrei mais de uma recorrência. Confira o nome e o valor antes de confirmar.", { proposals });
+        }
+      } catch {
+        reply("Não consegui consultar suas recorrências. Tente de novo.", { failed: true });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    const priceReply = previous?.awaitingSubscriptionPrice && /^(?:(?:é|custa|seria)\s+)?(?:r\$\s*)?\d/i.test(text);
+    if (priceReply || isSubscriptionForecast(text)) {
+      const price = subscriptionForecastInput(text, Boolean(priceReply));
+      if (!price) {
+        reply("Qual é o valor da assinatura? Pode responder, por exemplo, “R$ 49,90 por mês” ou “R$ 499 por ano”.", { awaitingSubscriptionPrice: true });
+        return;
+      }
+      setBusy(true);
+      try {
+        const current = data.month === month ? data : await commands.dashboard(month);
+        const forecast = forecastSubscription(current, price.amount, price.cadence);
+        const frequency = forecast.cadence === "monthly" ? "por mês" : "por ano";
+        const first = `${shortMonth(forecast.firstMonth)}: ${money(forecast.firstSurplus)} de sobra prevista.`;
+        const next = `${shortMonth(forecast.nextMonth)}: ${money(forecast.nextSurplus)} de sobra estimada.`;
+        const goal = forecast.monthlyGoal > 0
+          ? `\n\nDepois de reservar ${money(forecast.monthlyGoal)} para sua meta mensal, o saldo seria ${money(forecast.firstSurplus - forecast.monthlyGoal)} em ${shortMonth(forecast.firstMonth)} e ${money(forecast.nextSurplus - forecast.monthlyGoal)} em ${shortMonth(forecast.nextMonth)}.`
+          : "";
+        reply(`Se a primeira cobrança for neste mês, a assinatura de ${money(forecast.amount)} ${frequency} custaria ${money(forecast.yearlyCost)} em 12 meses.\n\n${first}\n${next}${goal}`);
+      } catch {
+        reply("Não consegui carregar seu orçamento para simular a assinatura. Tente de novo.", { failed: true });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (intent === "create" && previous?.simulation && /^(?:cadastr[ae]|anot[ae]|registr[ae]|lanc[aeç])\s+(?:(?:essa|esta|a)\s+)?compra[.!]?$/i.test(text)) {
+      const proposal = proposalFromSimulation(previous.simulation, previous.purchase?.cardId, previous.purchase?.name ?? "Compra", today);
+      reply("Confira os dados e toque em Cadastrar.", { proposals: [proposal] });
+      return;
+    }
     // "gastei 45 no ifood ontem": understood here, no AI needed (also works offline and in the demo).
     const entry = parseQuickEntry(text, {
       cards, accounts: data.accounts, today, categorize: inferCategory,
@@ -119,7 +176,7 @@ export default function Assistant({ data, commands, showNotice }: Props) {
     if (entry) {
       setMessages((list) => [
         ...list,
-        { id: crypto.randomUUID(), role: "user", content: text },
+        userMessage,
         {
           id: crypto.randomUUID(), role: "assistant",
           content: "Entendi assim. Confira os dados e toque em Cadastrar.",
@@ -128,7 +185,7 @@ export default function Assistant({ data, commands, showNotice }: Props) {
       ]);
       return;
     }
-    const purchase = parsePurchaseQuestion(text, cards);
+    const purchase = intent === "create" ? null : parsePurchaseQuestion(text, cards);
     const simulation = purchase ? simulatePurchase(data, { ...purchase, today }) : undefined;
     const lastSimulation = [...messages].reverse().find((m) => m.simulation)?.simulation;
     const context = [
@@ -140,7 +197,7 @@ export default function Assistant({ data, commands, showNotice }: Props) {
     const answerId = crypto.randomUUID();
     setMessages((list) => [
       ...list,
-      { id: crypto.randomUUID(), role: "user", content: text },
+      userMessage,
       {
         id: answerId, role: "assistant", content: "", simulation,
         purchase: purchase ? { cardId: purchase.cardId, name: purchaseName(text) } : undefined,
@@ -158,7 +215,7 @@ export default function Assistant({ data, commands, showNotice }: Props) {
         update(answerId, (m) => ({ ...m, content: visibleAnswer(raw) }));
       });
       const { text: shown, raw: actions } = splitAnswer(raw);
-      const proposals = proposalsFrom(actions, { cards, today, accounts: data.accounts });
+      const proposals = intent === "create" ? proposalsFrom(actions, { cards, today, accounts: data.accounts }) : [];
       update(answerId, (m) => ({ ...m, content: shown, proposals: proposals.length ? proposals : undefined }));
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : "O Nix não respondeu.";
@@ -166,12 +223,6 @@ export default function Assistant({ data, commands, showNotice }: Props) {
     } finally {
       setBusy(false);
     }
-  }
-
-  function recordSimulation(message: ChatMessage) {
-    if (!message.simulation) return;
-    const proposal = proposalFromSimulation(message.simulation, message.purchase?.cardId, message.purchase?.name ?? "Compra", todayInSaoPaulo());
-    update(message.id, (m) => ({ ...m, proposals: [...(m.proposals ?? []), proposal] }));
   }
 
   function editProposal(messageId: string, proposalId: string, change: Partial<ProposedAction>) {
@@ -184,16 +235,17 @@ export default function Assistant({ data, commands, showNotice }: Props) {
   async function confirm(messageId: string, proposal: Proposal) {
     if (saving || proposalProblem(proposal.action)) return;
     setSaving(proposal.id);
+    const ending = proposal.action.type === "endRecurrence";
     try {
-      for (const action of toMutations(proposal.action, todayInSaoPaulo(), cards) as Action[]) await commands.mutate(action);
+      for (const action of toMutations(proposal.action, todayInSaoPaulo(), cards)) await commands.mutate(action);
       update(messageId, (m) => ({
         ...m,
         proposals: m.proposals?.map((p) => (p.id === proposal.id ? { ...p, status: "saved" } : p)),
       }));
-      showNotice("Cadastrado.");
+      showNotice(ending ? "Recorrência encerrada no app." : "Cadastrado.");
       await commands.refresh().catch(() => undefined);
     } catch (failure) {
-      showNotice(failure instanceof Error ? failure.message : "Não foi possível cadastrar.", "error");
+      showNotice(failure instanceof Error ? failure.message : ending ? "Não foi possível encerrar a recorrência." : "Não foi possível cadastrar.", "error");
     } finally {
       setSaving("");
     }
@@ -254,11 +306,6 @@ export default function Assistant({ data, commands, showNotice }: Props) {
                   {message.content || <span className="assistant-typing" aria-label="Escrevendo">•••</span>}
                 </p>
               </div>
-            )}
-            {message.simulation && !message.proposals?.length && !(busy && index === messages.length - 1) && (
-              <button type="button" className="button secondary assistant-record" onClick={() => recordSimulation(message)}>
-                <Icon name="plus" size={16} /> Cadastrar esta compra
-              </button>
             )}
             {message.proposals?.map((proposal) => (
               <ProposalCard
@@ -402,7 +449,7 @@ const proposalTitle: Record<string, string> = {
 
 function proposalIcon(action: ProposedAction): IconName {
   if (action.type === "installments") return "card";
-  if (action.type === "recurring") return "repeat";
+  if (action.type === "recurring" || action.type === "endRecurrence") return "repeat";
   return action.flow === "income" ? "arrowDown" : "receipt";
 }
 
@@ -424,6 +471,30 @@ function ProposalCard({
   onDiscard: () => void;
 }) {
   const { action, status } = proposal;
+  if (action.type === "endRecurrence") {
+    if (status !== "pending") {
+      return (
+        <p className={`assistant-card assistant-proposal-done ${status}`}>
+          <Icon name={status === "saved" ? "check" : "close"} size={16} />
+          {status === "saved" ? "Recorrência encerrada no app" : "Pedido descartado"} · {action.description}
+        </p>
+      );
+    }
+    return (
+      <section className="assistant-card assistant-proposal" aria-label={`Encerrar ${action.description}`}>
+        <header>
+          <Icon name="repeat" size={17} />
+          <strong>{action.description}</strong>
+          <small>{money(action.amount)}/mês · início em {shortMonth(action.startMonth)}</small>
+        </header>
+        <p>O encerramento vale a partir deste mês no app. Cobranças já registradas ficam no histórico.</p>
+        <div className="assistant-proposal-actions">
+          <button type="button" className="button secondary" onClick={onDiscard} disabled={saving}>Descartar</button>
+          <button type="button" className="button" onClick={onConfirm} disabled={saving}>{saving ? "Encerrando…" : "Encerrar recorrência"}</button>
+        </div>
+      </section>
+    );
+  }
   const title = action.type === "installments" ? proposalTitle.installments
     : proposalTitle[`${action.type === "once" ? "" : action.type}${action.flow}`];
   const amount = action.type === "installments" ? action.total : action.amount;

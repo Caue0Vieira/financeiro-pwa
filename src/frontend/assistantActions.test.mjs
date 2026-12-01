@@ -1,15 +1,62 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  assistantIntent, cancellationProposals, isSubscriptionForecast, subscriptionForecastInput,
   parseMoney, parsePurchaseQuestion, parseQuickEntry, proposalFromSimulation, proposalProblem, proposalsFrom, purchaseName,
   splitAnswer, toMutations, visibleAnswer,
 } from "./assistantActions.ts";
+import { createDemoService } from "../backend/demo.ts";
+import { forecastSubscription } from "./purchase.ts";
 
 const cards = [
   { id: "nu", name: "Nubank", closingDay: 3, dueDay: 10 },
   { id: "inter", name: "Cartão Inter", closingDay: 25, dueDay: 5 },
 ];
 const today = "2026-11-21";
+
+test("asking about a hypothetical subscription never counts as requesting a record or cancellation", () => {
+  const question = "Quanto eu teria para gastar se assinasse um serviço de R$ 49,90 por mês?";
+  assert.equal(assistantIntent(question), "forecast");
+  assert.ok(isSubscriptionForecast(question));
+  assert.deepEqual(subscriptionForecastInput(question), { amount: 4990, cadence: "monthly" });
+  assert.equal(subscriptionForecastInput("E se eu assinasse o plano por 12 meses?"), null);
+  assert.deepEqual(subscriptionForecastInput("é 49,90", true), { amount: 4990, cadence: "monthly" });
+  assert.deepEqual(subscriptionForecastInput("499/ano", true), { amount: 49900, cadence: "annual" });
+  assert.equal(assistantIntent("E se eu cancelar a Assinatura Teste?"), "forecast");
+  assert.equal(assistantIntent("Não quero cancelar a Assinatura Teste"), "question");
+  assert.equal(assistantIntent("Pode cadastrar a Assinatura Teste de R$ 49,90?"), "create");
+});
+
+test("subscription forecast shows the remainder and twelve-month cost without changing the budget", async () => {
+  const data = await createDemoService().dashboard("2026-11");
+  const monthly = forecastSubscription(data, 4990, "monthly");
+  const annual = forecastSubscription(data, 4990, "annual");
+  assert.equal(monthly.firstSurplus, data.projectedSurplus - 4990);
+  assert.equal(monthly.nextSurplus, annual.nextSurplus - 4990);
+  assert.equal(monthly.yearlyCost, 59880);
+  assert.equal(annual.yearlyCost, 4990);
+});
+
+test("confirming a named test subscription ends the real recurrence, including when it has not started", async () => {
+  const service = createDemoService();
+  await service.mutate({
+    type: "saveRecurrence",
+    recurrence: { description: "Assinatura Teste", kind: "expense", amount: -4990, category: "Contas", startMonth: "2026-12", day: 5 },
+  });
+  const month = "2026-11";
+  const rules = await service.expenseRecurrences(month);
+  assert.deepEqual(cancellationProposals("cancele essa assinatura", rules), []);
+  const request = "Cancele a assinatura teste que eu fiz pelo chat";
+  assert.equal(assistantIntent(request), "cancel");
+  const [proposal, ...others] = cancellationProposals(request, rules);
+  assert.equal(others.length, 0);
+  assert.equal(proposal.status, "pending");
+  assert.equal(proposal.action.amount, 4990);
+  assert.ok((await service.dashboard("2026-12")).upcoming.some(({ description }) => description === "Assinatura Teste"));
+  for (const action of toMutations(proposal.action, today)) await service.mutate(action);
+  assert.deepEqual(cancellationProposals(request, await service.expenseRecurrences(month)), []);
+  assert.ok(!(await service.dashboard("2026-12")).upcoming.some(({ description }) => description === "Assinatura Teste"));
+});
 
 test("money in the ways people type it", () => {
   assert.equal(parseMoney("R$ 4.000,00"), 400000);

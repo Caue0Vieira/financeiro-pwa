@@ -27,7 +27,12 @@ test("asking about a hypothetical subscription never counts as requesting a reco
   for (const question of ["Qual assinatura eu cancelei?", "Como cancelar Claude no site?", "Se a gente cancelar Claude, o que acontece?"])
     assert.equal(assistantIntent(question), "question");
   assert.equal(assistantIntent("Pode cancelar a assinatura do Claude?"), "cancel");
+  assert.equal(assistantIntent("Pode cancelar Claude? Só quero saber como funciona."), "question");
+  assert.equal(assistantIntent("Cancelar Claude? É só uma dúvida."), "question");
   assert.equal(mentionedMonth("Quanto sobraria se eu assinasse Claude por R$ 800 em dezembro?", today).month, "2026-12");
+  assert.equal(mentionedMonth("Em dezembro, quanto sobraria se eu assinasse Claude por R$ 800?", today).month, "2026-12");
+  assert.equal(mentionedMonth("Se eu assinar em dezembro de 2027 por R$ 800, quanto sobra?", today).month, "2027-12");
+  assert.equal(mentionedMonth("Se eu assinar no próximo mês por R$ 800, quanto sobra?", today).month, "2026-12");
   assert.equal(assistantIntent("Pode cadastrar a Assinatura Teste de R$ 49,90?"), "create");
 });
 
@@ -121,6 +126,8 @@ test("purchase questions become simulations", () => {
   assert.equal(parsePurchaseQuestion("como estou este mês?", cards), null);
   assert.equal(parsePurchaseQuestion("vou receber 1500 de freela", cards), null);
   assert.equal(parsePurchaseQuestion("Posso comprar uma TV em 12x por R$ 89,90 cada?", cards).total, 107880);
+  assert.equal(parsePurchaseQuestion("Posso comprar uma TV em 12x de R$ 89,90?", cards).total, 107880);
+  assert.equal(parsePurchaseQuestion("Posso comprar uma TV por R$ 89,90 a parcela em 12x?", cards).total, 107880);
   assert.equal(parsePurchaseQuestion("Posso comprar uma TV por R$ 1.078,80 em 12x?", cards).total, 107880);
 });
 

@@ -55,6 +55,8 @@ const maxActions = 3;
 
 export function assistantIntent(message: string) {
   const words = fold(message);
+  if (/\b(?:so|apenas|somente)\s+(?:(?:(?:quero|queria|gostaria de)\s+)?(?:saber|entender|perguntar|consultar)|uma duvida)\b/.test(words)
+    && /\b(?:cancel\w*|remov\w*|exclu\w*|encerr\w*|apag\w*|delet\w*|tir\w*)\b/.test(words)) return "question";
   if (/\b(se eu|e se|assinasse|comprasse|cancelasse|cancelaria|contratasse|hipotetic\w*|simul\w*|previsao|proje[cç]\w*|estim\w*|quanto|sobraria|caberia|vale a pena|cabe no|posso (?:gastar|comprar|assinar))\b/.test(words)) return "forecast";
   if (/\bnao\s+(?:(?:quero|precisa|deve|vou)\s+)?(?:cancele?|cancelar|apague|apagar|remova|remover|exclua|excluir|encerre|encerrar|cadastre|cadastrar|registre|registrar|lance|lancar|anote|anotar)\b/.test(words)) return "question";
   if (/^(?:por favor[, ]+)?(?:(?:eu\s+)?(?:quero|preciso|gostaria de|pode|poderia|voce pode|voce poderia|da para)\s+)?(?:cancela|cancele|cancelar|remove|remova|remover|exclui|exclua|excluir|encerra|encerre|encerrar|apaga|apague|apagar|deleta|delete|deletar|tira|tire|tirar)\b/.test(words.trim())) return "cancel";
@@ -113,6 +115,10 @@ export function cancellationProposals(
 }
 
 const monthNames = ["janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const monthMention = new RegExp(
+  String.raw`\b(?:(?:em|para|a partir de)\s+(?:${monthNames.join("|").replace("marco", "mar[cç]o")})(?:\s+(?:de\s+)?\d{4})?|(?:no\s+)?(?:m[eê]s que vem|pr[oó]ximo m[eê]s)|(?:neste|nesse|este) m[eê]s)\b`,
+  "i",
+);
 
 export function followUpMonth(message: string, today: string) {
   const words = fold(message).trim().replace(/[.!?]+$/, "").replace(/^e\s+/, "");
@@ -127,9 +133,13 @@ export function followUpMonth(message: string, today: string) {
 }
 
 export function mentionedMonth(message: string, today: string) {
-  const suffix = message.match(/\b(?:(?:em|para|a partir de)\s+\p{L}+(?:\s+(?:de\s+)?\d{4})?|(?:no\s+)?(?:mês que vem|próximo mês))(?=[.!?]*$)/iu);
-  const month = suffix ? followUpMonth(suffix[0], today) : undefined;
-  return { month, message: month && suffix ? message.slice(0, suffix.index).trimEnd() : message };
+  const match = monthMention.exec(message);
+  if (!match) return { month: undefined, message };
+  const month = followUpMonth(match[0], today);
+  const before = message.slice(0, match.index);
+  const after = message.slice(match.index + match[0].length).replace(/^[,\s]+/, "");
+  const remaining = [before.replace(/[,\s]+$/, ""), /^[.!?]*$/.test(after) ? "" : after].filter(Boolean).join(" ");
+  return { month, message: remaining };
 }
 
 export function cancellationRequestFor(message: string, today: string, previousRequest?: string, latestQuestion?: string) {
@@ -191,11 +201,14 @@ export function parsePurchaseQuestion(text: string, cards: readonly Card[]): Pur
   const folded = fold(text);
   if (!/(compr|parcel|a vista|vale a pena|posso gastar|cabe no)/.test(folded)) return null;
   if (/(ganh|receb|salario|freela)/.test(folded) && !/compr/.test(folded)) return null;
-  const countMatch = folded.match(/(\d{1,2})\s*(?:x|vezes|parcelas)\b/);
+  const countMatch = /\b(\d{1,2})\s*(?:x|vezes|parcelas)\b/.exec(folded);
   const count = countMatch ? Number(countMatch[1]) : 1;
   const rest = countMatch ? folded.replace(countMatch[0], " ") : folded;
-  const perInstallment = rest.match(/parcelas?\s+de\s+((?:r\$\s*)?[\d.,]+\s*(?:mil|k)?)/)
-    ?? (count > 1 ? rest.match(new RegExp(String.raw`((?:r\$\s*)?${numberPattern})\s+(?:cada\b|por parcela\b)`)) : null);
+  const installmentValue = String.raw`((?:r\$\s*)?${numberPattern})\b`;
+  const priceAfterCount = countMatch && folded.slice(countMatch.index + countMatch[0].length);
+  const perInstallment = (priceAfterCount && new RegExp(String.raw`^\s+de\s+${installmentValue}`).exec(priceAfterCount))
+    || new RegExp(String.raw`\bparcelas?\s+de\s+${installmentValue}`).exec(rest)
+    || (count > 1 ? new RegExp(String.raw`${installmentValue}\s+(?:cada\b|(?:a|por) parcela\b)`).exec(rest) : null);
   const amounts = [...rest.matchAll(/(r\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?)\s*(mil|k)?\b/g)]
     .map((match) => ({ cents: parseMoney(match[0]) ?? 0, explicit: Boolean(match[1] || match[3]) }))
     .filter(({ cents }) => cents >= 1000);

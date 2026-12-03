@@ -1,4 +1,4 @@
-import type { Account, Action, Card, Dashboard, DetectedSubscription, Entry, Recurrence } from "../contracts.ts";
+import type { Account, Action, Card, Dashboard, DetectedSubscription, Entry, InvestmentMovement, Recurrence } from "../contracts.ts";
 import { addDays, dateInMonth, invoiceMonthOf, shiftMonth } from "../date.ts";
 import { chargeInvoiceMonth } from "../recurring.ts";
 import type { PaymentMode, PurchaseInput, PurchaseSimulation } from "./purchase.ts";
@@ -12,12 +12,14 @@ import type { PaymentMode, PurchaseInput, PurchaseSimulation } from "./purchase.
 export type Flow = "income" | "expense";
 
 export type CancellationAction =
-  | { type: "endRecurrence"; ruleId: string; description: string; amount: number; startMonth: string; effectiveMonth?: string }
+  | { type: "endRecurrence"; ruleId: string; description: string; amount: number; startMonth: string; endMonth?: string; effectiveMonth?: string }
   | { type: "cancelDetected"; key: string; description: string; amount: number; cadence: DetectedSubscription["cadence"] }
   | { type: "removePlanned"; entryId: string; description: string; amount: number; date: string };
 
 export type ProposedAction =
   | CancellationAction
+  | { type: "changeGoal"; goalId: string; description: string; before: number; amount: number }
+  | { type: "logInvestment"; investmentId: string; description: string; amount: number; date: string; kind: InvestmentMovement["kind"] }
   | { type: "once"; flow: Flow; description: string; amount: number; date: string; category: string }
   | {
       type: "installments";
@@ -47,6 +49,8 @@ export interface Proposal {
   id: string;
   action: ProposedAction;
   status: "pending" | "saved" | "discarded";
+  expiresAt?: number;
+  submitted?: boolean;
 }
 
 const fold = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -100,7 +104,7 @@ export function cancellationProposals(
   const actions: CancellationAction[] = [
     ...rules.filter((rule) => matches(rule.description, rule.amount)).map((rule): CancellationAction => ({
       type: "endRecurrence", ruleId: rule.id, description: rule.description, amount: Math.abs(rule.amount),
-      startMonth: rule.startMonth, effectiveMonth: options.month,
+      startMonth: rule.startMonth, endMonth: rule.endMonth, effectiveMonth: options.month,
     })),
     ...(options.planned ?? []).filter((item) => item.status === "planned" && item.source === "manual" &&
       item.kind === "expense" && !item.recurrenceId && !item.installmentCount && matches(item.description, item.amount))
@@ -391,10 +395,25 @@ export function proposalProblem(action: ProposedAction) {
 /** The app actions that record a confirmed proposal (same shapes the screens send). */
 export function toMutations(action: ProposedAction, today: string, cards: readonly Card[] = [], proposalId?: string): Action[] {
   switch (action.type) {
+    case "changeGoal":
+      return [{
+        type: "saveTarget",
+        target: { id: action.goalId, name: action.description, amount: action.amount },
+        expected: { name: action.description, amount: action.before },
+      }];
+    case "logInvestment":
+      return [{
+        type: "saveInvestmentMovement",
+        movement: { id: proposalId ?? crypto.randomUUID(), investmentId: action.investmentId,
+          amount: action.amount, kind: action.kind, date: action.date },
+      }];
     case "endRecurrence":
-      return [{ type: "endRecurrence", id: action.ruleId, endMonth: action.effectiveMonth ?? today.slice(0, 7) }];
+      return [{ type: "endRecurrence", id: action.ruleId, endMonth: action.effectiveMonth ?? today.slice(0, 7),
+        ...(proposalId && { expected: { description: action.description, amount: -action.amount,
+          startMonth: action.startMonth, endMonth: action.endMonth } }) }];
     case "removePlanned":
-      return [{ type: "deleteEntry", id: action.entryId, plannedExpenseOnly: true }];
+      return [{ type: "deleteEntry", id: action.entryId, plannedExpenseOnly: true,
+        ...(proposalId && { expected: { date: action.date, description: action.description, amount: -action.amount } }) }];
     case "cancelDetected":
       return [];
     case "entry": {
@@ -402,6 +421,7 @@ export function toMutations(action: ProposedAction, today: string, cards: readon
       const accountId = action.payWith.startsWith("account:") ? action.payWith.slice(8) : undefined;
       return [{
         type: "saveEntry",
+        ...(proposalId && { proposalId }),
         entry: {
           date: action.date, description: action.description.trim(),
           amount: action.flow === "income" ? action.amount : -action.amount,
@@ -415,6 +435,7 @@ export function toMutations(action: ProposedAction, today: string, cards: readon
     case "once":
       return [{
         type: "saveEntry",
+        ...(proposalId && { proposalId }),
         entry: {
           date: action.date, description: action.description.trim(),
           amount: action.flow === "income" ? action.amount : -action.amount,
@@ -424,6 +445,7 @@ export function toMutations(action: ProposedAction, today: string, cards: readon
     case "recurring":
       return [{
         type: "saveRecurrence",
+        ...(proposalId && { proposalId }),
         recurrence: {
           description: action.description.trim(),
           amount: action.flow === "income" ? action.amount : -action.amount,
@@ -434,6 +456,7 @@ export function toMutations(action: ProposedAction, today: string, cards: readon
       if (action.payWith === "card") {
         return [{
           type: "addInstallments", cardId: action.cardId, description: action.description.trim(),
+          ...(proposalId && { proposalId }),
           category: action.category, total: action.total, count: action.count, firstMonth: action.firstMonth,
         }];
       }
@@ -545,6 +568,7 @@ export function parseQuickEntry(
   const intent = assistantIntent(message);
   if (intent === "forecast" || intent === "cancel") return null;
   if (/\?|\b(posso|devo|quanto|vale a pena|consigo|e se|deveria)\b/.test(folded)) return null;
+  if (/\b(?:nao|nunca|nem)\s+(?:(?:eu|ainda|mais|realmente)\s+)*(?:gastei|paguei|comprei|torrei|recebi|ganhei)\b/.test(folded)) return null;
   const verb = folded.match(/\b(gastei|paguei|comprei|torrei|recebi|ganhei)\b/);
   if (!verb) return null;
   const flow: Flow = verb[1] === "recebi" || verb[1] === "ganhei" ? "income" : "expense";

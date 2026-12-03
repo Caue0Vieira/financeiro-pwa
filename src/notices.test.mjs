@@ -19,7 +19,7 @@ test("preferences fill defaults and ignore junk", () => {
 test("notices wait for daytime in São Paulo", () => {
   assert.deepEqual(dueKinds(3), []);
   assert.deepEqual(dueKinds(7), ["large_expense"]);
-  assert.deepEqual(dueKinds(9).sort(), ["bill_due", "budget", "invoice_closing", "large_expense", "monthly_summary", "subscription"]);
+  assert.deepEqual(dueKinds(9).sort(), ["bill_due", "budget", "investment_maturity", "invoice_closing", "large_expense", "monthly_summary", "subscription"]);
   assert.deepEqual(dueKinds(22).sort(), ["budget", "large_expense"]);
 });
 

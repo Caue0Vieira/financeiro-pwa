@@ -13,13 +13,18 @@ import {
   proposalFromSimulation, proposalProblem, proposalsFrom, purchaseName, splitAnswer, subscriptionForecastInput,
   subscriptionForecastMonths, toMutations, visibleAnswer, type Proposal, type ProposedAction,
 } from "../assistantActions";
-import { describeSimulation, financialSummary, forecastSubscription, simulatePurchase, type PurchaseSimulation } from "../purchase";
+import { describeSimulation, forecastSubscription, simulatePurchase, type PurchaseSimulation } from "../purchase";
+import { allocationRequest, assistantFacts, assistantMonth, assistantTopic, contributionAllocation, contributionForecast, contributionRequest, fixedIncomeComparison, goalChangeRequest, investmentMovementRequest, movementLabel, normalizeRequest, plannedAllocation, portfolioMovementSummary, portfolioStress, riskLabel } from "../assistantContext";
 import type { FinanceCommands, Page } from "../types";
 import "./assistant.css";
 
 const legacyStorageKey = "financeiro-assistente";
 const keptMessages = 30;
-const sentHistory = 6;
+const sentHistory = 4;
+const proposalLifetime = 15 * 60_000;
+const withExpiration = (proposals: Proposal[]) => proposals.map((proposal) => ({
+  ...proposal, expiresAt: proposal.expiresAt ?? Date.now() + proposalLifetime,
+}));
 
 interface ChatMessage {
   id: string;
@@ -32,12 +37,17 @@ interface ChatMessage {
   cancellationRequest?: string;
   subscriptionPrice?: NonNullable<ReturnType<typeof subscriptionForecastInput>>;
   awaitingSubscriptionPrice?: boolean;
+  pendingGoalAmount?: number;
+  contribution?: { amount?: number; original: string };
+  pendingContribution?: string;
   failed?: boolean;
 }
 
 const suggestions: { text: string; prompt?: string }[] = [
   { text: "Simular uma compra", prompt: "Posso comprar uma TV de R$ 4.000 em 10x?" },
   { text: "Como estou de orçamento este mês?" },
+  { text: "Quanto posso aportar este mês?" },
+  { text: "Onde aportar R$ 1.000 seguindo meu plano?" },
   { text: "Anotar uma receita do mês que vem", prompt: "Mês que vem vou receber R$ 1.500 de freela, anota pra mim." },
   { text: "Quando termino de pagar as parcelas?" },
 ];
@@ -53,7 +63,13 @@ function loadMessages(storageKey: string): ChatMessage[] {
   try {
     localStorage.removeItem(legacyStorageKey);
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
-    return Array.isArray(saved) ? saved.filter((m) => m && typeof m.content === "string" && m.id).slice(-keptMessages) : [];
+    return Array.isArray(saved) ? saved.filter((m) => m && typeof m.content === "string" && m.id).slice(-keptMessages)
+      .map((message: ChatMessage) => ({
+        ...message,
+        proposals: message.proposals?.map((proposal) => proposal.status === "pending" &&
+          (!proposal.expiresAt || proposal.expiresAt <= Date.now())
+          ? { ...proposal, status: "discarded" } : proposal),
+      })) : [];
   } catch {
     return [];
   }
@@ -69,7 +85,7 @@ function saveMessages(storageKey: string, messages: ChatMessage[]) {
 
 type Props = {
   data: Dashboard;
-  commands: Pick<FinanceCommands, "assistantHistoryScope" | "assistant" | "dashboard" | "expenseRecurrences" | "search" | "subscriptions" | "mutate" | "refresh">;
+  commands: Pick<FinanceCommands, "assistantHistoryScope" | "assistant" | "dashboard" | "expenseRecurrences" | "investmentMovements" | "investmentPlan" | "search" | "subscriptions" | "mutate" | "refresh">;
   showNotice: (message: string, kind?: "success" | "error") => void;
 };
 
@@ -86,6 +102,7 @@ export default function Assistant({ data, commands, showNotice }: Props) {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState("");
+  const savingRef = useRef(false);
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
@@ -131,7 +148,50 @@ export default function Assistant({ data, commands, showNotice }: Props) {
     const cancellation = cancellationRequestFor(text, today, previous?.cancellationRequest, latestQuestion);
     const userMessage = { id: crypto.randomUUID(), role: "user" as const, content: text };
     const reply = (content: string, details: Partial<ChatMessage> = {}) =>
-      setMessages((list) => [...list, userMessage, { id: crypto.randomUUID(), role: "assistant", content, ...details }]);
+      setMessages((list) => [...list, userMessage, { id: crypto.randomUUID(), role: "assistant", content, ...details,
+        proposals: details.proposals ? withExpiration(details.proposals) : undefined }]);
+
+    const goal = goalChangeRequest(text, data.targets) ??
+      (previous?.pendingGoalAmount && /^[\p{L}\p{N} -]{1,50}[.!]?$/u.test(text)
+        ? { amount: previous.pendingGoalAmount, candidates: data.targets.filter(({ name }) =>
+            normalizeRequest(name) === normalizeRequest(text).replace(/[.!]$/, "")), name: text } : null);
+    if (goal) {
+      const [target] = goal.candidates;
+      if (goal.candidates.length !== 1) {
+        const names = data.targets.slice(0, 6).map(({ name }) => name).join(", ");
+        reply(names ? "Qual meta você quer alterar? Você tem " + names + "." : "Você ainda não cadastrou uma meta.", {
+          pendingGoalAmount: goal.amount,
+        });
+      } else if (target.amount === goal.amount) {
+        reply(`A meta de ${target.name} já está em ${money(goal.amount)}.`);
+      } else {
+        reply("Confira o valor atual e o novo valor da meta.", { proposals: [{
+          id: crypto.randomUUID(), status: "pending", expiresAt: Date.now() + proposalLifetime,
+          action: { type: "changeGoal", goalId: target.id, description: target.name, before: target.amount, amount: goal.amount },
+        }] });
+      }
+      return;
+    }
+
+    const investmentMovement = investmentMovementRequest(text, data.investments, today);
+    if (investmentMovement) {
+      const [asset] = investmentMovement.candidates;
+      if (investmentMovement.candidates.length !== 1) {
+        reply(investmentMovement.candidates.length ? "Mais de um investimento tem esse nome ou código. Use o nome completo da posição."
+          : `Não encontrei “${investmentMovement.target}”. Informe o nome cadastrado ou o código do investimento.`);
+      } else {
+        reply("Confira a movimentação antes de registrar.", { proposals: [{
+          id: crypto.randomUUID(), status: "pending",
+          action: { type: "logInvestment", investmentId: asset.id, description: asset.name,
+            amount: investmentMovement.amount, date: investmentMovement.date, kind: investmentMovement.kind },
+        }] });
+      }
+      return;
+    }
+    if (intent === "create" && /\b(?:aporte|resgate|provento)\b/.test(normalizeRequest(text))) {
+      reply("Para registrar na carteira, informe o tipo, o valor e o investimento. Por exemplo, “registra um aporte de R$ 250 em PETR4”.");
+      return;
+    }
 
     if (cancellation) {
       const { message: cancelRequest, month: requestedMonth } = cancellation;
@@ -219,8 +279,87 @@ export default function Assistant({ data, commands, showNotice }: Props) {
       return;
     }
 
-    if (monthReply) {
+    if (monthReply && !previous?.contribution) {
       reply(`O que você quer consultar ou simular em ${shortMonth(monthReply)}?`);
+      return;
+    }
+    const allocationAmount = allocationRequest(text);
+    if (allocationAmount) {
+      setBusy(true);
+      try {
+        const requestedMonth = assistantMonth(text, today);
+        const [plan, current] = await Promise.all([
+          commands.investmentPlan(), data.month === requestedMonth ? data : commands.dashboard(requestedMonth),
+        ]);
+        if (!plan) {
+          reply("Defina seus percentuais em Investimentos → Plano de investimentos para eu simular a divisão por classe.");
+        } else {
+          const result = plannedAllocation(current, plan, allocationAmount);
+          if (!result) {
+            reply("Classifique suas posições em Investimentos para eu calcular quanto falta em cada classe.");
+          } else {
+            const percent = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
+            const reserve = contributionForecast(current, allocationAmount);
+            const splits = result.map(({ label, cents, before, after, target }) =>
+              `${label}: ${money(cents)} · ${percent.format(before)} → ${percent.format(after)} · meta ${target}%`).join("\n");
+            reply(`Para aproximar a carteira das metas de “${plan.objective}”, uma divisão de ${money(allocationAmount)} seria:\n\n${splits}\n\n` +
+              `Em ${shortMonth(requestedMonth)}, a sobra após o aporte e a meta mensal seria ${money(reserve.afterGoal)}.` +
+              (reserve.afterGoal < 0 ? " O valor ultrapassa a sobra disponível depois da meta mensal." : ""));
+          }
+        }
+      } catch {
+        reply("Não consegui consultar o plano de investimentos ou o orçamento. Tente de novo.", { failed: true });
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    const contributionAmountReply = previous?.pendingContribution && /^(?:r\$\s*)?\d[\d.,]*(?:\s*(?:mil|k|reais))?\s*$/i.test(text);
+    const contribution = monthReply && previous?.contribution
+      ? { kind: "forecast" as const, month: monthReply, amount: previous.contribution.amount }
+      : contributionRequest(contributionAmountReply
+          ? previous.pendingContribution!.replace(/\b\d[\d.,]*\s*contos?\b/i, text)
+          : text, today);
+    const fixedIncome = fixedIncomeComparison(text);
+    if (fixedIncome) {
+      reply(`${money(fixedIncome.principal)} por ${months(fixedIncome.months)} com juros compostos e taxa anual fixa.\n\n` +
+        fixedIncome.alternatives.map(({ percent, gross, earnings }) =>
+          `${percent.toLocaleString("pt-BR")}% ao ano: ${money(gross)} no fim do período, com ${money(earnings)} de rendimento bruto.`
+        ).join("\n\n") + "\n\nA comparação pressupõe o mesmo prazo para as duas alternativas, antes de impostos e taxas.");
+      return;
+    }
+    const stress = portfolioStress(text, data);
+    if (stress) {
+      reply(`Simulação sobre a carteira registrada de ${money(data.invested)}:\n\n` +
+        stress.map(({ rate, sign, change, balance }) => `${sign < 0 ? "Queda" : "Alta"} de ${rate.toLocaleString("pt-BR")}%: ${money(balance)} (${sign < 0 ? "" : "+"}${money(change)}).`).join("\n") +
+        "\n\nOs cenários aplicam a mesma variação à carteira inteira, sem novos aportes, impostos ou taxas.");
+      return;
+    }
+    if (contribution?.kind === "ambiguous") {
+      reply("Qual é o valor em reais? Pode escrever, por exemplo, “R$ 1.000”.", { pendingContribution: text });
+      return;
+    }
+    if (contribution) {
+      setBusy(true);
+      try {
+        const current = data.month === contribution.month ? data : await commands.dashboard(contribution.month);
+        const estimate = contributionForecast(current, contribution.amount);
+        const intro = `Em ${shortMonth(contribution.month)}, a sobra prevista é ${money(estimate.surplus)}.`;
+        const result = contribution.amount === undefined
+          ? `O orçamento comporta até ${money(estimate.available)} para aporte, reservando ${money(estimate.goal)} para a meta mensal.`
+          : `Um aporte de ${money(contribution.amount)} deixaria ${money(estimate.afterContribution)} de sobra. Depois de reservar ${money(estimate.goal)} para a meta mensal, restariam ${money(estimate.afterGoal)}.`;
+        const original = monthReply && previous?.contribution ? previous.contribution.original : text;
+        const allocation = contribution.amount === undefined ? null : contributionAllocation(original, current, contribution.amount);
+        const percent = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
+        const impact = allocation ? `\n\nNa carteira registrada, ${allocation.label} passaria de ${percent.format(allocation.before)} para ${percent.format(allocation.after)}.${allocation.hasUnclassified ? " Parte da carteira ainda está sem classe." : ""}` : "";
+        reply(`${intro} ${result}${impact}\n\nA projeção usa as receitas e contas registradas no Nítido.`, {
+          contribution: { amount: contribution.amount, original },
+        });
+      } catch {
+        reply("Não consegui consultar o orçamento desse mês. Tente de novo.", { failed: true });
+      } finally {
+        setBusy(false);
+      }
       return;
     }
     if (intent === "create" && previous?.simulation && /^(?:cadastr[ae]|anot[ae]|registr[ae]|lanc[aeç])\s+(?:(?:essa|esta|a)\s+)?compra[.!]?$/i.test(text)) {
@@ -234,26 +373,19 @@ export default function Assistant({ data, commands, showNotice }: Props) {
       merchantName: (description) => findMerchant(description)?.name,
     });
     if (entry) {
-      setMessages((list) => [
-        ...list,
-        userMessage,
-        {
-          id: crypto.randomUUID(), role: "assistant",
-          content: "Entendi assim. Confira os dados e toque em Cadastrar.",
-          proposals: [{ id: crypto.randomUUID(), action: entry, status: "pending" }],
-        },
-      ]);
+      reply("Entendi assim. Confira os dados e toque em Cadastrar.", {
+        proposals: [{ id: crypto.randomUUID(), action: entry, status: "pending" }],
+      });
       return;
     }
     const purchase = intent === "create" ? null : parsePurchaseQuestion(text, cards);
     const simulation = purchase ? simulatePurchase(data, { ...purchase, today }) : undefined;
-    const lastSimulation = previous?.simulation;
-    const context = [
-      actionsGuide(today, cards),
-      financialSummary(data),
-      simulation ? describeSimulation(simulation) : lastSimulation ? `ÚLTIMA ${describeSimulation(lastSimulation)}` : "",
-    ].filter(Boolean).join("\n\n");
-    const history = messages.filter((m) => m.content).slice(-sentHistory).map(({ role, content }) => ({ role, content }));
+    const topics = assistantTopic(text, latestQuestion);
+    const followUp = /^(?:e\b|esse\b|essa\b|quanto\b|por que\b|pq\b)/.test(normalizeRequest(text));
+    const lastSimulation = followUp ? previous?.simulation : undefined;
+    const history = followUp
+      ? messages.filter((m) => m.content && !m.failed).slice(-sentHistory).map(({ role, content }) => ({ role, content }))
+      : [];
     const answerId = crypto.randomUUID();
     setMessages((list) => [
       ...list,
@@ -270,12 +402,37 @@ export default function Assistant({ data, commands, showNotice }: Props) {
     setBusy(true);
     let raw = "";
     try {
+      const requestedMonth = assistantMonth(text, today);
+      const current = topics.length && requestedMonth !== data.month ? await commands.dashboard(requestedMonth) : data;
+      const words = normalizeRequest(text);
+      const watchlistRequest = /\b(?:lista de acompanhamento|minha lista|ativos que acompanho|watchlist)\b/.test(words);
+      const plan = topics.includes("portfolio") || watchlistRequest
+        ? await commands.investmentPlan().catch(() => null) : null;
+      const portfolioActivity = topics.includes("portfolio") && /\b(?:rendiment\w*|rentabilidade|proventos?|resgates?|movimentac\w*)\b/.test(words)
+        ? await commands.investmentMovements(requestedMonth + "-01", addDays(shiftMonth(requestedMonth, 1) + "-01", -1))
+          .then((movements) => {
+            const valuationSeries = current.valuations.filter(({ date }) => date.startsWith(requestedMonth));
+            const performance = movements.length ? portfolioMovementSummary(valuationSeries, movements) : null;
+            const details = movements.slice(0, 8).map((item) =>
+              `${item.date} ${movementLabel[item.kind]} ${money(item.amount)}`).join(", ");
+            return [
+              details ? "Movimentações registradas no mês: " + details : "Sem movimentações da carteira registradas no mês.",
+              performance ? `Resultado estimado de ${performance.from} a ${performance.to}: ${money(performance.result)} após fluxo líquido registrado de ${money(performance.cashIn)}. Depende de avaliações e movimentações completas.` : "",
+            ].filter(Boolean).join("\n");
+          }).catch(() => "O histórico de movimentações da carteira está indisponível.") : "";
+      const context = [
+        intent === "create" ? actionsGuide(today, cards) : "",
+        assistantFacts(current, topics),
+        portfolioActivity,
+        plan ? `Plano do usuário: objetivo ${plan.objective}; horizonte ${plan.horizonMonths} meses; tolerância ${riskLabel[plan.risk]}; metas ${plan.allocation.stock}% ações, ${plan.allocation.fund}% fundos, ${plan.allocation.fixed_income}% renda fixa.` : "",
+        simulation ? describeSimulation(simulation) : lastSimulation ? describeSimulation(lastSimulation) : "",
+      ].filter(Boolean).join("\n");
       await commands.assistant.ask(text, context, history, (chunk) => {
         raw += chunk;
         update(answerId, (m) => ({ ...m, content: visibleAnswer(raw) }));
-      });
+      }, { proposal: intent === "create", marketSymbols: watchlistRequest ? plan?.watchlist.slice(0, 3) : undefined });
       const { text: shown, raw: actions } = splitAnswer(raw);
-      const proposals = intent === "create" ? proposalsFrom(actions, { cards, today, accounts: data.accounts }) : [];
+      const proposals = intent === "create" ? withExpiration(proposalsFrom(actions, { cards, today, accounts: data.accounts })) : [];
       update(answerId, (m) => ({ ...m, content: shown, proposals: proposals.length ? proposals : undefined }));
     } catch (failure) {
       const message = failure instanceof Error ? failure.message : "O Nix não respondeu.";
@@ -288,13 +445,24 @@ export default function Assistant({ data, commands, showNotice }: Props) {
   function editProposal(messageId: string, proposalId: string, change: Partial<ProposedAction>) {
     update(messageId, (m) => ({
       ...m,
-      proposals: m.proposals?.map((p) => (p.id === proposalId ? { ...p, action: { ...p.action, ...change } as ProposedAction } : p)),
+      proposals: m.proposals?.map((p) => (p.id === proposalId && !p.submitted ? { ...p, action: { ...p.action, ...change } as ProposedAction } : p)),
     }));
   }
 
   async function confirm(messageId: string, proposal: Proposal) {
-    if (saving || proposalProblem(proposal.action)) return;
+    if (savingRef.current || proposal.status !== "pending" || proposalProblem(proposal.action)) return;
+    if (!proposal.expiresAt || Date.now() >= proposal.expiresAt) {
+      showNotice("A proposta expirou. Peça ao Nix uma nova proposta.", "error");
+      update(messageId, (m) => ({
+        ...m, proposals: m.proposals?.map((p) => p.id === proposal.id ? { ...p, status: "discarded" } : p),
+      }));
+      return;
+    }
+    savingRef.current = true;
     setSaving(proposal.id);
+    update(messageId, (m) => ({
+      ...m, proposals: m.proposals?.map((p) => p.id === proposal.id ? { ...p, submitted: true } : p),
+    }));
     const action = proposal.action;
     const change = action.type === "endRecurrence" || action.type === "cancelDetected" || action.type === "removePlanned"
       ? cancellationLabel[action.type] : undefined;
@@ -302,6 +470,9 @@ export default function Assistant({ data, commands, showNotice }: Props) {
       const today = todayInSaoPaulo();
       if (action.type === "cancelDetected") {
         if (!commands.subscriptions) throw new Error("A lista de assinaturas não está disponível.");
+        const current = (await commands.subscriptions.list()).find((item) => item.key === action.key);
+        if (!current || current.name !== action.description || current.amount !== action.amount || current.cadence !== action.cadence)
+          throw new Error("A assinatura mudou. Peça ao Nix uma nova proposta.");
         await commands.subscriptions.decide(action.key, "cancelled");
       } else {
         if (action.type === "endRecurrence" && action.effectiveMonth && action.effectiveMonth < today.slice(0, 7))
@@ -312,11 +483,12 @@ export default function Assistant({ data, commands, showNotice }: Props) {
         ...m,
         proposals: m.proposals?.map((p) => (p.id === proposal.id ? { ...p, status: "saved" } : p)),
       }));
-      showNotice(change ? `${change.done}.` : "Cadastrado.");
+      showNotice(change ? `${change.done}.` : action.type === "changeGoal" ? "Meta atualizada." : "Cadastrado.");
       await commands.refresh().catch(() => undefined);
     } catch (failure) {
       showNotice(failure instanceof Error ? failure.message : change ? "Não foi possível salvar a alteração." : "Não foi possível cadastrar.", "error");
     } finally {
+      savingRef.current = false;
       setSaving("");
     }
   }
@@ -518,6 +690,7 @@ const proposalTitle: Record<string, string> = {
 };
 
 function proposalIcon(action: ProposedAction): IconName {
+  if (action.type === "changeGoal" || action.type === "logInvestment") return "piggy";
   if (action.type === "installments") return "card";
   if (action.type === "recurring") return "repeat";
   if (action.type === "endRecurrence" || action.type === "cancelDetected" || action.type === "removePlanned") return "close";
@@ -542,6 +715,35 @@ function ProposalCard({
   onDiscard: () => void;
 }) {
   const { action, status } = proposal;
+  if (action.type === "logInvestment") {
+    if (status !== "pending") return <p className={`assistant-card assistant-proposal-done ${status}`}>
+      {status === "saved" ? "Movimentação registrada" : "Proposta descartada"} · {action.description}
+    </p>;
+    return <section className="assistant-card assistant-proposal" aria-label="Movimentação de investimento">
+      <header><Icon name="piggy" size={17} /><strong>{action.description}</strong></header>
+      <p>{movementLabel[action.kind]} de {money(action.amount)} em {dateLabel(action.date)}.</p>
+      <p>A movimentação entra no histórico. O saldo atual é atualizado pela próxima avaliação registrada.</p>
+      <div className="assistant-proposal-actions">
+        <button type="button" className="button secondary" disabled={saving} onClick={onDiscard}>Descartar</button>
+        <button type="button" className="button" disabled={saving} onClick={onConfirm}>Confirmar registro</button>
+      </div>
+    </section>;
+  }
+  if (action.type === "changeGoal") {
+    if (status !== "pending") {
+      return <p className={`assistant-card assistant-proposal-done ${status}`}>
+        {status === "saved" ? "Meta atualizada" : "Proposta descartada"} · {action.description}
+      </p>;
+    }
+    return <section className="assistant-card assistant-proposal" aria-label="Alteração de meta">
+      <header><Icon name="piggy" size={17} /><strong>{action.description}</strong></header>
+      <p>Valor atual {money(action.before)} · Novo valor {money(action.amount)}</p>
+      <div className="assistant-proposal-actions">
+        <button type="button" className="button secondary" onClick={onDiscard} disabled={saving}>Descartar</button>
+        <button type="button" className="button" onClick={onConfirm} disabled={saving}>Confirmar alteração</button>
+      </div>
+    </section>;
+  }
   if (action.type === "endRecurrence" || action.type === "cancelDetected" || action.type === "removePlanned") {
     const label = cancellationLabel[action.type];
     if (status !== "pending") {

@@ -1,45 +1,42 @@
 import { aiModel, type Ai } from "./categorize.ts";
+import { proposalPrompt, systemPrompt } from "./assistantPrompt.ts";
+import { directQuote, investmentMarket } from "./assistantMarket.ts";
 
-/**
- * Assistant chat (POST /api/chat). The app computes every number (src/frontend/purchase.ts) and
- * sends it as plain text; Workers AI only explains it. No database reads here, so a question
- * costs one auth check and one AI call, well inside the free plan.
- */
-
-export const limits = { question: 600, context: 12_000, history: 6, message: 2_000 };
-
+export { systemPrompt };
+export const limits = { question: 600, context: 4500, history: 4, message: 900 };
 export type ChatTurn = { role: "user" | "assistant"; content: string };
-
 export class ChatInputError extends Error {}
+export class ChatBodyTooLarge extends ChatInputError {}
 
-export const systemPrompt = [
-  "Você é o Nix, um dragãozinho de grafite que é o assistente financeiro do app pessoal do usuário. Fale na primeira pessoa, de forma simpática e direta, sem exagerar no personagem. Responda em português do Brasil, em até 3 parágrafos curtos ou uma lista curta.",
-  "Use SOMENTE os números do contexto enviado pelo app. Nunca invente valores nem refaça as contas: se a simulação já traz um resultado, cite-o.",
-  "Se faltar algum dado para responder, pergunte pelo dado na conversa.",
-  "Ao analisar uma compra, comente: o mês mais apertado, se algum mês fica negativo, o efeito na meta mensal de economia e nas metas, e a comparação com pagar à vista usando os investimentos, quando houver.",
-  "Valores sempre em reais, no formato R$ 1.234,56. Seja direto e prático, sem rodeios.",
-  "Você analisa os dados do próprio usuário; não é consultor financeiro e não recomenda investimentos específicos.",
-  "",
-  "PERGUNTAS E SIMULAÇÕES: responda apenas à pergunta. Exemplo: 'Quanto sobra se eu assinar um serviço de R$ 50 por mês?' pede uma previsão. Não ofereça cadastro nem escreva bloco de ações para cenários hipotéticos, comparações ou consultas. Se faltar o preço ou a frequência da cobrança, pergunte.",
-  "CANCELAMENTOS: você não altera o banco. Nunca diga que cancelou, apagou ou alterou algo. O app mostra uma confirmação de encerramento quando reconhece o pedido e localiza a recorrência pelo nome.",
-  "CADASTROS: só proponha quando o usuário pedir explicitamente para cadastrar, anotar ou registrar. Para cadastrar uma assinatura mensal, use tipo recorrente, natureza despesa e categoria Assinaturas.",
-  "Um gasto ou recebimento que já aconteceu (\"gastei 45 no mercado ontem\") é tipo \"gasto\" ou \"recebido\", com a data (AAAA-MM-DD) e, se ele disser, o cartão ou a conta em \"pagamento\".",
-  "Para isso, escreva uma frase curta dizendo o que vai propor e termine a resposta com um bloco exatamente assim (JSON válido, valores em reais como número, no máximo 3 itens):",
-  "```acoes",
-  '[{"tipo":"receita","descricao":"Freela","valor":1500,"mes":"AAAA-MM","dia":5},',
-  ' {"tipo":"despesa","descricao":"IPVA","valor":900,"mes":"AAAA-MM"},',
-  ' {"tipo":"parcelado","descricao":"TV","valor_total":4000,"parcelas":10,"cartao":"nome do cartão ou boleto","mes_inicio":"AAAA-MM"},',
-  ' {"tipo":"recorrente","natureza":"despesa","descricao":"Academia","valor":120,"dia":10,"mes_inicio":"AAAA-MM"},',
-  ' {"tipo":"gasto","descricao":"Mercado","valor":45.9,"data":"AAAA-MM-DD","pagamento":"nome do cartão ou da conta"}]',
-  "```",
-  "Use os meses da linha DATA do contexto (\"mês que vem\" é o próximo mês). Em parcelado, use valor_total ou valor_parcela. Omita campos que o usuário não informou.",
-  "Nunca diga que já cadastrou: o usuário confirma cada item no app. Sem pedido de cadastro, não inclua o bloco.",
-].join("\n");
+export async function readChatInput(request: Request): Promise<Record<string, unknown>> {
+  const maximum = 32_000;
+  if (Number(request.headers.get("content-length")) > maximum) throw new ChatBodyTooLarge("Mensagem muito longa.");
+  const reader = request.body?.getReader();
+  if (!reader) throw new ChatInputError("Pedido inválido.");
+  const decoder = new TextDecoder();
+  let size = 0;
+  let raw = "";
+  try {
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      size += next.value.byteLength;
+      if (size > maximum) {
+        await reader.cancel().catch(() => undefined);
+        throw new ChatBodyTooLarge("Mensagem muito longa.");
+      }
+      raw += decoder.decode(next.value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  let input: unknown;
+  try { input = JSON.parse(raw + decoder.decode()); } catch { throw new ChatInputError("Pedido inválido."); }
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new ChatInputError("Pedido inválido.");
+  return input as Record<string, unknown>;
+}
 
-const text = (value: unknown, max: number) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+const text = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
 
-/** Validates the app's request and builds the messages for the model. */
-export function chatMessages(input: Record<string, unknown>) {
+export function chatMessages(input: Record<string, unknown>, market: readonly object[] = []) {
   const question = text(input.question, limits.question);
   if (!question) throw new ChatInputError("Escreva uma pergunta.");
   const context = text(input.context, limits.context);
@@ -47,10 +44,11 @@ export function chatMessages(input: Record<string, unknown>) {
     .filter((turn): turn is ChatTurn => (turn?.role === "user" || turn?.role === "assistant") && typeof turn.content === "string")
     .slice(-limits.history)
     .map(({ role, content }) => ({ role, content: content.slice(0, limits.message) }));
+  const policy = input.proposal === true ? systemPrompt + "\n" + proposalPrompt : systemPrompt;
   return [
-    { role: "system", content: `${systemPrompt}\n\nDados do usuário:\n${context || "(o app não enviou dados)"}` },
+    { role: "system", content: policy },
     ...history,
-    { role: "user", content: question },
+    { role: "user", content: context || market.length ? JSON.stringify({ app: context, market, question }) : question },
   ];
 }
 
@@ -59,15 +57,18 @@ export const quotaExceeded = (error: unknown) =>
   /4006|daily free allocation|neurons/i.test(error instanceof Error ? error.message : String(error));
 
 /** Turns the Workers AI event stream (`data: {"response": "..."}`) into plain text chunks. */
-export function textStream(events: ReadableStream<Uint8Array>) {
+export function textStream(events: ReadableStream<Uint8Array>, report?: (usage: unknown) => void) {
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let pending = "";
+  let usage: unknown;
   const emit = (line: string, controller: TransformStreamDefaultController<Uint8Array>) => {
     const data = line.match(/^data:\s?(.*)$/)?.[1];
     if (!data || data === "[DONE]") return;
     try {
-      const chunk = (JSON.parse(data) as { response?: unknown }).response;
+      const event = JSON.parse(data) as { response?: unknown; usage?: unknown };
+      if (event.usage) usage = event.usage;
+      const chunk = event.response;
       if (typeof chunk === "string" && chunk) controller.enqueue(encoder.encode(chunk));
     } catch {
       // A malformed event only loses that piece of text.
@@ -82,18 +83,49 @@ export function textStream(events: ReadableStream<Uint8Array>) {
         for (const line of lines) emit(line.trim(), controller);
       },
       flush(controller) {
-        emit(pending.trim(), controller);
+      emit((pending + decoder.decode()).trim(), controller);
+      report?.(usage);
       },
     }),
   );
 }
 
-export async function answer(ai: Ai, input: Record<string, unknown>) {
-  const messages = chatMessages(input);
-  const result = await ai.run(aiModel, { messages, stream: true, max_tokens: 900, temperature: 0.3 });
+export async function answer(ai: Ai, input: Record<string, unknown>, options: {
+  marketToken?: string;
+  fetchMarket?: typeof fetch;
+  metrics?: (sample: { inputChars: number; marketAssets: number; elapsedMs: number; promptTokens?: number; completionTokens?: number }) => void;
+} = {}) {
+  const startedAt = Date.now();
+  let messages = chatMessages(input);
+  const previousQuestion = messages.slice(1, -1).findLast((turn) => turn.role === "user")?.content;
+  const market = input.proposal === true ? [] : await investmentMarket(
+    text(input.question, limits.question), previousQuestion, options.marketToken, options.fetchMarket,
+    Array.isArray(input.marketSymbols) ? input.marketSymbols.slice(0, 3) : [],
+  );
   const headers = { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" };
-  if (result instanceof ReadableStream) return new Response(textStream(result), { headers });
-  // Without streaming support the binding returns the whole answer at once.
-  const whole = (result as { response?: unknown })?.response;
-  return new Response(typeof whole === "string" ? whole : "", { headers });
+  const quote = directQuote(text(input.question, limits.question), market);
+  if (quote) {
+    options.metrics?.({ inputChars: 0, marketAssets: market.length, elapsedMs: Date.now() - startedAt,
+      promptTokens: 0, completionTokens: 0 });
+    return new Response(quote, { headers });
+  }
+  if (market.length) messages = chatMessages(input, market);
+  const report = (usage?: unknown) => {
+    const value = usage as { prompt_tokens?: unknown; completion_tokens?: unknown } | undefined;
+    options.metrics?.({
+      inputChars: messages.reduce((sum, message) => sum + message.content.length, 0),
+      marketAssets: market.length, elapsedMs: Date.now() - startedAt,
+      promptTokens: typeof value?.prompt_tokens === "number" ? value.prompt_tokens : undefined,
+      completionTokens: typeof value?.completion_tokens === "number" ? value.completion_tokens : undefined,
+    });
+  };
+  const result = await ai.run(aiModel, {
+    messages, stream: true, max_tokens: market.length || input.proposal === true ? 650 : 400, temperature: 0.2,
+  });
+  if (result instanceof ReadableStream) {
+    return new Response(textStream(result, report), { headers });
+  }
+  const whole = result as { response?: unknown; usage?: unknown };
+  report(whole?.usage);
+  return new Response(typeof whole?.response === "string" ? whole.response : "", { headers });
 }

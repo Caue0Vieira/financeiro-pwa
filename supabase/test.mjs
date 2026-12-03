@@ -135,6 +135,15 @@ await db.query("insert into public.monthly_budgets(month, amount_cents) values (
 const goal = (await db.query("insert into public.savings_goals(name,target_cents) values ('Viagem',90000) returning id")).rows[0].id;
 await db.query("insert into public.goal_contributions(goal_id,amount_cents,contributed_on) values ($1,25000,'2026-01-16')",[goal]);
 const asset = (await db.query("insert into public.investments(name,value_cents,as_of) values ('Tesouro',200000,'2026-01-10') returning id")).rows[0].id;
+await db.query("update public.investments set asset_class='fixed_income', matures_on='2027-01-10', liquidity_days=1 where id=$1", [asset]);
+await db.query("insert into public.investment_movements(investment_id, occurred_on, kind, amount_cents) values ($1,'2026-01-15','contribution',1000)", [asset]);
+const nixId = '00000000-0000-4000-8000-000000000123';
+const nixInstallments = { card, description: 'Compra pelo Nix', category: 'Casa', total: -10000, count: 2, first: '2026-01-01' };
+await db.query("select public.confirm_nix_creation($1,'card_installments',$2::jsonb)", [nixId, JSON.stringify(nixInstallments)]);
+await db.query("select public.confirm_nix_creation($1,'card_installments',$2::jsonb)", [nixId, JSON.stringify(nixInstallments)]);
+assert.equal((await db.query("select count(*)::int as n from public.transactions where description like 'Compra pelo Nix%'")).rows[0].n, 2);
+await assert.rejects(db.query("select public.confirm_nix_creation($1,'card_installments',$2::jsonb)", [nixId, JSON.stringify({ ...nixInstallments, count: 3 })]));
+await db.query("delete from public.transactions where description like 'Compra pelo Nix%'");
 await db.query("update public.investments set value_cents=210000,as_of='2026-01-20' where id=$1",[asset]);
 await db.query("update public.investments set value_cents=212000 where id=$1",[asset]);
 const planning=(await db.query("select public.nitido_planning('2026-01-01') as value")).rows[0].value;
@@ -285,6 +294,9 @@ assert.deepEqual((await db.query("select public.subscription_charges('2026-01-01
 assert.deepEqual((await db.query('update public.push_subscriptions set preferences=$1 returning id', ['{}'])).rows, []);
 const otherPlanning=(await db.query("select public.nitido_planning('2026-01-01') as value")).rows[0].value;
 assert.deepEqual(otherPlanning,{budget:0,targets:[],valuations:[]});
+assert.deepEqual((await db.query("select id from public.investment_movements")).rows, []);
+assert.deepEqual((await db.query("select proposal_id from public.nix_confirmed_creations")).rows, []);
+await assert.rejects(db.query("insert into public.investment_movements(investment_id, occurred_on, kind, amount_cents) values ($1,'2026-01-15','contribution',1000)", [asset]));
 assert.deepEqual((await db.query("select public.nitido_expense_days('2026-01-01','2026-02-01') as value")).rows[0].value,[]);
 await assert.rejects(()=>db.query("insert into public.goal_contributions(goal_id,amount_cents,contributed_on) values ($1,1,'2026-01-16')",[goal]));
 await assert.rejects(()=>db.query("select public.settle_invoice($1,$2,'2026-01-01',1)",[payment1,card]));

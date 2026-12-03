@@ -1,9 +1,10 @@
-import { useId, useState } from "react";
-import type { Dashboard, Valuation } from "../../contracts";
-import { shiftMonth, todayInSaoPaulo } from "../../date";
+import { useEffect, useId, useState } from "react";
+import type { Dashboard, InvestmentMovement, InvestmentPlan, Valuation } from "../../contracts";
+import { addDays, shiftMonth, todayInSaoPaulo } from "../../date";
 import { Icon, PageHeading } from "../components/common";
 import { dateLabel, money } from "../format";
-import type { OpenEditor } from "../types";
+import type { FinanceCommands, OpenEditor } from "../types";
+import { movementLabel, portfolioAllocation, portfolioMovementSummary } from "../assistantContext";
 
 const ranges = [
   [1, "1M"],
@@ -62,12 +63,59 @@ function PortfolioChart({ series }: { series: Valuation[] }) {
   );
 }
 
-export default function Investments({ data, setModal }: { data: Dashboard; setModal: OpenEditor }) {
+export default function Investments({ data, setModal, commands }: {
+  data: Dashboard; setModal: OpenEditor; commands: Pick<FinanceCommands, "investmentMovements" | "investmentPlan" | "mutate">;
+}) {
   const [range, setRange] = useState<(typeof ranges)[number][0]>(1);
   const contributed = data.investments.reduce((sum, item) => sum + item.contributed, 0);
+  const allocation = portfolioAllocation(data);
   const today = todayInSaoPaulo();
   const from = range ? shiftMonth(today.slice(0, 7), 1 - range) + "-01" : "";
   const series = data.valuations.filter(({ date }) => date >= from);
+  const [activity, setActivity] = useState<{ key: string; rows: InvestmentMovement[]; error?: string }>();
+  const [plan, setPlan] = useState<InvestmentPlan | null>();
+  const [planFailed, setPlanFailed] = useState(false);
+  const [selectedMovement, setSelectedMovement] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const activityFrom = from || "1900-01-01";
+  const activityKey = activityFrom + ":" + today;
+  const movements = activity?.key === activityKey ? activity.rows : [];
+  const movementSummary = movements.length ? portfolioMovementSummary(series, movements) : null;
+  const upcomingMaturities = data.investments.filter(({ maturesOn }) => maturesOn && maturesOn >= today && maturesOn <= addDays(today, 30))
+    .sort((left, right) => left.maturesOn!.localeCompare(right.maturesOn!));
+  useEffect(() => {
+    let active = true;
+    commands.investmentMovements(activityFrom, today).then((rows) => {
+      if (active) setActivity({ key: activityKey, rows });
+    }).catch(() => {
+      if (active) setActivity({ key: activityKey, rows: [], error: "Não consegui carregar as movimentações." });
+    });
+    return () => { active = false; };
+  }, [commands.investmentMovements, data, activityFrom, today, activityKey, revision]);
+  useEffect(() => {
+    let active = true;
+    commands.investmentPlan().then((value) => {
+      if (active) { setPlan(value); setPlanFailed(false); }
+    }).catch(() => {
+      if (active) setPlanFailed(true);
+    });
+    return () => { active = false; };
+  }, [commands.investmentPlan, data]);
+
+  async function deleteMovement(id: string) {
+    if (deleting) return;
+    setDeleting(true);
+    try {
+      await commands.mutate({ type: "deleteInvestmentMovement", id });
+      setSelectedMovement("");
+      setRevision((value) => value + 1);
+    } catch {
+      setActivity((current) => current && { ...current, error: "Não consegui excluir a movimentação." });
+    } finally {
+      setDeleting(false);
+    }
+  }
   const startValue = series[0]?.value ?? 0;
   const movement = series.length > 1 ? series.at(-1)!.value - startValue : undefined;
   return (
@@ -103,6 +151,10 @@ export default function Investments({ data, setModal }: { data: Dashboard; setMo
           )}
         </header>
         <PortfolioChart series={series} />
+        {movementSummary && (
+          <p className="empty">Fluxo líquido registrado entre avaliações {money(movementSummary.cashIn)} ·
+            Resultado estimado após movimentações {money(movementSummary.result)}. Confira se o histórico está completo.</p>
+        )}
       </section>
       <div className="segmented period-tabs portfolio-tabs" role="group" aria-label="Período da carteira">
         {ranges.map(([value, label]) => (
@@ -119,6 +171,11 @@ export default function Investments({ data, setModal }: { data: Dashboard; setMo
       <section className="panel screen-list portfolio-list">
         <header className="panel-head">
           <h2>Sua carteira</h2>
+          {allocation.some(({ label }) => label !== "Sem classe") && (
+            <span>{allocation.map(({ label, share }) =>
+              label + " " + share.toLocaleString("pt-BR", { style: "percent", maximumFractionDigits: 1 })
+            ).join(" · ")}</span>
+          )}
         </header>
         {data.investments.length === 0 ? (
           <p className="empty">Adicione seu primeiro investimento para acompanhar seu patrimônio.</p>
@@ -135,7 +192,8 @@ export default function Investments({ data, setModal }: { data: Dashboard; setMo
               </span>
               <span className="transaction-info">
                 <strong>{item.name}</strong>
-                <span>{item.institution || "Instituição não informada"}</span>
+                <span>{[item.assetCode, item.institution, item.maturesOn && `Vence em ${dateLabel(item.maturesOn)}`]
+                  .filter(Boolean).join(" · ") || "Instituição não informada"}</span>
               </span>
               <span className="portfolio-value">
                 <strong className="transaction-amount">{money(item.value)}</strong>
@@ -156,6 +214,39 @@ export default function Investments({ data, setModal }: { data: Dashboard; setMo
       <button className="button reference-investment-cta" onClick={() => setModal({ type: "investment" })}>
         Adicionar investimento <Icon name="arrowRight" size={17} />
       </button>
+      <section className="panel screen-list">
+        <header className="panel-head">
+          <h2>Plano de investimentos</h2>
+          {plan !== undefined && !planFailed && <button className="button secondary"
+            onClick={() => setModal({ type: "investment-plan", item: plan ?? undefined })}>{plan ? "Editar" : "Criar plano"}</button>}
+        </header>
+        {planFailed ? <p className="empty" role="status">Plano de investimentos indisponível.</p> : plan &&
+          <p className="empty">{plan.objective} · {plan.horizonMonths} meses · {plan.allocation.stock}% ações ·
+            {" "}{plan.allocation.fund}% fundos e ETFs · {plan.allocation.fixed_income}% renda fixa
+            {plan.watchlist.length ? ` · Acompanhando ${plan.watchlist.join(", ")}` : ""}</p>}
+      </section>
+      {upcomingMaturities.length > 0 && <section className="panel screen-list">
+        <header className="panel-head"><h2>Vencimentos em até 30 dias</h2></header>
+        {upcomingMaturities.map((item) => <p className="transaction" key={item.id}>{item.name} · {dateLabel(item.maturesOn!)}</p>)}
+      </section>}
+      {data.investments.length > 0 && <section className="panel screen-list">
+        <header className="panel-head">
+          <h2>Movimentações</h2>
+          <button className="button secondary" onClick={() => setModal({ type: "investment-movement" })}>Registrar</button>
+        </header>
+        {activity?.key === activityKey && activity.error && <p className="empty" role="status">{activity.error}</p>}
+        {activity?.key === activityKey && !activity.error && !movements.length && <p className="empty">Nenhuma movimentação nesse período.</p>}
+        {movements.slice(0, 30).map((item) => <div className="transaction" key={item.id}>
+          <span className="transaction-info"><strong>{movementLabel[item.kind]} · {money(item.amount)}</strong>
+            <span>{data.investments.find(({ id }) => id === item.investmentId)?.name} · {dateLabel(item.date)}</span>
+          </span>
+          {selectedMovement === item.id ? <>
+            <button className="button secondary" disabled={deleting} onClick={() => setSelectedMovement("")}>Voltar</button>
+            <button className="button" disabled={deleting} onClick={() => void deleteMovement(item.id)}>Confirmar exclusão</button>
+          </> : <button className="button secondary" disabled={deleting} onClick={() => setSelectedMovement(item.id)}>Excluir</button>}
+        </div>)}
+        {movements.length > 30 && <p className="empty">Mostrando as 30 movimentações mais recentes do período.</p>}
+      </section>}
     </>
   );
 }

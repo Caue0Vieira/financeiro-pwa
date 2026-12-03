@@ -7,7 +7,7 @@ import { chargeDate } from './recurring.ts';
  * shared by the Worker (which sends them from the cron) and the tests; no I/O here.
  */
 
-export type NoticeKind = 'bill_due' | 'invoice_closing' | 'large_expense' | 'budget' | 'monthly_summary' | 'subscription';
+export type NoticeKind = 'bill_due' | 'invoice_closing' | 'large_expense' | 'budget' | 'monthly_summary' | 'subscription' | 'investment_maturity';
 
 export const defaultPreferences: PushPreferences = {
   billDue: true,
@@ -17,6 +17,7 @@ export const defaultPreferences: PushPreferences = {
   budget: true,
   monthlySummary: true,
   subscriptions: true,
+  investmentMaturity: false,
 };
 
 /** Fills what a stored (or older) preferences object lacks; ignores anything unexpected. */
@@ -33,6 +34,7 @@ export function normalizePreferences(value: unknown): PushPreferences {
     budget: flag('budget'),
     monthlySummary: flag('monthlySummary'),
     subscriptions: flag('subscriptions'),
+    investmentMaturity: flag('investmentMaturity'),
   };
 }
 
@@ -44,6 +46,7 @@ export const preferenceOf: Record<NoticeKind, keyof PushPreferences> = {
   budget: 'budget',
   monthly_summary: 'monthlySummary',
   subscription: 'subscriptions',
+  investment_maturity: 'investmentMaturity',
 };
 
 /** Hours (São Paulo) each kind may be sent; outside them it waits for the next run. */
@@ -54,6 +57,7 @@ const sendingHours: Record<NoticeKind, [number, number]> = {
   budget: [8, 22],
   monthly_summary: [9, 21],
   subscription: [9, 21],
+  investment_maturity: [9, 21],
 };
 export const dueKinds = (hour: number) =>
   (Object.keys(sendingHours) as NoticeKind[]).filter((kind) => hour >= sendingHours[kind][0] && hour <= sendingHours[kind][1]);
@@ -197,6 +201,17 @@ export function composeNotices(items: NoticeItem[]): Notice[] {
       body: invoices.length === 1
         ? `A fatura do ${first.label} fecha em ${dayMonth(first.date!)}.${amount}`
         : `${list(invoices.map(({ label }) => label))} fecham em ${dayMonth(first.date!)}.`,
+    });
+  }
+
+  const maturities = byKind('investment_maturity');
+  if (maturities.length) {
+    notices.push({
+      kind: 'investment_maturity', refs: maturities.map(({ ref }) => ref),
+      tag: 'investimento-vencendo', url: screenUrl('investments'),
+      title: maturities.length === 1 ? 'Investimento perto do vencimento' : 'Investimentos perto do vencimento',
+      body: maturities.length === 1 ? 'Confira o prazo na sua carteira.' :
+        `${maturities.length} posições vencem nos próximos sete dias.`,
     });
   }
 

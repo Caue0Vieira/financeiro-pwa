@@ -1,4 +1,4 @@
-import type { Account, Assistant, Card, Coverage, Dashboard, Entry, FinanceService, Investment, Invoice, MonthlySummary, Profile, Receipt, PushNotifications, PushPreferences, Recurrence, SavingsTarget, SubscriptionStatus, Valuation } from '../contracts';
+import type { Account, Assistant, Card, Coverage, Dashboard, Entry, FinanceService, Investment, InvestmentMovement, InvestmentPlan, Invoice, MonthlySummary, Profile, Receipt, PushNotifications, PushPreferences, Recurrence, SavingsTarget, SubscriptionStatus, Valuation } from '../contracts';
 import { normalizePreferences } from '../notices.ts';
 import { buildSummary, fallbackText } from '../summary.ts';
 import { detectSubscriptions } from '../subscriptions.ts';
@@ -21,10 +21,13 @@ export function createDemoService(): FinanceService {
   /** Per-month invoice date adjustments, keyed by `${cardId}:${month}`. */
   const invoiceDateOverrides = new Map<string, { closingDate: string | null; dueDate: string | null }>();
   const investments: Investment[] = [
-    { id: 'acoes', institution: 'Corretora Pontal', name: 'Ações', contributed: 218025, value: 245060, updatedOn: todayInSaoPaulo() },
-    { id: 'fundo', institution: 'Corretora Pontal', name: 'Fundos de investimento', contributed: 113197, value: 123045, updatedOn: todayInSaoPaulo() },
-    { id: 'cripto', institution: 'Corretora Pontal', name: 'Criptomoedas', contributed: 55481, value: 63970, updatedOn: todayInSaoPaulo() },
+    { id: 'acoes', institution: 'Corretora Pontal', name: 'Ações', contributed: 218025, value: 245060, updatedOn: todayInSaoPaulo(), assetClass: 'stock' },
+    { id: 'fundo', institution: 'Corretora Pontal', name: 'Fundos de investimento', contributed: 113197, value: 123045, updatedOn: todayInSaoPaulo(), assetClass: 'fund' },
+    { id: 'cripto', institution: 'Corretora Pontal', name: 'Criptomoedas', contributed: 55481, value: 63970, updatedOn: todayInSaoPaulo(), assetClass: 'other' },
   ];
+  const investmentMovements: InvestmentMovement[] = [];
+  let investmentPlan: InvestmentPlan | null = null;
+  const savedInstallmentProposals = new Set<string>();
   const recurrences: Recurrence[] = [
     { id: 'internet', description: 'Internet residencial', amount: -11990, kind: 'expense', category: 'Moradia', startMonth: month, day: 26 },
     { id: 'streaming', description: 'Streaming', amount: -4490, kind: 'expense', category: 'Assinaturas', startMonth: month, day: 28 },
@@ -287,15 +290,21 @@ export function createDemoService(): FinanceService {
         .map((entry) => ({ ...entry }))
         .sort((a, b) => a.date.localeCompare(b.date));
     },
+    async investmentMovements(from, to) {
+      return investmentMovements.filter(({ date }) => date >= from && date <= to)
+        .sort((left, right) => right.date.localeCompare(left.date)).map((movement) => ({ ...movement }));
+    },
+    async investmentPlan() { return structuredClone(investmentPlan); },
     async mutate(action) {
       switch (action.type) {
         case 'saveEntry': {
+          if (action.proposalId && entries.some(({ id }) => id === action.proposalId)) return;
           const current = entries.find((entry) => entry.id === action.entry.id);
           if (current && allocations.some((item) => item.paymentId === current.id) &&
             (action.entry.amount !== current.amount || action.entry.kind !== 'card_payment')) {
             throw new Error('O pagamento já está vinculado a uma fatura.');
           }
-          const id = current?.id ?? crypto.randomUUID();
+          const id = current?.id ?? action.proposalId ?? crypto.randomUUID();
           put(entries, {
             ...action.entry, id, source: current?.source ?? (action.entry.recurrenceId ? 'recurrence' : 'manual'),
             tags: normalizeTags(action.entry.tags ?? current?.tags ?? []),
@@ -304,7 +313,9 @@ export function createDemoService(): FinanceService {
         }
         case 'deleteEntry':
           if (action.plannedExpenseOnly && !entries.some((item) => item.id === action.id && item.status === 'planned' &&
-            item.source === 'manual' && item.kind === 'expense' && !item.recurrenceId && !item.installmentCount)) {
+            item.source === 'manual' && item.kind === 'expense' && !item.recurrenceId && !item.installmentCount &&
+            (!action.expected || (item.date === action.expected.date && item.amount === action.expected.amount &&
+              item.description === action.expected.description)))) {
             throw new Error('O lançamento previsto não está mais disponível.');
           }
           if (allocations.some((item) => item.paymentId === action.id)) throw new Error('O pagamento está vinculado a uma fatura.');
@@ -355,8 +366,23 @@ export function createDemoService(): FinanceService {
         case 'deleteInvestment':
           remove(investments, action.id);
           values.delete(action.id);
+          for (const movement of investmentMovements.filter(({ investmentId }) => investmentId === action.id))
+            remove(investmentMovements, movement.id);
+          return;
+        case 'saveInvestmentMovement':
+          if (!investments.some(({ id }) => id === action.movement.investmentId))
+            throw new Error('Investimento não encontrado.');
+          if (!investmentMovements.some(({ id }) => id === action.movement.id))
+            investmentMovements.push({ ...action.movement });
+          return;
+        case 'deleteInvestmentMovement':
+          remove(investmentMovements, action.id);
+          return;
+        case 'saveInvestmentPlan':
+          investmentPlan = structuredClone(action.plan);
           return;
         case 'saveRecurrence': {
+          if (action.proposalId && recurrences.some(({ id }) => id === action.proposalId)) return;
           const previous = recurrences.find((item) => item.id === action.recurrence.id);
           // Turning "lançar sozinho" on or off alone changes no amount or date: no split by month.
           const sameCharge = previous && (['description', 'amount', 'kind', 'category', 'day', 'endMonth', 'cardId'] as const)
@@ -367,13 +393,16 @@ export function createDemoService(): FinanceService {
             previous.endMonth = shiftMonth(action.effectiveMonth, -1);
             put(recurrences, { ...action.recurrence, id: crypto.randomUUID(), startMonth: action.effectiveMonth });
           } else {
-            put(recurrences, { ...action.recurrence, id: action.recurrence.id ?? crypto.randomUUID() });
+            put(recurrences, { ...action.recurrence, id: action.recurrence.id ?? action.proposalId ?? crypto.randomUUID() });
           }
           return;
         }
         case 'endRecurrence': {
           const rule = recurrences.find((item) => item.id === action.id);
           if (!rule) throw new Error('Recorrência não encontrada.');
+          if (action.expected && (rule.description !== action.expected.description || rule.amount !== action.expected.amount ||
+            rule.startMonth !== action.expected.startMonth || rule.endMonth !== action.expected.endMonth))
+            throw new Error('A recorrência mudou. Peça ao Nix uma nova proposta.');
           const lastMonth = shiftMonth(action.endMonth, -1);
           if (!rule.endMonth || rule.endMonth > lastMonth) rule.endMonth = lastMonth;
           return;
@@ -387,6 +416,8 @@ export function createDemoService(): FinanceService {
         case 'saveTarget': {
           const id = action.target.id ?? crypto.randomUUID();
           const previous = targets.find((target) => target.id === id);
+          if (action.expected && (previous?.name !== action.expected.name || previous.amount !== action.expected.amount))
+            throw new Error('A meta mudou. Peça ao Nix uma nova proposta.');
           put(targets, { ...action.target, id, saved: previous?.saved ?? 0 });
           return;
         }
@@ -406,6 +437,7 @@ export function createDemoService(): FinanceService {
           }
           return;
         case 'addInstallments': {
+          if (action.proposalId && savedInstallmentProposals.has(action.proposalId)) return;
           const card = cards.find((item) => item.id === action.cardId);
           if (!card) throw new Error('Escolha um cartão.');
           const base = Math.floor(action.total / action.count);
@@ -417,6 +449,7 @@ export function createDemoService(): FinanceService {
               installmentNumber: index + 1, installmentCount: action.count, status: 'planned',
             });
           }
+          if (action.proposalId) savedInstallmentProposals.add(action.proposalId);
           return;
         }
         case 'saveInvoiceDates': {

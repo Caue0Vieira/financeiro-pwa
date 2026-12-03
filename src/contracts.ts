@@ -53,6 +53,25 @@ export interface Investment {
   contributed: number;
   value: number;
   updatedOn: string;
+  assetClass?: InvestmentClass | null;
+  assetCode?: string | null;
+  maturesOn?: string | null;
+  liquidityDays?: number | null;
+}
+export type InvestmentClass = "stock" | "fund" | "fixed_income" | "other";
+export interface InvestmentMovement {
+  id: string;
+  investmentId: string;
+  date: string;
+  kind: "contribution" | "withdrawal" | "distribution";
+  amount: number;
+}
+export interface InvestmentPlan {
+  objective: string;
+  horizonMonths: number;
+  risk: "low" | "medium" | "high";
+  allocation: Record<Exclude<InvestmentClass, "other">, number>;
+  watchlist: string[];
 }
 export interface Recurrence {
   id: string;
@@ -173,20 +192,23 @@ export interface Summaries {
 export interface CategoryBudget { category: string; amount: number }
 
 export type Action =
-  | { type: 'saveEntry'; entry: Omit<Entry, 'id' | 'source'> & { id?: string } }
-  | { type: 'deleteEntry'; id: string; plannedExpenseOnly?: boolean }
+  | { type: 'saveEntry'; entry: Omit<Entry, 'id' | 'source'> & { id?: string }; proposalId?: string }
+  | { type: 'deleteEntry'; id: string; plannedExpenseOnly?: boolean; expected?: Pick<Entry, 'date' | 'description' | 'amount'> }
   | { type: 'saveAccount'; account: Omit<Account, 'id'> & { id?: string } }
   | { type: 'saveCard'; card: Pick<Card, 'name' | 'dueDay' | 'closingDay'> & { id?: string; bank?: string; design?: string | null } }
   | { type: 'archiveCard'; id: string }
   | { type: 'saveInvestment'; investment: Omit<Investment, 'id'> & { id?: string } }
   | { type: 'deleteInvestment'; id: string }
-  | { type: 'saveRecurrence'; recurrence: Omit<Recurrence, 'id'> & { id?: string }; effectiveMonth?: string }
-  | { type: 'endRecurrence'; id: string; endMonth: string }
-  | { type: 'addInstallments'; cardId: string; description: string; category: string; total: number; count: number; firstMonth: string }
+  | { type: 'saveInvestmentMovement'; movement: InvestmentMovement }
+  | { type: 'deleteInvestmentMovement'; id: string }
+  | { type: 'saveInvestmentPlan'; plan: InvestmentPlan }
+  | { type: 'saveRecurrence'; recurrence: Omit<Recurrence, 'id'> & { id?: string }; effectiveMonth?: string; proposalId?: string }
+  | { type: 'endRecurrence'; id: string; endMonth: string; expected?: Pick<Recurrence, 'description' | 'amount' | 'startMonth' | 'endMonth'> }
+  | { type: 'addInstallments'; cardId: string; description: string; category: string; total: number; count: number; firstMonth: string; proposalId?: string }
   | { type: 'savePlannedInstallments'; entries: Pick<Entry, 'id' | 'date' | 'description' | 'amount' | 'category'>[] }
   | { type: 'saveGoal'; month: string; amount: number }
   | { type: 'saveBudget'; month: string; amount: number }
-  | { type: 'saveTarget'; target: Pick<SavingsTarget, 'name' | 'amount'> & { id?: string } }
+  | { type: 'saveTarget'; target: Pick<SavingsTarget, 'name' | 'amount'> & { id?: string }; expected?: Pick<SavingsTarget, 'name' | 'amount'> }
   | { type: 'deleteTarget'; id: string }
   | { type: 'contributeTarget'; id: string; amount: number }
   | { type: 'settleInvoice'; paymentId: string; cardId: string; month: string; amount: number }
@@ -233,6 +255,8 @@ export interface FinanceService {
   /** Tags already used, for suggestions. */
   tags(): Promise<string[]>;
   expenseRecurrences(month: string): Promise<Recurrence[]>;
+  investmentMovements(from: string, to: string): Promise<InvestmentMovement[]>;
+  investmentPlan(): Promise<InvestmentPlan | null>;
   mutate(action: Action): Promise<void>;
   confirmImport(payload: ImportPayload): Promise<ImportResult>;
   saveProfile(name: string, avatar?: File | null): Promise<void>;
@@ -316,6 +340,7 @@ export interface PushPreferences {
   monthlySummary: boolean;
   /** A new subscription was found or one got more expensive. */
   subscriptions: boolean;
+  investmentMaturity?: boolean;
 }
 export interface PushSubscriptionKeys { endpoint: string; p256dh: string; auth: string }
 export interface PushNotifications {
@@ -335,7 +360,8 @@ export interface Assistant {
    * Asks about the account. `context` carries the numbers the app computed (summary and
    * simulation); `onText` receives the answer as it arrives. Resolves with the whole answer.
    */
-  ask(question: string, context: string, history: AssistantTurn[], onText: (text: string) => void): Promise<string>;
+  ask(question: string, context: string, history: AssistantTurn[], onText: (text: string) => void,
+    options?: { proposal?: boolean; marketSymbols?: string[] }): Promise<string>;
 }
 
 export interface BankConnection { itemId: string; bank: string; status: string | null; lastSyncedAt: string | null }

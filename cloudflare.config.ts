@@ -26,6 +26,7 @@ export default defineConfig({
       VAPID_PRIVATE_KEY: bindings.secret(),
       // Workers AI: categorises what no learned rule covers (src/worker/categorize.ts).
       AI: bindings.ai(),
+      BRAPI_TOKEN: bindings.secret(),
     },
   },
 });

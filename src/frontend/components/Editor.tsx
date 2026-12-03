@@ -6,6 +6,9 @@ import type {
   EntryKind,
   FinanceService,
   Investment,
+  InvestmentClass,
+  InvestmentMovement,
+  InvestmentPlan,
   Receipts,
   Recurrence,
 } from "../../contracts";
@@ -65,6 +68,8 @@ export default function Editor({
   const today = todayInSaoPaulo();
   const entryDate = (type === "entry" && item?.date) || (today.startsWith(month) ? today : `${month}-01`);
   const investmentBalanceHint = useId();
+  const [movementId] = useState(() => type === "investment-movement" ? crypto.randomUUID() : "");
+  const [planError, setPlanError] = useState("");
   const [kind, setKind] = useState<EntryKind>(
     type === "entry" ? (modal.item?.kind ?? modal.kind ?? "expense") : "expense",
   );
@@ -170,6 +175,8 @@ export default function Editor({
     target: item ? "Editar meta financeira" : "Nova meta financeira",
     contribution: "Registrar aporte",
     investment: item ? "Editar investimento" : "Novo investimento",
+    "investment-movement": "Registrar movimentação",
+    "investment-plan": "Plano de investimentos",
     recurrence: item ? "Editar recorrência" : "Nova recorrência",
     card: item ? "Editar cartão" : linkedCard ? "Cartão de outro banco" : "Cartão avulso",
     settle: "Conciliar fatura",
@@ -224,6 +231,32 @@ export default function Editor({
       });
     else if (type === "contribution")
       void mutate({ type: "contributeTarget", id: item.id, amount: cents(f, "amount") });
+    else if (type === "investment-movement")
+      void mutate({
+        type: "saveInvestmentMovement",
+        movement: {
+          id: movementId, investmentId: read(f, "investmentId"), date: read(f, "date"),
+          amount: cents(f, "amount"), kind: read(f, "movementKind") as InvestmentMovement["kind"],
+        },
+      });
+    else if (type === "investment-plan") {
+      const allocation = { stock: Number(read(f, "stockPct")), fund: Number(read(f, "fundPct")),
+        fixed_income: Number(read(f, "fixedIncomePct")) };
+      if (allocation.stock + allocation.fund + allocation.fixed_income !== 100) {
+        setPlanError("As três porcentagens precisam somar 100%.");
+        return;
+      }
+      const watchlist = [...new Set(read(f, "watchlist").toUpperCase().split(/[\s,;]+/).filter(Boolean))];
+      if (watchlist.length > 12 || watchlist.some((symbol) => !/^[A-Z]{4}\d{1,2}$/.test(symbol))) {
+        setPlanError("Informe até 12 tickers válidos, separados por espaço ou vírgula.");
+        return;
+      }
+      setPlanError("");
+      void mutate({ type: "saveInvestmentPlan", plan: {
+        objective: read(f, "objective"), horizonMonths: Number(read(f, "horizonMonths")),
+        risk: read(f, "risk") as InvestmentPlan["risk"], allocation, watchlist,
+      } });
+    }
     else if (type === "investment")
       void mutate({
         type: "saveInvestment",
@@ -234,6 +267,10 @@ export default function Editor({
           contributed: cents(f, "contributed"),
           value: cents(f, "value"),
           updatedOn: read(f, "updatedOn") || item?.updatedOn || today,
+          assetClass: (read(f, "assetClass") as InvestmentClass) || (item?.assetClass ? null : undefined),
+          assetCode: read(f, "assetCode").toUpperCase() || (item?.assetCode ? null : undefined),
+          maturesOn: read(f, "maturesOn") || (item?.maturesOn ? null : undefined),
+          liquidityDays: read(f, "liquidityDays") === "" ? (item?.liquidityDays != null ? null : undefined) : Number(read(f, "liquidityDays")),
         },
       });
     else if (type === "card")
@@ -543,6 +580,47 @@ export default function Editor({
               <TagField value={tags} onChange={setTags} suggestions={knownTags} />
             </>
           )}
+          {type === "investment-plan" && <>
+            <Field label="Objetivo" name="objective" defaultValue={item?.objective} maxLength={100} required full />
+            <Field label="Prazo em meses" name="horizonMonths" type="number" min={1} max={600} step={1}
+              defaultValue={item?.horizonMonths} required />
+            <Field label="Tolerância a oscilações">
+              <Select name="risk" defaultValue={item?.risk ?? ""} required>
+                <option value="">Selecione</option>
+                <option value="low">Baixa</option>
+                <option value="medium">Média</option>
+                <option value="high">Alta</option>
+              </Select>
+            </Field>
+            <Field label="Meta em ações (%)" name="stockPct" type="number" min={0} max={100} step={1}
+              defaultValue={item?.allocation.stock} required />
+            <Field label="Meta em fundos e ETFs (%)" name="fundPct" type="number" min={0} max={100} step={1}
+              defaultValue={item?.allocation.fund} required />
+            <Field label="Meta em renda fixa (%)" name="fixedIncomePct" type="number" min={0} max={100} step={1}
+              defaultValue={item?.allocation.fixed_income} required />
+            <Field label="Ativos para acompanhar" name="watchlist" defaultValue={item?.watchlist.join(", ")}
+              placeholder="Ex.: PETR4, VALE3" maxLength={130} full />
+            {planError && <p role="alert">{planError}</p>}
+          </>}
+          {type === "investment-movement" && (
+            <>
+              <Field label="Investimento" full>
+                <Select name="investmentId" required>
+                  {data.investments.map((investment) => <option key={investment.id} value={investment.id}>{investment.name}</option>)}
+                </Select>
+              </Field>
+              <Field label="Movimentação" full>
+                <Select name="movementKind">
+                  <option value="contribution">Aporte</option>
+                  <option value="withdrawal">Resgate</option>
+                  <option value="distribution">Provento retirado da carteira</option>
+                </Select>
+              </Field>
+              <MoneyField label="Valor (R$)" name="amount" required />
+              <Field label="Data" name="date" type="date" defaultValue={today} max={today} required />
+              <p>Atualize o saldo atual do investimento na próxima avaliação para refletir a movimentação.</p>
+            </>
+          )}
           {type === "investment" && (
             <>
               <Field
@@ -560,6 +638,20 @@ export default function Editor({
                 placeholder="Ex.: Banco Inter"
                 full
               />
+              <Field label="Classe" full>
+                <Select name="assetClass" defaultValue={item?.assetClass ?? ""}>
+                  <option value="">Selecione</option>
+                  <option value="stock">Ações</option>
+                  <option value="fund">Fundos e ETFs</option>
+                  <option value="fixed_income">Renda fixa</option>
+                  <option value="other">Outros</option>
+                </Select>
+              </Field>
+              <Field label="Ticker ou CNPJ do fundo" name="assetCode" defaultValue={item?.assetCode ?? undefined}
+                placeholder="Ex.: PETR4" maxLength={32} />
+              <Field label="Vencimento" name="maturesOn" type="date" defaultValue={item?.maturesOn ?? undefined} />
+              <Field label="Resgate em dias úteis" name="liquidityDays" type="number" min={0} max={3650} step={1}
+                defaultValue={item?.liquidityDays ?? undefined} />
               <MoneyField
                 label="Valor aplicado (R$)"
                 name="contributed"

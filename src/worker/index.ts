@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import manifestSource from "../../public/manifest.webmanifest?raw";
-import { answer, ChatInputError, quotaExceeded } from "./assistant";
+import { answer, ChatBodyTooLarge, ChatInputError, quotaExceeded, readChatInput } from "./assistant";
 import { categorizeEveryone, categorizePending, type Ai } from "./categorize";
 import { manifestFor } from "./manifest";
 import { mapTransaction, purchasesAreNegative } from "./mapping";
@@ -26,6 +26,7 @@ export type Env = {
   PLUGGY_WEBHOOK_SECRET: string;
   /** Workers AI: classifies what no learned rule or merchant pattern covered. */
   AI?: Ai;
+  BRAPI_TOKEN?: string;
   /** Web Push (VAPID): raw P-256 public point and private scalar, base64url. See README. */
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
@@ -396,13 +397,20 @@ async function chat(env: Env, request: Request) {
     return json({ error: "Assistente ainda não configurado no servidor." }, 503);
   }
   try {
-    await signedInUser(servicesFor(env), request);
-    return await answer(env.AI, await body(request));
+    const auth = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    await signedInUser({ db: auth }, request);
+    return await answer(env.AI, await readChatInput(request), {
+      marketToken: env.BRAPI_TOKEN,
+      metrics: (sample) => console.info("nix.chat", sample),
+    });
   } catch (error) {
     if (error instanceof HttpError) return json({ error: error.message }, error.status);
+    if (error instanceof ChatBodyTooLarge) return json({ error: error.message }, 413);
     if (error instanceof ChatInputError) return json({ error: error.message }, 400);
     if (quotaExceeded(error)) return json({ error: "O Nix já respondeu o máximo de hoje. Volta amanhã; a simulação continua funcionando." }, 429);
-    console.error("/api/chat", error);
+    console.error("/api/chat", error instanceof Error ? error.name : "UnknownError");
     return json({ error: "O Nix não respondeu. Tente de novo." }, 502);
   }
 }

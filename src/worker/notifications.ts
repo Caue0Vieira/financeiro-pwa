@@ -84,6 +84,19 @@ export async function loadItems(db: SupabaseClient, devices: Device[], kinds: No
   const usersWanting = (kind: NoticeKind) =>
     [...new Set(devices.filter(({ prefs }) => prefs[preferenceOf[kind]]).map(({ user_id }) => user_id))];
 
+  const maturityUsers = kinds.includes("investment_maturity") ? usersWanting("investment_maturity") : [];
+  if (maturityUsers.length) {
+    const { data: assets } = await db.from("investments").select("id, user_id, matures_on")
+      .in("user_id", maturityUsers).gte("matures_on", today).lte("matures_on", addDays(today, 7))
+      .order("matures_on").limit(300);
+    for (const [userId, rows] of byUser(assets)) {
+      add(userId, rows.map((row) => ({
+        kind: "investment_maturity", ref: `${row.id}:${row.matures_on}`, label: "Investimento",
+        amount: 0, date: row.matures_on,
+      })));
+    }
+  }
+
   if (kinds.includes("bill_due") && usersWanting("bill_due").length) {
     const wanting = usersWanting("bill_due");
     const tomorrow = addDays(today, 1);

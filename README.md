@@ -93,6 +93,16 @@ A tela **Assinaturas** (em **Mais**) encontra cobranças recorrentes nos último
 
 No chat do assistente, frases como "gastei 45 no ifood ontem no nubank", "paguei 23,90 de uber no pix", "recebi 300 de freela" ou "comprei uma TV de 3 mil em 10x no inter" viram um cartão de cadastro para conferir e confirmar. O app entende valor, data (hoje, ontem, dia 12, 12/11, "na sexta"), cartão ou conta e estabelecimento sozinho, sem a IA ([parseQuickEntry](src/frontend/assistantActions.ts)), então funciona também na demonstração; frases fora desse padrão seguem para a IA, que pode propor o mesmo cadastro. No app instalado, segure o ícone e toque em **Novo gasto** para abrir o lançamento direto.
 
+### Nix e investimentos
+
+Na carteira, cadastre classe, ticker ou CNPJ, vencimento e prazo de resgate. Em **Plano de investimentos**, defina objetivo, prazo, tolerância a oscilações, percentuais por classe e uma lista de ativos. Registre aportes, resgates e proventos retirados da carteira em **Movimentações**. Atualize as avaliações de saldo para estimar o resultado entre datas. O resultado considera apenas os fluxos registrados entre as avaliações.
+
+No chat, experimente “vê se dah pra botá 1k em ações mes q vem”, “onde aportar R$ 1.000 seguindo meu plano”, “e se minha carteira cair 20%” ou “registra um aporte de 250 em PETR4”. As gravações pelo Nix exigem confirmação no cartão. Para alertas de vencimento, habilite **Perfil → Notificações → Vencimento de investimentos**.
+
+Antes de publicar, aplique no Supabase as migrações de investimentos e confirmação do Nix de 03/12/2026, em ordem. Para ampliar a cobertura de mercado, configure o segredo `BRAPI_TOKEN` no Worker. A disponibilidade de fundos, Tesouro e fundamentos depende do plano no provedor. CDBs, LCIs e LCAs ofertados pela instituição podem ser comparados com as condições fornecidas pelo usuário.
+
+O prompt mestre fica em [assistantPrompt.ts](src/worker/assistantPrompt.ts). Consultas locais evitam chamar Workers AI. As demais enviam o contexto por assunto. O Worker registra em `nix.chat` caracteres de entrada, quantidade de resultados, duração e tokens quando o provedor os retorna. As métricas excluem mensagens, valores financeiros e credenciais.
+
 ### Exportar dados
 
 Em **Perfil → Exportar dados**: a planilha CSV de qualquer período (data, descrição, valor, tipo, categoria, situação, conta ou cartão, fatura, parcela e tags; separada por `;`, com vírgula decimal, abre direto no Excel em português) e o extrato de um mês em PDF, com totais, gastos por categoria e todos os lançamentos. Os dois arquivos são gerados no aparelho ([src/frontend/exports.ts](src/frontend/exports.ts) e um gerador de PDF mínimo em [src/frontend/pdf.ts](src/frontend/pdf.ts)), sem biblioteca nem servidor.

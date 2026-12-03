@@ -1,4 +1,4 @@
-import type { Card, CategoryBudget, Entry, EntryKind, FinanceService, Investment, Invoice, Recurrence, SavingsTarget } from "../contracts";
+import type { Card, CategoryBudget, Entry, EntryKind, FinanceService, Investment, InvestmentPlan, Invoice, Recurrence, SavingsTarget } from "../contracts";
 
 export type Page =
   | "home"
@@ -18,6 +18,8 @@ export type Page =
 export type EditModal =
   | { type: "entry"; item?: Entry; kind?: EntryKind }
   | { type: "investment"; item?: Investment }
+  | { type: "investment-movement"; item?: never }
+  | { type: "investment-plan"; item?: InvestmentPlan }
   | { type: "recurrence"; item?: Recurrence }
   | { type: "settle"; item: Invoice }
   | { type: "invoice-dates"; item: Invoice }
@@ -39,5 +41,5 @@ export type OpenEditor = (modal: EditModal) => void;
 
 export type FinanceCommands = Pick<
   FinanceService,
-  "history" | "entries" | "search" | "tags" | "expenseRecurrences" | "mutate" | "confirmImport" | "saveProfile" | "changePassword" | "dashboard" | "analysis" | "bankConnections" | "assistant" | "push" | "summaries" | "subscriptions" | "receipts"
+  "history" | "entries" | "search" | "tags" | "expenseRecurrences" | "investmentMovements" | "investmentPlan" | "mutate" | "confirmImport" | "saveProfile" | "changePassword" | "dashboard" | "analysis" | "bankConnections" | "assistant" | "push" | "summaries" | "subscriptions" | "receipts"
 > & { refresh: () => Promise<void>; assistantHistoryScope: string };

@@ -165,13 +165,13 @@ export function createSupabaseService(
   };
   /** Streams the Worker's /api/chat answer (plain text) into `onText`. */
   const assistant: Assistant = {
-    async ask(question, context, history, onText) {
+    async ask(question, context, history, onText, options) {
       const { data } = await db.auth.getSession();
       if (!data.session) throw new Error("Sessão encerrada");
       const response = await fetch("/api/chat", {
         method: "POST",
         headers: { authorization: `Bearer ${data.session.access_token}`, "content-type": "application/json" },
-        body: JSON.stringify({ question, context, history }),
+        body: JSON.stringify({ question, context, history, ...options }),
       });
       if (!response.ok || !response.body) {
         const result = await response.json().catch(() => ({}));
@@ -471,6 +471,33 @@ export function createSupabaseService(
       fail(error);
       return (data ?? []).map(recurrence);
     },
+    async investmentMovements(from, to) {
+      const movements = [];
+      const size = 500;
+      for (let offset = 0; offset < 5_000; offset += size) {
+        const { data, error } = await db.from("investment_movements")
+          .select("id, investment_id, occurred_on, kind, amount_cents").gte("occurred_on", from).lte("occurred_on", to)
+          .order("occurred_on", { ascending: false }).order("id", { ascending: false }).range(offset, offset + size - 1);
+        fail(error);
+        const page = data ?? [];
+        movements.push(...page.map((row) => ({
+          id: row.id as string, investmentId: row.investment_id as string, date: row.occurred_on as string,
+          kind: row.kind as "contribution" | "withdrawal" | "distribution", amount: Number(row.amount_cents),
+        })));
+        if (page.length < size) return movements;
+      }
+      throw new Error("Há muitas movimentações nesse período. Consulte um intervalo menor.");
+    },
+    async investmentPlan() {
+      const { data, error } = await db.from("investment_plans")
+        .select("objective,horizon_months,risk,stock_pct,fund_pct,fixed_income_pct,watchlist").maybeSingle();
+      fail(error);
+      return data ? {
+        objective: data.objective, horizonMonths: data.horizon_months, risk: data.risk,
+        allocation: { stock: data.stock_pct, fund: data.fund_pct, fixed_income: data.fixed_income_pct },
+        watchlist: data.watchlist,
+      } : null;
+    },
     async mutate(action: Action) {
       switch (action.type) {
         case "saveEntry": {
@@ -488,7 +515,12 @@ export function createSupabaseService(
             invoice_month: e.invoiceMonth ? first(e.invoiceMonth) : null,
             ...(e.tags !== undefined && { tags: normalizeTags(e.tags) }),
           };
-          if (e.id && !e.id.startsWith("recurrence:")) {
+          if (action.proposalId) {
+            const { error } = await db.from("transactions").upsert({
+              ...row, id: action.proposalId, source: "manual",
+            }, { onConflict: "id", ignoreDuplicates: true });
+            fail(error);
+          } else if (e.id && !e.id.startsWith("recurrence:")) {
             const { data, error } = await db
               .from("transactions")
               .update(row)
@@ -509,9 +541,12 @@ export function createSupabaseService(
         case "deleteEntry":
           if (action.plannedExpenseOnly) {
             const paths = await receiptPaths("transaction_id", action.id);
-            const { data, error } = await db.from("transactions").delete().eq("id", action.id)
+            let query = db.from("transactions").delete().eq("id", action.id)
               .eq("status", "planned").eq("source", "manual").eq("kind", "expense")
-              .is("recurring_rule_id", null).is("installment_count", null).select("id").maybeSingle();
+              .is("recurring_rule_id", null).is("installment_count", null);
+            if (action.expected) query = query.eq("occurred_on", action.expected.date)
+              .eq("description", action.expected.description).eq("amount_cents", action.expected.amount);
+            const { data, error } = await query.select("id").maybeSingle();
             fail(error);
             if (!data) throw new Error("O lançamento previsto não está mais disponível.");
             if (paths.length) await db.storage.from("receipts").remove(paths);
@@ -557,12 +592,38 @@ export function createSupabaseService(
             contributed_cents: x.contributed,
             value_cents: x.value,
             as_of: x.updatedOn,
+            ...(x.assetClass !== undefined && { asset_class: x.assetClass }),
+            ...(x.assetCode !== undefined && { asset_code: x.assetCode }),
+            ...(x.maturesOn !== undefined && { matures_on: x.maturesOn }),
+            ...(x.liquidityDays !== undefined && { liquidity_days: x.liquidityDays }),
           });
           break;
         }
         case "deleteInvestment":
           await remove("investments", action.id);
           break;
+        case "saveInvestmentMovement": {
+          const movement = action.movement;
+          const { error } = await db.from("investment_movements").upsert({
+            id: movement.id, investment_id: movement.investmentId, occurred_on: movement.date,
+            kind: movement.kind, amount_cents: movement.amount,
+          }, { onConflict: "id", ignoreDuplicates: true });
+          fail(error);
+          break;
+        }
+        case "deleteInvestmentMovement":
+          await remove("investment_movements", action.id);
+          break;
+        case "saveInvestmentPlan": {
+          const u = await user();
+          const { plan } = action;
+          await upsert("investment_plans", {
+            user_id: u.id, objective: plan.objective, horizon_months: plan.horizonMonths, risk: plan.risk,
+            stock_pct: plan.allocation.stock, fund_pct: plan.allocation.fund,
+            fixed_income_pct: plan.allocation.fixed_income, watchlist: plan.watchlist,
+          });
+          break;
+        }
         case "saveGoal": {
           const u = await user();
           await upsert("monthly_goals", {
@@ -579,6 +640,15 @@ export function createSupabaseService(
         }
         case "saveTarget": {
           const { id, name, amount } = action.target;
+          if (action.expected) {
+            if (!id) throw new Error("Meta inválida.");
+            const { data, error } = await db.from("savings_goals").update({ name, target_cents: amount })
+              .eq("id", id).eq("name", action.expected.name).eq("target_cents", action.expected.amount)
+              .select("id").maybeSingle();
+            fail(error);
+            if (!data) throw new Error("A meta mudou. Peça ao Nix uma nova proposta.");
+            break;
+          }
           await upsert("savings_goals", { ...(id ? { id } : {}), name, target_cents: amount });
           break;
         }
@@ -602,6 +672,16 @@ export function createSupabaseService(
           break;
         }
         case "addInstallments": {
+          if (action.proposalId) {
+            const { error } = await db.rpc("confirm_nix_creation", {
+              p_proposal: action.proposalId, p_operation: "card_installments", p_payload: {
+                card: action.cardId, description: action.description, category: action.category,
+                total: -Math.abs(action.total), count: action.count, first: first(action.firstMonth),
+              },
+            });
+            fail(error);
+            break;
+          }
           const { error } = await db.rpc("add_installments", {
             p_card: action.cardId,
             p_description: action.description,
@@ -615,6 +695,14 @@ export function createSupabaseService(
         }
         case "saveRecurrence": {
           const r = action.recurrence;
+          if (action.proposalId) {
+            const { error } = await db.rpc("confirm_nix_creation", {
+              p_proposal: action.proposalId, p_operation: "recurrence",
+              p_payload: { ...r, startMonth: first(r.startMonth), endMonth: null },
+            });
+            fail(error);
+            break;
+          }
           const { error } = await db.rpc("save_recurrence", {
             p_data: {
               ...r,
@@ -630,12 +718,20 @@ export function createSupabaseService(
         }
         case "endRecurrence": {
           const lastDay = addDays(first(action.endMonth), -1);
-          const { data, error } = await db
+          let query = db
             .from("recurring_rules")
             .update({ ends_on: lastDay })
             .eq("id", action.id)
-            .or(`ends_on.is.null,ends_on.gte.${lastDay}`)
-            .select("id").maybeSingle();
+            .or(`ends_on.is.null,ends_on.gte.${lastDay}`);
+          if (action.expected) {
+            const expected = action.expected;
+            query = query.eq("description", expected.description).eq("amount_cents", expected.amount)
+              .gte("starts_on", first(expected.startMonth)).lt("starts_on", first(shiftMonth(expected.startMonth, 1)));
+            query = expected.endMonth
+              ? query.gte("ends_on", first(expected.endMonth)).lt("ends_on", first(shiftMonth(expected.endMonth, 1)))
+              : query.is("ends_on", null);
+          }
+          const { data, error } = await query.select("id").maybeSingle();
           fail(error);
           if (!data) throw new Error("A recorrência já foi encerrada ou não está disponível.");
           break;
@@ -944,6 +1040,10 @@ export function createSupabaseService(
           contributed: Number(x.contributed_cents),
           value: Number(x.value_cents),
           updatedOn: x.as_of,
+          assetClass: x.asset_class ?? undefined,
+          assetCode: x.asset_code ?? undefined,
+          maturesOn: x.matures_on ?? undefined,
+          liquidityDays: x.liquidity_days ?? undefined,
         })),
         recurrences: rules.map(recurrence),
         invoices: invoiceList,

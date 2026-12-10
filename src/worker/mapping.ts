@@ -105,6 +105,14 @@ const isCardPayment = (tx: PluggyTransaction) =>
   /pagamento\s+(de\s+)?fatura|pgto\.?\s*fatura|fatura\s+(do\s+)?cart/i.test(tx.description);
 
 /**
+ * A credit on the card that pays the invoice. On the card side banks name it only "PAGAMENTO ON
+ * LINE", "PAGTO DEBITO AUTOMATICO" or "PAGAMENTO RECEBIDO", without the word fatura; a refund
+ * carries the merchant's name ("ESTORNO …", "ALIEXPRESS …") instead.
+ */
+const isCardSidePayment = (tx: PluggyTransaction) =>
+  isCardPayment(tx) || /^\s*(pagamento|pagto|pgto)\b/i.test(tx.description);
+
+/**
  * Pluggy documents card purchases as positive amounts, but some connectors (the sandbox among
  * them) send them negative. Decide per account from the charges themselves, ignoring payments.
  */
@@ -112,7 +120,7 @@ export function purchasesAreNegative(transactions: readonly PluggyTransaction[])
   let negative = 0;
   let positive = 0;
   for (const tx of transactions) {
-    if (isCardPayment(tx) || tx.amount === 0) continue;
+    if (isCardSidePayment(tx) || tx.amount === 0) continue;
     if (tx.amount < 0) negative++;
     else positive++;
   }
@@ -198,7 +206,7 @@ export function mapTransaction(
 
   if (account.type === "CREDIT") {
     const charge = context.purchasesNegative ? tx.amount < 0 : tx.amount > 0;
-    if (!charge && isCardPayment(tx)) return null;
+    if (!charge && isCardSidePayment(tx)) return null;
     return {
       ...base,
       amount_cents: charge ? -cents : cents,

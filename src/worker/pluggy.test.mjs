@@ -52,6 +52,11 @@ test('card purchases become expenses; refunds stay positive; bill payments are s
   assert.equal(refund.kind, 'refund');
   assert.equal(refund.amount_cents, 2000);
   assert.equal(mapTransaction({ id: 'c', date: '2026-11-10T12:00:00Z', description: 'PAGAMENTO DE FATURA', amount: -500 }, card, context), null);
+  // Card-side payments often lack the word "fatura"; they must not become refunds.
+  for (const description of ['PAGAMENTO ON LINE', 'PAGTO DEBITO AUTOMATICO', 'Pagamento recebido']) {
+    assert.equal(mapTransaction({ id: 'c2', date: '2026-12-03', description, amount: -3029.93 }, card, context), null, description);
+  }
+  assert.equal(mapTransaction({ id: 'c3', date: '2026-12-03', description: 'ALIEXPRESS SAO PAULO', amount: -7.53 }, card, context).kind, 'refund');
   // Open-invoice purchases arrive PENDING and are imported; future installments are not.
   const open = mapTransaction({ id: 'd', date: '2026-11-10T12:00:00Z', description: 'LOJA', amount: 10, status: 'PENDING' }, card, { ...context, today: '2026-11-20' });
   assert.deepEqual([open.kind, open.amount_cents, open.status], ['expense', -1000, 'confirmed']);

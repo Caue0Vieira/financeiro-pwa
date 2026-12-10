@@ -1,25 +1,42 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { bankNameFor, dayOf, mapTransaction, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount } from "./mapping";
-import { inferCategory } from "../frontend/merchants";
-import { descriptionKey, loadRules } from "./categorize";
-import type { Pluggy, PluggyItem } from "./pluggy";
+import { bankNameFor, dayOf, invoiceMonthFor, mapTransaction, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount } from "./mapping.ts";
+import { inferCategory } from "../frontend/merchants.ts";
+import { descriptionKey, loadRules } from "./categorize.ts";
+import type { Pluggy, PluggyItem } from "./pluggy.ts";
 
 type Link = { pluggy_account_id: string; account_id: string | null; card_id: string | null };
 
 const fail = (error: { message: string } | null) => {
   if (error) throw new Error(error.message);
 };
+/** Unique violation: another sync of the same item (webhook, cron, "Sincronizar") got there first. */
+const duplicate = (error: { code?: string } | null) => error?.code === "23505";
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 
-/** The app account named after the bank (e.g. "Banco Inter"), created when missing. */
+/**
+ * The app account named after the bank (e.g. "Banco Inter"), created when missing. Two syncs of
+ * a new connection can run at once (the app's registration and the item/created webhook), so
+ * after creating it the oldest account with that name wins and a duplicate made here is removed.
+ */
 async function bankAccount(db: SupabaseClient, userId: string, bankName: string) {
-  const { data, error } = await db.from("accounts").select("id, name").eq("user_id", userId);
-  fail(error);
-  const existing = data?.find(({ name }) => name.trim().toLowerCase() === bankName.trim().toLowerCase());
-  if (existing) return existing.id as string;
+  const same = ({ name }: { name: string }) => name.trim().toLowerCase() === bankName.trim().toLowerCase();
+  const named = async () => {
+    const { data, error } = await db.from("accounts").select("id, name, created_at").eq("user_id", userId);
+    fail(error);
+    return ((data ?? []) as { id: string; name: string; created_at: string }[]).filter(same)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  };
+  const existing = (await named())[0];
+  if (existing) return existing.id;
   const created = await db.from("accounts").insert({ user_id: userId, name: bankName }).select("id").single();
   fail(created.error);
-  return created.data!.id as string;
+  const id = created.data!.id as string;
+  const winner = (await named())[0]?.id ?? id;
+  if (winner !== id) {
+    const removed = await db.from("accounts").delete().eq("id", id).eq("user_id", userId);
+    if (removed.error) console.error("duplicate bank account", id, removed.error.message);
+  }
+  return winner;
 }
 
 /** Links each Pluggy account to an app account (BANK) or card (CREDIT), creating them once. */
@@ -45,7 +62,19 @@ async function linkAccounts(db: SupabaseClient, userId: string, item: PluggyItem
       link = { pluggy_account_id: account.id, account_id: bankId, card_id: null };
     }
     const saved = await db.from("pluggy_accounts").insert({ ...link, user_id: userId, item_id: item.id });
-    fail(saved.error);
+    if (duplicate(saved.error)) {
+      // A concurrent sync linked this account first: use its link and drop the card made here.
+      if (link.card_id) {
+        const removed = await db.from("cards").delete().eq("id", link.card_id).eq("user_id", userId);
+        if (removed.error) console.error("duplicate card", link.card_id, removed.error.message);
+      }
+      const { data: winner, error: reread } = await db.from("pluggy_accounts")
+        .select("pluggy_account_id, account_id, card_id").eq("pluggy_account_id", account.id).single();
+      fail(reread);
+      link = winner as Link;
+    } else {
+      fail(saved.error);
+    }
     links.set(account.id, link);
   }
   return links;
@@ -157,10 +186,8 @@ export async function syncItem(
         category_source: learned(row.description) === row.category ? "rule" : null,
       }));
     for (let i = 0; i < fresh.length; i += 500) {
-      const { error } = await db.from("transactions").insert(fresh.slice(i, i + 500));
-      fail(error);
+      inserted += await insertNew(db, userId, target, fresh.slice(i, i + 500));
     }
-    inserted += fresh.length;
   }
 
   const updated = await db.from("pluggy_items")
@@ -175,10 +202,101 @@ export async function syncItem(
   return { inserted };
 }
 
-/** Removes transactions Pluggy reported as deleted (webhook transactions/deleted). */
+type Target = { column: string; id: string };
+
+/**
+ * Inserts rows not imported yet. When a concurrent sync of the same item inserted some of them
+ * first, the batch fails on the unique external id; the rows already there are then skipped.
+ */
+async function insertNew(db: SupabaseClient, userId: string, target: Target, rows: { external_id: string }[]) {
+  const first = await db.from("transactions").insert(rows);
+  if (!duplicate(first.error)) {
+    fail(first.error);
+    return rows.length;
+  }
+  const { data, error } = await db.from("transactions").select("external_id")
+    .eq("user_id", userId).eq(target.column, target.id).in("external_id", rows.map((row) => row.external_id));
+  fail(error);
+  const there = new Set((data ?? []).map(({ external_id }) => external_id as string));
+  const rest = rows.filter((row) => !there.has(row.external_id));
+  if (!rest.length) return 0;
+  const retry = await db.from("transactions").insert(rest);
+  fail(retry.error);
+  return rest.length;
+}
+
+/**
+ * Removes transactions Pluggy reported as deleted (webhook transactions/deleted). A bill payment
+ * already allocated to an invoice stays: deleting it would undo the user's settlement (and the
+ * invoice payment's foreign key refuses it).
+ */
 export async function deleteTransactions(db: SupabaseClient, userId: string, ids: string[]) {
-  if (!ids.length) return;
-  const { error } = await db.from("transactions").delete()
+  if (!ids.length) return { deleted: 0, kept: 0 };
+  const { data, error } = await db.from("transactions").select("id")
     .eq("user_id", userId).eq("source", "pluggy").in("external_id", ids);
   fail(error);
+  const rows = (data ?? []).map(({ id }) => id as string);
+  if (!rows.length) return { deleted: 0, kept: 0 };
+  const paid = await db.from("invoice_payments").select("transaction_id").eq("user_id", userId).in("transaction_id", rows);
+  fail(paid.error);
+  const allocated = new Set((paid.data ?? []).map(({ transaction_id }) => transaction_id as string));
+  const removable = rows.filter((id) => !allocated.has(id));
+  if (allocated.size) console.warn("pluggy deleted allocated payments, kept", [...allocated]);
+  if (removable.length) {
+    const removed = await db.from("transactions").delete().eq("user_id", userId).in("id", removable);
+    fail(removed.error);
+  }
+  return { deleted: removable.length, kept: allocated.size };
+}
+
+export type ChangedTransactions = { itemId?: string; accountId?: string; transactionIds?: string[] };
+
+/**
+ * Webhook transactions/updated: re-reads the changed transactions and updates date, description
+ * and amount, keeping what the app decided on import: the category, the sign (expense or credit)
+ * and, for installments, the month each one was moved to. A new date also moves a card charge to
+ * the invoice of that date.
+ */
+export async function updateTransactions(db: SupabaseClient, pluggy: Pluggy, userId: string, event: ChangedTransactions) {
+  if (!event.itemId || !event.accountId || !event.transactionIds?.length) return 0;
+  const ids = event.transactionIds.slice(0, 500);
+  const { data: existing, error } = await db.from("transactions")
+    .select("id, external_id, card_id, occurred_on, description, amount_cents, installment_count, invoice_month")
+    .eq("user_id", userId).eq("source", "pluggy").in("external_id", ids);
+  fail(error);
+  type Stored = { id: string; external_id: string; card_id: string | null; occurred_on: string; description: string; amount_cents: number; installment_count: number | null; invoice_month: string | null };
+  const stored = new Map(((existing ?? []) as Stored[]).map((row) => [row.external_id, row]));
+  if (!stored.size) return 0;
+
+  const cardIds = [...new Set([...stored.values()].map((row) => row.card_id).filter((id): id is string => Boolean(id)))];
+  const cards = new Map<string, { closing_day: number | null; due_day: number | null }>();
+  if (cardIds.length) {
+    const { data, error: cardError } = await db.from("cards").select("id, closing_day, due_day").eq("user_id", userId).in("id", cardIds);
+    fail(cardError);
+    for (const card of data ?? []) cards.set(card.id, card);
+  }
+
+  let updated = 0;
+  for (const tx of await pluggy.transactions(event.accountId, { ids })) {
+    const old = stored.get(tx.id);
+    const cents = Math.round(Math.abs(tx.amount) * 100);
+    if (!old || !cents) continue;
+    const change: Record<string, unknown> = {};
+    const description = tx.description.trim() || "Lançamento";
+    if (description !== old.description) change.description = description;
+    const amount = Math.sign(old.amount_cents) * cents;
+    if (amount !== old.amount_cents) change.amount_cents = amount;
+    // Installments keep the month they were spread to (see spreadInstallments).
+    const date = saoPauloDate(tx.date);
+    if ((old.installment_count ?? 1) < 2 && date !== old.occurred_on) {
+      change.occurred_on = date;
+      const card = old.card_id ? cards.get(old.card_id) : undefined;
+      if (card) change.invoice_month = invoiceMonthFor(date, card.closing_day, card.due_day) ?? old.invoice_month;
+    }
+    if (!Object.keys(change).length) continue;
+    const saved = await db.from("transactions").update(change).eq("id", old.id).eq("user_id", userId);
+    fail(saved.error);
+    updated++;
+  }
+  return updated;
 }

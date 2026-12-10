@@ -3,9 +3,8 @@ import manifestSource from "../../public/manifest.webmanifest?raw";
 import { answer, ChatBodyTooLarge, ChatInputError, quotaExceeded, readChatInput } from "./assistant";
 import { categorizeEveryone, categorizePending, type Ai } from "./categorize";
 import { manifestFor } from "./manifest";
-import { mapTransaction, purchasesAreNegative } from "./mapping";
 import { PluggyError, pluggyClient, tokenHeader, validSignature, validToken, type Pluggy } from "./pluggy";
-import { deleteTransactions, syncItem } from "./sync";
+import { deleteTransactions, syncItem, updateTransactions } from "./sync";
 import { pruneLog, runNotices, saoPauloClock, SubrequestBudget } from "./notifications";
 import { generateSummaries } from "./summaries";
 import { summaryFrom } from "../summary";
@@ -174,21 +173,48 @@ type WebhookEvent = {
   transactionIds?: string[];
 };
 
-/** Re-reads changed transactions and updates date, description and amount (keeps the user's category). */
-async function updateTransactions({ db, pluggy }: Services, userId: string, event: WebhookEvent) {
-  if (!event.itemId || !event.accountId || !event.transactionIds?.length) return;
-  const account = (await pluggy.accounts(event.itemId)).find(({ id }) => id === event.accountId);
-  if (!account) return;
-  const transactions = await pluggy.transactions(account.id, { ids: event.transactionIds.slice(0, 500) });
-  const purchasesNegative = account.type === "CREDIT" && purchasesAreNegative(transactions);
-  for (const tx of transactions) {
-    const row = mapTransaction(tx, account, { closingDay: null, dueDay: null, purchasesNegative, categorize: () => "" });
-    if (!row) continue;
-    const { error } = await db.from("transactions")
-      .update({ occurred_on: row.occurred_on, description: row.description, amount_cents: row.amount_cents })
-      .eq("user_id", userId).eq("source", "pluggy").eq("external_id", row.external_id);
-    if (error) throw error;
+/** Events the cron's sync doesn't redo by itself, so a failed one is queued and retried. */
+const retried = new Set(["transactions/updated", "transactions/deleted"]);
+/** A queued event is dropped after this many failed tries. */
+const maxAttempts = 5;
+
+/** What a webhook event changes; throws on failure (the caller queues or logs it). */
+async function handleEvent(services: Services, userId: string, event: WebhookEvent) {
+  const { db } = services;
+  const check = ({ error }: { error: { message: string } | null }) => {
+    if (error) throw new Error(error.message);
+  };
+  switch (event.event) {
+    case "item/deleted":
+      check(await db.from("pluggy_items").delete().eq("item_id", event.itemId!));
+      break;
+    case "item/error":
+    case "item/waiting_user_action":
+    case "item/waiting_user_input":
+      check(await db.from("pluggy_items").update({ status: event.event.slice(5).toUpperCase() }).eq("item_id", event.itemId!));
+      break;
+    case "transactions/deleted":
+      await deleteTransactions(db, userId, event.transactionIds ?? []);
+      break;
+    case "transactions/updated":
+      await updateTransactions(db, services.pluggy, userId, event);
+      break;
+    case "item/created":
+    case "item/updated":
+    case "transactions/created":
+      await syncItem(db, services.pluggy, userId, event.itemId!);
+      await autoCategorize(services, userId);
+      await notifyLargeExpenses(services.env, userId);
+      break;
   }
+}
+
+/** Keeps a failed event for the cron (retryEvents). Without the table, it is only logged. */
+async function queueRetry({ db }: Services, userId: string, event: WebhookEvent) {
+  if (!event.eventId || !retried.has(event.event)) return;
+  const { error } = await db.from("pluggy_event_retries")
+    .upsert({ event_id: event.eventId, user_id: userId, payload: event }, { onConflict: "event_id", ignoreDuplicates: true });
+  if (error) console.error("pluggy retry queue", event.eventId, error.message);
 }
 
 async function webhook(services: Services, request: Request, context: Context) {
@@ -198,46 +224,71 @@ async function webhook(services: Services, request: Request, context: Context) {
   const authentic = validToken(request.headers.get(tokenHeader), secret)
     || (await validSignature(request.headers.get("x-pluggy-signature"), raw, secret));
   if (!authentic) return json({ error: "unauthorized" }, 401);
-  const event = JSON.parse(raw) as WebhookEvent;
+  let event: WebhookEvent;
+  try {
+    event = JSON.parse(raw) as WebhookEvent;
+  } catch {
+    return json({ error: "invalid body" }, 400);
+  }
+  if (!event || typeof event.event !== "string") return json({ error: "invalid body" }, 400);
   if (event.eventId) {
     const seen = await services.db.from("pluggy_events").insert({ event_id: event.eventId });
     if (seen.error?.code === "23505") return json({ ok: true, duplicate: true });
     if (seen.error) throw seen.error;
   }
-  if (!event.itemId) return json({ ok: true });
-  const { data: owner, error } = await services.db.from("pluggy_items").select("user_id").eq("item_id", event.itemId).maybeSingle();
-  if (error) throw error;
-  if (!owner) return json({ ok: true, ignored: true });
-  const userId = owner.user_id as string;
+  // Until the 2xx goes out, a failure must let Pluggy's retry through: forget the event id.
+  const forget = async () => {
+    if (event.eventId) await services.db.from("pluggy_events").delete().eq("event_id", event.eventId);
+  };
+  let userId: string;
+  try {
+    if (!event.itemId) return json({ ok: true });
+    const { data: owner, error } = await services.db.from("pluggy_items").select("user_id").eq("item_id", event.itemId).maybeSingle();
+    if (error) throw error;
+    if (!owner) return json({ ok: true, ignored: true });
+    userId = owner.user_id as string;
+  } catch (error) {
+    await forget().catch(() => undefined);
+    throw error;
+  }
 
-  // Pluggy expects a 2xx within 10 s: answer now, work after the response.
+  // Pluggy expects a 2xx within 10 s: answer now, work after the response. Pluggy won't resend
+  // after the 2xx, so a failed update or delete goes to the cron's retry queue.
   context.waitUntil((async () => {
-    switch (event.event) {
-      case "item/deleted":
-        await services.db.from("pluggy_items").delete().eq("item_id", event.itemId);
-        break;
-      case "item/error":
-      case "item/waiting_user_action":
-      case "item/waiting_user_input":
-        await services.db.from("pluggy_items").update({ status: event.event.slice(5).toUpperCase() }).eq("item_id", event.itemId);
-        break;
-      case "transactions/deleted":
-        await deleteTransactions(services.db, userId, event.transactionIds ?? []);
-        break;
-      case "transactions/updated":
-        await updateTransactions(services, userId, event);
-        break;
-      case "item/created":
-      case "item/updated":
-      case "transactions/created":
-        await syncItem(services.db, services.pluggy, userId, event.itemId!);
-        await autoCategorize(services, userId);
-        await notifyLargeExpenses(services.env, userId);
-        break;
+    try {
+      await handleEvent(services, userId, event);
+    } catch (error) {
+      console.error("pluggy webhook", event.event, error);
+      await queueRetry(services, userId, event);
     }
     await services.db.from("pluggy_events").delete().lt("received_at", new Date(Date.now() - 30 * 86_400_000).toISOString());
   })().catch((error) => console.error("pluggy webhook", event.event, error)));
   return json({ ok: true });
+}
+
+/**
+ * Cron: tries again the webhook updates and deletes that failed (oldest first, a few per run to
+ * stay within the subrequest limit). Gives up on an event after maxAttempts tries.
+ */
+async function retryEvents(services: Services, limit = 2) {
+  const { db } = services;
+  const { data, error } = await db.from("pluggy_event_retries").select("event_id, user_id, payload, attempts")
+    .order("created_at", { ascending: true }).limit(limit);
+  if (error) {
+    console.error("pluggy retry queue", error.message);
+    return;
+  }
+  for (const row of data ?? []) {
+    try {
+      await handleEvent(services, row.user_id, row.payload as WebhookEvent);
+      await db.from("pluggy_event_retries").delete().eq("event_id", row.event_id);
+    } catch (failure) {
+      const attempts = (row.attempts ?? 0) + 1;
+      console.error("pluggy retry", row.event_id, attempts, failure);
+      if (attempts >= maxAttempts) await db.from("pluggy_event_retries").delete().eq("event_id", row.event_id);
+      else await db.from("pluggy_event_retries").update({ attempts, created_at: new Date().toISOString() }).eq("event_id", row.event_id);
+    }
+  }
 }
 
 /**
@@ -247,6 +298,7 @@ async function webhook(services: Services, request: Request, context: Context) {
  * comes around every few hours.
  */
 async function syncStalestItem(services: Services) {
+  await retryEvents(services).catch((failure) => console.error("pluggy retry", failure));
   const { data, error } = await services.db.from("pluggy_items").select("item_id, user_id")
     .order("last_synced_at", { ascending: true, nullsFirst: true }).limit(1);
   if (error) throw error;

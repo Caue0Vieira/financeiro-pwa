@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { register } from 'node:module';
+import { test } from 'node:test';
+
+// sync.ts reaches the merchant icons (src/frontend/merchants.ts); outside Vite they load as their path.
+register('data:text/javascript,' + encodeURIComponent(`
+  export async function load(url, context, next) {
+    if (/\\.(svg|png|webp)$/.test(url)) return { format: 'module', source: 'export default ' + JSON.stringify(url), shortCircuit: true };
+    return next(url, context);
+  }`));
+const { deleteTransactions, syncItem, updateTransactions } = await import('./sync.ts');
+
+/**
+ * In-memory stand-in for the Supabase client with the unique keys that matter here. Every query
+ * yields to the event loop first, so two syncs started together interleave like real requests.
+ */
+function memoryDb(seed = {}) {
+  const tables = { accounts: [], cards: [], pluggy_items: [], pluggy_accounts: [], transactions: [], invoice_payments: [], ...seed };
+  let clock = 0;
+  const unique = {
+    pluggy_accounts: (row) => [row.pluggy_account_id],
+    transactions: (row) => row.external_id && [row.user_id, row.account_id ?? '', row.card_id ?? '', row.external_id],
+  };
+  const matches = (row, filters) => filters.every(([op, column, value]) =>
+    op === 'eq' ? row[column] === value
+      : op === 'in' ? value.includes(row[column])
+        : op === 'gte' ? row[column] >= value
+          : op === 'lt' ? row[column] < value : true);
+  const from = (table) => {
+    const q = { action: 'select', filters: [], returning: false, mode: 'many', range: null };
+    const run = async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      const rows = tables[table] ??= [];
+      let result = [];
+      if (q.action === 'insert') {
+        const added = (Array.isArray(q.payload) ? q.payload : [q.payload])
+          .map((row) => ({ id: `${table}-${++clock}`, created_at: String(clock).padStart(6, '0'), ...row }));
+        const key = unique[table];
+        if (key) {
+          const keys = new Set(rows.map(key).filter(Boolean).map(String));
+          for (const row of added) {
+            const k = key(row);
+            if (k && keys.has(String(k))) return { data: null, error: { code: '23505', message: 'duplicate key' } };
+            if (k) keys.add(String(k));
+          }
+        }
+        rows.push(...added);
+        result = added;
+      } else {
+        const hit = rows.filter((row) => matches(row, q.filters));
+        if (q.action === 'update') hit.forEach((row) => Object.assign(row, q.payload));
+        if (q.action === 'delete') tables[table] = rows.filter((row) => !hit.includes(row));
+        result = q.range ? hit.slice(q.range[0], q.range[1] + 1) : hit;
+      }
+      if (q.action !== 'select' && !q.returning) return { data: null, error: null };
+      if (q.mode === 'single') return result.length === 1 ? { data: result[0], error: null } : { data: null, error: { message: 'not one row' } };
+      if (q.mode === 'maybe') return { data: result[0] ?? null, error: null };
+      return { data: result, error: null };
+    };
+    const chain = {
+      select() { if (q.action !== 'select') q.returning = true; return chain; },
+      insert(payload) { q.action = 'insert'; q.payload = payload; return chain; },
+      update(payload) { q.action = 'update'; q.payload = payload; return chain; },
+      delete() { q.action = 'delete'; return chain; },
+      eq(column, value) { q.filters.push(['eq', column, value]); return chain; },
+      in(column, value) { q.filters.push(['in', column, value]); return chain; },
+      gte(column, value) { q.filters.push(['gte', column, value]); return chain; },
+      lt(column, value) { q.filters.push(['lt', column, value]); return chain; },
+      order() { return chain; },
+      limit() { return chain; },
+      range(start, end) { q.range = [start, end]; return chain; },
+      single() { q.mode = 'single'; return chain; },
+      maybeSingle() { q.mode = 'maybe'; return chain; },
+      then(resolve, reject) { return run().then(resolve, reject); },
+    };
+    return chain;
+  };
+  return { tables: () => tables, from };
+}
+
+const user = 'user-1';
+const today = new Date().toISOString().slice(0, 10);
+const pluggy = (transactions) => ({
+  item: async () => ({ id: 'item-1', status: 'UPDATED', connector: { id: 1, name: 'Nubank' } }),
+  accounts: async () => [
+    { id: 'pa-bank', type: 'BANK', name: 'Conta', balance: 100 },
+    { id: 'pa-card', type: 'CREDIT', name: 'Cartão', balance: 50, creditData: { balanceCloseDate: '2026-11-03', balanceDueDate: '2026-11-10' } },
+  ],
+  transactions: async (accountId, { ids } = {}) => (transactions[accountId] ?? []).filter((tx) => !ids || ids.includes(tx.id)),
+});
+
+test('two syncs of a new connection at once create one bank account, one card and no duplicate rows', async () => {
+  const db = memoryDb({ pluggy_items: [{ item_id: 'item-1', user_id: user, last_synced_at: null, history_synced_at: null }] });
+  const bank = pluggy({
+    'pa-bank': [{ id: 't1', date: today, description: 'PADARIA', amount: -12 }],
+    'pa-card': [{ id: 't2', date: today, description: 'LOJA', amount: 30 }],
+  });
+  const results = await Promise.all([syncItem(db, bank, user, 'item-1'), syncItem(db, bank, user, 'item-1')]);
+  const tables = db.tables();
+  assert.equal(tables.accounts.length, 1);
+  assert.equal(tables.cards.length, 1);
+  assert.equal(tables.pluggy_accounts.length, 2);
+  assert.equal(tables.pluggy_accounts.find((link) => link.card_id).card_id, tables.cards[0].id);
+  assert.deepEqual(tables.transactions.map((row) => row.external_id).sort(), ['t1', 't2']);
+  assert.equal(results[0].inserted + results[1].inserted, 2);
+});
+
+test('an update keeps the sign, the installment month and moves a charge to its new invoice', async () => {
+  const db = memoryDb({
+    cards: [{ id: 'card', user_id: user, closing_day: 3, due_day: 10 }],
+    transactions: [
+      { id: 'a', user_id: user, card_id: 'card', source: 'pluggy', external_id: 'p1', occurred_on: '2026-11-02', description: 'LOJA', amount_cents: -3000, installment_count: null, invoice_month: '2026-11-01' },
+      { id: 'b', user_id: user, card_id: 'card', source: 'pluggy', external_id: 'p2', occurred_on: '2027-01-05', description: 'TV 3/12', amount_cents: -10000, installment_count: 12, invoice_month: '2027-02-01' },
+      { id: 'c', user_id: user, card_id: 'card', source: 'pluggy', external_id: 'p3', occurred_on: '2026-11-02', description: 'ESTORNO', amount_cents: 500, installment_count: null, invoice_month: '2026-11-01' },
+    ],
+  });
+  const bank = pluggy({ 'pa-card': [
+    { id: 'p1', date: '2026-11-05', description: 'LOJA X', amount: 31 },
+    { id: 'p2', date: '2026-11-05', description: 'TV 3/12', amount: 100 },
+    { id: 'p3', date: '2026-11-02', description: 'ESTORNO', amount: 6 },
+  ] });
+  const changed = await updateTransactions(db, bank, user, { itemId: 'item-1', accountId: 'pa-card', transactionIds: ['p1', 'p2', 'p3'] });
+  const [a, b, c] = db.tables().transactions;
+  assert.equal(changed, 2);
+  assert.deepEqual([a.occurred_on, a.description, a.amount_cents, a.invoice_month], ['2026-11-05', 'LOJA X', -3100, '2026-12-01']);
+  assert.deepEqual([b.occurred_on, b.amount_cents, b.invoice_month], ['2027-01-05', -10000, '2027-02-01']);
+  assert.equal(c.amount_cents, 600);
+});
+
+test('a deleted transaction already allocated to an invoice is kept, the others go', async () => {
+  const db = memoryDb({
+    transactions: [
+      { id: 'pay', user_id: user, source: 'pluggy', external_id: 'p1' },
+      { id: 'buy', user_id: user, source: 'pluggy', external_id: 'p2' },
+      { id: 'manual', user_id: user, source: 'manual', external_id: 'p3' },
+    ],
+    invoice_payments: [{ id: 'ip', user_id: user, transaction_id: 'pay' }],
+  });
+  assert.deepEqual(await deleteTransactions(db, user, ['p1', 'p2', 'p3']), { deleted: 1, kept: 1 });
+  assert.deepEqual(db.tables().transactions.map((row) => row.id), ['pay', 'manual']);
+});

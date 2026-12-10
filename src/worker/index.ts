@@ -33,7 +33,9 @@ export type Env = {
 };
 
 /** VAPID "sub": how a push service reaches whoever sends (Apple requires https: or mailto:). */
-const appUrl = "https://financeiro-pwa.cauevieira-dev07.workers.dev";
+const appUrl = "https://financeiro-pwa.cauevieira056.workers.dev";
+/** Supabase subrequests the cron's AI categorisation may use after a Pluggy sync. */
+const categorizeBudget = 20;
 type Context = { waitUntil(promise: Promise<unknown>): void };
 type Services = { env: Env; db: SupabaseClient; pluggy: Pluggy };
 
@@ -252,9 +254,12 @@ async function syncStalestItem(services: Services) {
     await syncItem(services.db, services.pluggy, user_id, item_id)
       .catch((failure) => console.error("pluggy scheduled sync", item_id, failure));
   }
-  // Also covers CSV/OFX imports and anything a previous pass missed.
+  // Also covers CSV/OFX imports and anything a previous pass missed. Its own budget, because the
+  // sync above already spent part of this invocation's subrequests; users left over wait an hour.
   if (services.env.AI) {
-    await categorizeEveryone(services.db, services.env.AI).catch((failure) => console.error("ai scheduled categorize", failure));
+    const budget = new SubrequestBudget(categorizeBudget);
+    await categorizeEveryone(database(services.env, budget.fetch), services.env.AI, budget)
+      .catch((failure) => console.error("ai scheduled categorize", failure));
   }
 }
 

@@ -159,12 +159,28 @@ export async function categorizePending(db: SupabaseClient, ai: Ai, userId: stri
   return categorized;
 }
 
-/** Cron: every user with uncategorised expenses, one batch each. */
-export async function categorizeEveryone(db: SupabaseClient, ai: Ai) {
+/** Subrequests a user needs before the updates: pending rows, categories in use and rules. */
+const perUserMinimum = 4;
+
+/**
+ * Cron: users with uncategorised expenses, one batch each, while `budget` has room. The order is
+ * shuffled so a user with a long backlog doesn't always go first; whoever is left waits for the
+ * next run, and a batch cut off midway keeps its rows pending and is asked again.
+ */
+export async function categorizeEveryone(db: SupabaseClient, ai: Ai, budget?: { readonly left: number }) {
   const { data, error } = await db.from("transactions").select("user_id")
     .eq("category", unsure).is("category_source", null).in("kind", ["expense", "uncategorized"]).limit(1000);
   if (error) throw new Error(error.message);
-  for (const userId of new Set((data ?? []).map(({ user_id }) => user_id as string))) {
-    await categorizePending(db, ai, userId).catch((failure) => console.error("ai categorize", userId, failure));
+  const users = [...new Set((data ?? []).map(({ user_id }) => user_id as string))];
+  for (let i = users.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [users[i], users[j]] = [users[j], users[i]];
   }
+  let done = 0;
+  for (const userId of users) {
+    if (budget && budget.left < perUserMinimum) break;
+    await categorizePending(db, ai, userId).catch((failure) => console.error("ai categorize", userId, failure));
+    done++;
+  }
+  return { done, waiting: users.length - done };
 }

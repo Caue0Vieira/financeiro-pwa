@@ -4,7 +4,7 @@ Aplicativo pessoal para acompanhar receitas, despesas, faturas, investimentos e 
 
 ## Produção
 
-- [Abrir o Financeiro publicado](https://financeiro-pwa.cauevieira-dev07.workers.dev/).
+- [Abrir o Financeiro publicado](https://financeiro-pwa.cauevieira056.workers.dev/).
 - A hospedagem é Cloudflare Workers. O Worker se chama `financeiro-pwa` e sua configuração fica em [`cloudflare.config.ts`](cloudflare.config.ts).
 - Quando o usuário pedir o link do app rodando, use a URL de produção acima. Se o endereço mudar, confira **Domains & Routes** no painel do Worker e atualize este arquivo.
 - O [`README.md`](README.md) descreve o fluxo de publicação. Para conferir o site que já está no ar, acesse a URL de produção.

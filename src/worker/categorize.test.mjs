@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { aiRequest, categorizePending, descriptionKey, parseAiAnswer } from './categorize.ts';
+import { aiRequest, categorizeEveryone, categorizePending, descriptionKey, parseAiAnswer } from './categorize.ts';
 
 test('descriptions are normalised without accents, digits or punctuation', () => {
   assert.equal(descriptionKey('  PADARIA SÃO JOÃO 0231*12/03 '), 'padaria sao joao');
@@ -70,4 +70,15 @@ test('uncategorised expenses get the model answer, unsure ones are marked as ask
     { values: { category: 'Investimentos', kind: 'investment', category_source: 'ai' }, ids: ['c'] },
     { values: { category: 'Pets', kind: 'expense', category_source: 'ai' }, ids: ['d'] },
   ]);
+});
+
+test('the cron categorises users only while the subrequest budget has room', async () => {
+  const pending = [
+    { id: 'a', user_id: 'ana', description: 'PADARIA X', amount_cents: -1000, kind: 'expense' },
+    { id: 'b', user_id: 'bia', description: 'RACAO', amount_cents: -9000, kind: 'expense' },
+  ];
+  const ai = { run: async () => ({ response: { items: [{ i: 0, category: 'Pets' }] } }) };
+  assert.deepEqual(await categorizeEveryone(fakeDb(pending).db, ai, { left: 3 }), { done: 0, waiting: 2 });
+  assert.deepEqual(await categorizeEveryone(fakeDb(pending).db, ai, { left: 40 }), { done: 2, waiting: 0 });
+  assert.deepEqual(await categorizeEveryone(fakeDb(pending).db, ai), { done: 2, waiting: 0 });
 });

@@ -18,9 +18,8 @@ export default defineConfig({
     env: {
       SUPABASE_URL: bindings.secret(),
       SUPABASE_SERVICE_ROLE_KEY: bindings.secret(),
-      PLUGGY_CLIENT_ID: bindings.secret(),
-      PLUGGY_CLIENT_SECRET: bindings.secret(),
-      PLUGGY_WEBHOOK_SECRET: bindings.secret(),
+      // The server's own Pluggy app (PLUGGY_CLIENT_ID, _SECRET, PLUGGY_WEBHOOK_SECRET) was retired:
+      // each user registers theirs. The code still reads them as optional (src/worker/index.ts → Env).
       // Seals each user's own Pluggy client secret: see README → "Uma aplicação da Pluggy por usuário".
       PLUGGY_CREDENTIALS_KEY: bindings.secret(),
       // Web Push (VAPID): see README → "Notificações push".

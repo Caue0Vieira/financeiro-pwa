@@ -633,3 +633,9 @@
 .advanced-search-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .search-summary { margin: 0; color: var(--muted); font-size: .84rem; }
 .tag-totals { margin-top: 16px; }
+
+.account-delete { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.account-delete-warning { margin: 0 0 12px; color: var(--danger); line-height: 1.45; }
+.account-delete-error { margin: 8px 0 0; color: var(--danger); }
+.account-invite-result { margin-top: 14px; padding: 12px 14px; border-radius: 14px; background: var(--accent-soft); }
+.account-invite-result p { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }

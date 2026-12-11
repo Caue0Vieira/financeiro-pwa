@@ -12,6 +12,7 @@ import { summaryFrom } from "../summary";
 import { shiftMonth } from "../date";
 import { knownPushService } from "../notices";
 import { sendPush, type VapidKeys } from "./webpush";
+import { AccountError, consumeNixQuota, deleteAccountData, inviteLink, isAdmin, normalEmail, passwordMatches } from "./account";
 
 /**
  * Server side of the Pluggy (Open Finance) integration. Runs only for /api/* (see
@@ -33,6 +34,8 @@ export type Env = {
   /** Web Push (VAPID): raw P-256 public point and private scalar, base64url. See README. */
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
+  /** E-mails allowed to invite people (comma separated). See README → "Contas e convites". */
+  ADMIN_EMAILS?: string;
 };
 
 /** VAPID "sub": how a push service reaches whoever sends (Apple requires https: or mailto:). */
@@ -66,13 +69,16 @@ class HttpError extends Error {
   }
 }
 
-async function signedInUser({ db }: Pick<Services, "db">, request: Request) {
+async function signedInAccount({ db }: Pick<Services, "db">, request: Request) {
   const token = request.headers.get("authorization")?.match(/^Bearer (.+)$/)?.[1];
   if (!token) throw new HttpError(401, "Entre na sua conta para continuar.");
   const { data, error } = await db.auth.getUser(token);
   if (error || !data.user) throw new HttpError(401, "Sessão expirada. Entre novamente.");
-  return data.user.id;
+  return { id: data.user.id, email: data.user.email };
 }
+
+const signedInUser = async (services: Pick<Services, "db">, request: Request) =>
+  (await signedInAccount(services, request)).id;
 
 type CredentialsRow = { user_id: string; client_id: string; client_secret: string; webhook_id: string | null };
 type OwnApp = { clientId: string; webhookId: string | null; pluggy: Pluggy };
@@ -585,6 +591,56 @@ async function summaryNow(env: Env, request: Request) {
   }
 }
 
+/**
+ * GET /api/account: whether the user may invite. POST /api/account/invite: invite link for an
+ * e-mail (admins only). DELETE /api/account: deletes the account after checking the password.
+ */
+async function account(env: Env, request: Request, pathname: string) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return json({ error: "Contas ainda não configuradas no servidor." }, 503);
+  try {
+    const db = database(env);
+    const user = await signedInAccount({ db }, request);
+    const admin = isAdmin(user.email, env.ADMIN_EMAILS);
+    if (pathname === "/api/account" && request.method === "GET") return json({ admin });
+    if (pathname === "/api/account/invite" && request.method === "POST") {
+      if (!admin) throw new HttpError(403, "Só quem administra o app pode convidar pessoas.");
+      const email = normalEmail((await body(request)).email);
+      if (!email) throw new HttpError(400, "Digite um e-mail válido.");
+      return json(await inviteLink(db, email, new URL(request.url).origin));
+    }
+    if (pathname === "/api/account" && request.method === "DELETE") {
+      const { password } = await body(request);
+      if (!user.email || !(await passwordMatches(database(env), user.email, typeof password === "string" ? password : ""))) {
+        throw new HttpError(403, "Senha incorreta.");
+      }
+      await removePluggyConnections(env, db, user.id);
+      await deleteAccountData(db, user.id);
+      return json({ ok: true });
+    }
+    return json({ error: "not found" }, 404);
+  } catch (error) {
+    if (error instanceof HttpError || error instanceof AccountError) return json({ error: error.message }, error.status);
+    console.error(pathname, error);
+    return json({ error: "Não foi possível concluir. Tente de novo." }, 502);
+  }
+}
+
+/**
+ * Before deleting an account: asks Pluggy to drop its connections and the user's webhook, so the
+ * bank data stops flowing. Best effort and capped (free plan subrequests); the rows cascade.
+ */
+async function removePluggyConnections(env: Env, db: SupabaseClient, userId: string) {
+  if (!configured(env)) return;
+  const services = { ...servicesFor(env), db };
+  const { data } = await db.from("pluggy_items").select("item_id, own_app").eq("user_id", userId).limit(10);
+  for (const item of data ?? []) {
+    const pluggy = await appFor(services, userId, Boolean(item.own_app)).catch(() => null);
+    await pluggy?.deleteItem(item.item_id as string).catch(() => undefined);
+  }
+  const app = await ownApp(services, userId).catch(() => null);
+  if (app?.webhookId) await app.pluggy.deleteWebhook(app.webhookId).catch(() => undefined);
+}
+
 const pushUnavailable = () => json({ error: "Notificações ainda não configuradas no servidor." }, 503);
 
 /** GET /api/push/key: the VAPID public key the browser subscribes with (not a secret). */
@@ -635,8 +691,17 @@ async function chat(env: Env, request: Request) {
     const auth = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    await signedInUser({ db: auth }, request);
-    return await answer(env.AI, await readChatInput(request), {
+    const userId = await signedInUser({ db: auth }, request);
+    const input = await readChatInput(request);
+    // Fails open: a missing migration or a database hiccup must not silence the Nix.
+    const allowed = await consumeNixQuota(auth, userId, saoPauloClock(new Date()).date).catch((error) => {
+      console.error("nix quota", error instanceof Error ? error.message : error);
+      return true;
+    });
+    if (!allowed) {
+      return json({ error: "Você já usou as perguntas do Nix de hoje. Volte amanhã; a simulação continua funcionando." }, 429);
+    }
+    return await answer(env.AI, input, {
       marketToken: env.BRAPI_TOKEN,
       metrics: (sample) => console.info("nix.chat", sample),
     });
@@ -679,6 +744,7 @@ export default {
     if (pathname === "/api/push/key" && request.method === "GET") return pushKey(env);
     if (pathname === "/api/push/test" && request.method === "POST") return await pushTest(env, request);
     if (pathname === "/api/summary" && request.method === "POST") return await summaryNow(env, request);
+    if (pathname === "/api/account" || pathname === "/api/account/invite") return await account(env, request, pathname);
     if (!configured(env)) {
       return json({ error: "Open Finance ainda não configurado no servidor." }, 503);
     }

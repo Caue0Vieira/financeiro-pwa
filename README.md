@@ -78,6 +78,25 @@ npx cf workers secrets update PLUGGY_CREDENTIALS_KEY --worker financeiro-pwa
 
 Para trocar de aplicação ou removê-la, desconecte antes os bancos feitos com ela. O cron continua sincronizando uma conexão por vez, de qualquer usuário. Com mais conexões, cada uma demora mais para ser sincronizada pelo backup, mas o webhook continua chegando na hora.
 
+### Contas e convites
+
+As inscrições continuam desativadas no Supabase: só entra quem recebe um convite. Cada pessoa vê apenas os próprios dados (RLS em todas as tabelas).
+
+1. Aplique a migração [20261211120000_ai_daily_quota.sql](supabase/migrations/20261211120000_ai_daily_quota.sql). Ela cria a cota diária do Nix por usuário (40 perguntas por dia, no horário de Brasília; constante `nixDailyLimit` em [src/worker/account.ts](src/worker/account.ts)). Sem a migração, o Nix continua respondendo, mas sem limite.
+2. Cadastre quem pode convidar, com os e-mails separados por vírgula:
+
+```sh
+npx cf workers secrets update ADMIN_EMAILS --worker financeiro-pwa
+```
+
+3. Em **Authentication → URL Configuration**, deixe a **Site URL** com o endereço de produção e inclua esse endereço em **Redirect URLs**.
+
+Quem é admin vê **Perfil → Convidar pessoas**: digita o e-mail e recebe um link de uso único para mandar por WhatsApp ou outro app. Quem abre o link cria a própria senha. Se o e-mail já tiver conta, o link serve para criar uma senha nova, o que resolve o "esqueci a senha" sem depender de e-mail.
+
+O botão **Esqueci a senha** do login usa o envio de e-mail do Supabase. O SMTP padrão só entrega para os membros da equipe do projeto e tem limite baixo por hora, então para outras pessoas configure um SMTP próprio em **Authentication → Emails → SMTP Settings** (por exemplo, Resend). Até lá, gere o link pelo convite.
+
+Em **Perfil → Segurança e privacidade → Excluir minha conta**, a pessoa confirma com a senha. O Worker remove as conexões e o webhook na Pluggy, os comprovantes e a foto no Storage e depois o usuário; as tabelas saem em cascata.
+
 No iPhone, abra o endereço publicado no Safari. Toque em **Compartilhar → Adicionar à Tela de Início** e ative **Abrir como App da Web** quando essa opção aparecer.
 
 ### Notificações push

@@ -9,6 +9,7 @@ import { AppIconPicker } from "../components/AppIconPicker";
 import { OpenFinanceGuide } from "../components/OpenFinanceGuide";
 import { PushSettings } from "../components/PushSettings";
 import { ExportPanel } from "../components/ExportPanel";
+import { DeleteAccount, InvitePanel } from "../components/AccountPanel";
 import type { FinanceCommands, Page } from "../types";
 import { dateLabel } from "../format";
 
@@ -198,7 +199,13 @@ export default function Profile({
                   </button>
                 </div>
               </form>
+              {commands.account && !preview && <DeleteAccount account={commands.account} showNotice={showNotice} />}
             </ProfileSection>
+            {commands.account && !preview && (
+              <ProfileSection title="Convidar pessoas" icon="user">
+                <InvitePanel account={commands.account} showNotice={showNotice} />
+              </ProfileSection>
+            )}
             <ProfileSection title="Aparência" icon="palette">
               <div className="appearance-row">
                 <span>

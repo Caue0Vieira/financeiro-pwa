@@ -5,7 +5,7 @@ import { configuredBackend, createDemoService } from './backend';
 import FinanceApp from './frontend/FinanceApp';
 import { Brand } from './frontend/components/common';
 import { AppSkeleton, PageSkeleton, SessionLock } from './frontend/components/Skeleton';
-import Login from './frontend/pages/Login';
+import Login, { SetPassword } from './frontend/pages/Login';
 import Welcome from './frontend/pages/Welcome';
 import type { FinanceCommands } from './frontend/types';
 
@@ -22,6 +22,8 @@ export default function App() {
   const [month, setMonth] = useState(currentMonth);
   const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState('');
+  const [passwordSetup, setPasswordSetup] = useState(() => backend?.pendingPassword?.() ?? null);
+  const [linkError] = useState(() => backend?.authLinkError?.() ?? null);
   const [welcomeSeen, setWelcomeSeen] = useState(() => localStorage.getItem('finance-welcome-seen') === 'yes');
   const request = useRef(0);
   const sessionOwner = useRef<string | undefined>(undefined);
@@ -39,6 +41,7 @@ export default function App() {
         setData(null);
       }
       setSession(next);
+      setPasswordSetup(next ? backend.pendingPassword?.() ?? null : null);
       setReady(true);
     };
     const unsubscribe = backend.onSessionChange((next) => {
@@ -104,7 +107,7 @@ export default function App() {
     if (!backend && !previewAllowed) {
       return <Status>O acesso será liberado quando a conta for configurada.</Status>;
     }
-    if (!welcomeSeen) return <Welcome onContinue={() => {
+    if (!welcomeSeen && !linkError) return <Welcome onContinue={() => {
       localStorage.setItem('finance-welcome-seen', 'yes');
       setWelcomeSeen(true);
     }} />;
@@ -118,6 +121,25 @@ export default function App() {
         }
       }}
       onPreview={previewAllowed ? () => setDemo(createDemoService()) : undefined}
+      onResetPassword={backend?.requestPasswordReset
+        ? async (email) => {
+          try { await backend.requestPasswordReset!(email); }
+          catch { throw new Error('Não foi possível enviar o link agora. Tente de novo em alguns minutos.'); }
+        }
+        : undefined}
+      linkError={linkError}
+    />;
+  }
+  if (session && passwordSetup && backend?.setNewPassword) {
+    return <SetPassword
+      kind={passwordSetup}
+      email={session.email}
+      onSave={async (password) => {
+        await backend.setNewPassword!(password);
+        localStorage.setItem('finance-welcome-seen', 'yes');
+        setPasswordSetup(null);
+      }}
+      onCancel={signOut}
     />;
   }
   if (!data) {
@@ -150,6 +172,7 @@ export default function App() {
     summaries: service.summaries,
     subscriptions: service.subscriptions,
     receipts: service.receipts,
+    account: service.account,
     refresh,
   };
   return (

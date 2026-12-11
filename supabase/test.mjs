@@ -312,5 +312,14 @@ assert.equal((await db.query("select * from public.pluggy_items")).rows.length, 
 assert.equal((await db.query("select * from public.pluggy_accounts")).rows.length, 0);
 assert.deepEqual((await db.query("update public.cards set design='black' where id=$1 returning id", [linkedCards[1].id])).rows, []);
 await assert.rejects(() => db.query("insert into public.card_invoice_dates(card_id,month,due_on) values ($1,'2026-05-01','2026-05-10')", [linkedCards[1].id]));
+await assert.rejects(() => db.query("select * from public.ai_usage"));
+await assert.rejects(() => db.query("select public.consume_ai_quota($1,'2026-01-01',2)", [owner]));
+await db.exec('reset role; set role service_role;');
+const quota = async (day) => (await db.query("select public.consume_ai_quota($1,$2,2) as ok", [owner, day])).rows[0].ok;
+assert.deepEqual([await quota('2026-01-01'), await quota('2026-01-01'), await quota('2026-01-01')], [true, true, false]);
+assert.equal(await quota('2026-01-02'), true);
+assert.equal(await quota('2026-01-20'), true);
+await db.exec("reset role;"); // the simulated service_role has no BYPASSRLS
+assert.equal((await db.query("select count(*)::int as n from public.ai_usage")).rows[0].n, 1);
 console.log('Migration, card links, owner isolation, installment, import, and settlement invariants passed.');
 await db.close();

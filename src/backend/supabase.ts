@@ -23,6 +23,7 @@ import type {
   SubscriptionDetector,
   Receipts,
   Recurrence,
+  PasswordSetup,
   Session,
   SavingsTarget,
   Valuation,
@@ -91,10 +92,32 @@ function withBankBalance(
   };
 }
 
+const passwordSetupKey = "nitido-password-setup";
+
+/** type=invite|recovery (or an error) in the hash of a link from Supabase Auth. */
+function readAuthLink(): { setup: PasswordSetup | null; error: string | null } {
+  if (typeof location === "undefined") return { setup: null, error: null };
+  const params = new URLSearchParams(location.hash.slice(1));
+  const type = params.get("type");
+  const setup = type === "invite" || type === "recovery" ? type : null;
+  let error: string | null = null;
+  if (params.get("error")) {
+    error = params.get("error_code") === "otp_expired"
+      ? "Este link expirou ou já foi usado. Peça um novo a quem te convidou."
+      : "Não foi possível abrir este link. Peça um novo a quem te convidou.";
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  return { setup, error };
+}
+
 export function createSupabaseService(
   url: string,
   key: string,
 ): FinanceService {
+  // Read before createClient consumes the hash: an invite or reset link must end with a password.
+  const link = readAuthLink();
+  if (link.setup) sessionStorage.setItem(passwordSetupKey, link.setup);
+  let linkError = link.error;
   const db = createClient(url, key);
   let avatarCache: { path: string; url: string; expires: number } | undefined;
   const user = async () => {
@@ -337,9 +360,11 @@ export function createSupabaseService(
     subscriptions,
     receipts,
     onSessionChange(listener) {
-      const { data } = db.auth.onAuthStateChange((_event, s) =>
-        listener(s?.user.email ? { id: s.user.id, email: s.user.email } : null),
-      );
+      const { data } = db.auth.onAuthStateChange((event, s) => {
+        if (event === "PASSWORD_RECOVERY") sessionStorage.setItem(passwordSetupKey, "recovery");
+        if (event === "SIGNED_OUT") sessionStorage.removeItem(passwordSetupKey);
+        listener(s?.user.email ? { id: s.user.id, email: s.user.email } : null);
+      });
       return () => data.subscription.unsubscribe();
     },
     async signIn(email, password) {
@@ -350,6 +375,34 @@ export function createSupabaseService(
       const { error } = await db.auth.signOut();
       fail(error);
       avatarCache = undefined;
+    },
+    account: {
+      isAdmin: () => api<{ admin: boolean }>("/api/account", "GET").then((r) => r.admin),
+      invite: (email) => api("/api/account/invite", "POST", { email }),
+      async remove(password) {
+        await api<void>("/api/account", "DELETE", { password });
+        sessionStorage.removeItem(passwordSetupKey);
+        await db.auth.signOut({ scope: "local" }).catch(() => undefined);
+        avatarCache = undefined;
+      },
+    },
+    async requestPasswordReset(email) {
+      const { error } = await db.auth.resetPasswordForEmail(email, { redirectTo: location.origin });
+      fail(error);
+    },
+    pendingPassword() {
+      const value = sessionStorage.getItem(passwordSetupKey);
+      return value === "invite" || value === "recovery" ? value : null;
+    },
+    async setNewPassword(password) {
+      const { error } = await db.auth.updateUser({ password });
+      fail(error);
+      sessionStorage.removeItem(passwordSetupKey);
+    },
+    authLinkError() {
+      const message = linkError;
+      linkError = null;
+      return message;
     },
     async changePassword(current, next) {
       const u = await user();

@@ -273,6 +273,26 @@ export interface FinanceService {
   subscriptions?: SubscriptionDetector;
   /** Photos and PDFs attached to entries (private storage in the real account). */
   receipts?: Receipts;
+  /** Invites and account deletion; only with a real account. */
+  account?: AccountAdmin;
+  /** Sends a password reset e-mail (needs SMTP set up in Supabase). */
+  requestPasswordReset?(email: string): Promise<void>;
+  /** Set when the page was opened from an invite or reset link: the user must choose a password. */
+  pendingPassword?(): PasswordSetup | null;
+  /** Saves the password chosen after an invite or reset link. */
+  setNewPassword?(password: string): Promise<void>;
+  /** Message for an invite or reset link that expired or failed, once. */
+  authLinkError?(): string | null;
+}
+
+export type PasswordSetup = 'invite' | 'recovery';
+export interface AccountAdmin {
+  /** Whether this user may invite people (ADMIN_EMAILS on the Worker). */
+  isAdmin(): Promise<boolean>;
+  /** One-time link for the e-mail: an invite, or a password reset when the account exists. */
+  invite(email: string): Promise<{ link: string; kind: PasswordSetup }>;
+  /** Deletes the account and every record, file and bank connection; checks the password first. */
+  remove(password: string): Promise<void>;
 }
 
 export interface Receipt {

@@ -29,6 +29,8 @@ export default defineConfig({
       // Workers AI: categorises what no learned rule covers (src/worker/categorize.ts).
       AI: bindings.ai(),
       BRAPI_TOKEN: bindings.secret(),
+      // Who may invite people: see README → "Contas e convites".
+      ADMIN_EMAILS: bindings.secret(),
     },
   },
 });

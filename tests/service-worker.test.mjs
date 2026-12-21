@@ -76,7 +76,7 @@ test('shows a push message and keeps its screen, ignoring other origins', async 
   assert.equal(sw.shown[0].options.body, 'Internet: R$ 119,90.');
   assert.equal(sw.shown[0].options.tag, 'contas-amanha');
   assert.equal(sw.shown[0].options.data.url, '/?abrir=commitments');
-  assert.equal(sw.shown[1].title, 'Nítido');
+  assert.equal(sw.shown[1].title, 'Cintila');
   assert.equal(sw.shown[1].options.data.url, '/');
   assert.equal(sw.shown[2].options.body, 'texto puro');
 });

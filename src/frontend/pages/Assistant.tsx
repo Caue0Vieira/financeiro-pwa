@@ -352,7 +352,7 @@ export default function Assistant({ data, commands, showNotice }: Props) {
         const allocation = contribution.amount === undefined ? null : contributionAllocation(original, current, contribution.amount);
         const percent = new Intl.NumberFormat("pt-BR", { style: "percent", maximumFractionDigits: 1 });
         const impact = allocation ? `\n\nNa carteira registrada, ${allocation.label} passaria de ${percent.format(allocation.before)} para ${percent.format(allocation.after)}.${allocation.hasUnclassified ? " Parte da carteira ainda está sem classe." : ""}` : "";
-        reply(`${intro} ${result}${impact}\n\nA projeção usa as receitas e contas registradas no Nítido.`, {
+        reply(`${intro} ${result}${impact}\n\nA projeção usa as receitas e contas registradas no Cintila.`, {
           contribution: { amount: contribution.amount, original },
         });
       } catch {

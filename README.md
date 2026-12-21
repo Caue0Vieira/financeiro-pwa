@@ -1,4 +1,4 @@
-# Nítido · Finanças pessoais
+# Cintila · Finanças pessoais
 
 Controle pessoal de receitas, despesas, faturas, investimentos e metas, em português e reais.
 

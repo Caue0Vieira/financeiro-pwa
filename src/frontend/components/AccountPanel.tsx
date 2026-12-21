@@ -18,8 +18,8 @@ export function InvitePanel({ account, showNotice }: { account: AccountAdmin; sh
 
   if (!admin) return null;
   const message = result && (result.kind === "invite"
-    ? `Você foi convidado para o Nítido, de finanças pessoais. Abra este link para criar sua senha (vale uma vez): ${result.link}`
-    : `Abra este link para criar uma senha nova no Nítido (vale uma vez): ${result.link}`);
+    ? `Você foi convidado para o Cintila, de finanças pessoais. Abra este link para criar sua senha (vale uma vez): ${result.link}`
+    : `Abra este link para criar uma senha nova no Cintila (vale uma vez): ${result.link}`);
 
   async function share() {
     if (!message) return;

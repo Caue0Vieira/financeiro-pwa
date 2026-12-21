@@ -1,4 +1,4 @@
-const CACHE_NAME = 'financeiro-static-v11';
+const CACHE_NAME = 'financeiro-static-v12';
 const OFFLINE_PATH = '/offline.html';
 const STATIC_PATHS = new Set([
   OFFLINE_PATH,
@@ -76,7 +76,7 @@ self.addEventListener('push', (event) => {
   } catch {
     message = { body: event.data ? event.data.text() : '' };
   }
-  event.waitUntil(self.registration.showNotification(message.title || 'Nítido', {
+  event.waitUntil(self.registration.showNotification(message.title || 'Cintila', {
     body: message.body || '',
     tag: message.tag || undefined,
     icon: '/icons/icon-192.png',

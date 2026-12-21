@@ -20,5 +20,5 @@ export function isAppIcon(value: unknown): value is AppIconId {
 }
 
 export function iconPath(id: AppIconId, file = "icon-192.png") {
-  return id === defaultIcon ? `/icons/${file}?v=4` : `/icons/${id}/${file}?v=4`;
+  return id === defaultIcon ? `/icons/${file}?v=5` : `/icons/${id}/${file}?v=5`;
 }

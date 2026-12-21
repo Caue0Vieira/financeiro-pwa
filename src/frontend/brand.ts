@@ -1,1 +1,1 @@
-export const brandName = "Nítido";
+export const brandName = "Cintila";

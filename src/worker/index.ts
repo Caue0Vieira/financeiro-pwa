@@ -671,7 +671,7 @@ async function pushTest(env: Env, request: Request) {
     if (!data) throw new HttpError(404, "Ative as notificações neste aparelho primeiro.");
     const result = await sendPush(data, {
       title: "Notificações ativadas",
-      body: "É assim que os avisos do Nítido vão aparecer neste aparelho.",
+      body: "É assim que os avisos do Cintila vão aparecer neste aparelho.",
       url: "/?abrir=profile",
       tag: "teste",
     }, keys, fetch, 600);

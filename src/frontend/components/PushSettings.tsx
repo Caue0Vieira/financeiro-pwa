@@ -133,7 +133,7 @@ export function PushSettings({
     <div className="push-settings">
       {state.status === "install" && (
         <p className="push-callout">
-          No iPhone e no iPad, as notificações só funcionam com o Nítido instalado na tela de início. No Safari,
+          No iPhone e no iPad, as notificações só funcionam com o Cintila instalado na tela de início. No Safari,
           toque em <strong>Compartilhar → Adicionar à Tela de Início</strong>, abra o app pelo ícone e volte aqui
           para ativar.
         </p>
@@ -141,8 +141,8 @@ export function PushSettings({
       {state.status === "unsupported" && <p className="push-callout">Este navegador não recebe notificações.</p>}
       {state.status === "denied" && (
         <p className="push-callout">
-          As notificações estão bloqueadas para o Nítido. Libere nas configurações do navegador
-          {apple ? " (Ajustes → Notificações → Nítido)" : ""} e volte aqui.
+          As notificações estão bloqueadas para o Cintila. Libere nas configurações do navegador
+          {apple ? " (Ajustes → Notificações → Cintila)" : ""} e volte aqui.
         </p>
       )}
       {state.status === "unavailable" && (

@@ -58,7 +58,7 @@
   font: 735 1.67rem/1 var(--display);
   letter-spacing: -.037em;
 }
-.brand img { border-radius: 11px; background: #07362c; }
+.brand img { border-radius: 21.875%; }
 .nav { display: grid; gap: 4px; }
 .nav-secondary { border-top: 1px solid var(--line); padding-top: 16px; }
 .nav button, .sidebar-user {

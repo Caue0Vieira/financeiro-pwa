@@ -30,7 +30,13 @@ export function readAppIcon(): AppIconId {
 export function applyAppIcon(id: AppIconId) {
   const head = document.head;
   document.documentElement.dataset.accent = id;
-  head.querySelector('link[rel="icon"]')?.setAttribute("href", iconPath(id));
+  // The default icon has its own favicon files (SVG and small PNGs); the colour variants use their 192 px icon.
+  head.querySelectorAll<HTMLLinkElement>('link[rel="icon"]').forEach((link) => {
+    link.dataset.defaultHref ??= link.getAttribute("href") ?? "";
+    link.dataset.defaultType ??= link.getAttribute("type") ?? "";
+    link.setAttribute("href", id === defaultIcon ? link.dataset.defaultHref : iconPath(id));
+    link.setAttribute("type", id === defaultIcon ? link.dataset.defaultType : "image/png");
+  });
   head.querySelector('link[rel="apple-touch-icon"]')?.setAttribute("href", iconPath(id, "apple-touch-icon.png"));
   document.cookie = `${iconCookie}=${id}; Path=/; Max-Age=31536000; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
 }

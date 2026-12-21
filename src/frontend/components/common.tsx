@@ -68,7 +68,7 @@ import {
 } from "lucide-react";
 import type { Entry, Profile } from "../../contracts";
 import { shiftMonth } from "../../date";
-import brandMark from "../assets/nitido-mark.webp";
+import brandMark from "../assets/cintila-mark.svg";
 import { brandName } from "../brand";
 import { dateLabel, kindLabel, money, monthName } from "../format";
 import { findMerchant, isShopping } from "../merchants";

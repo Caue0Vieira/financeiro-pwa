@@ -87,6 +87,8 @@ const pluggy = (transactions) => ({
     { id: 'pa-card', type: 'CREDIT', name: 'Cartão', balance: 50, creditData: { balanceCloseDate: '2026-11-03', balanceDueDate: '2026-11-10' } },
   ],
   transactions: async (accountId, { ids } = {}) => (transactions[accountId] ?? []).filter((tx) => !ids || ids.includes(tx.id)),
+  investments: async () => [],
+  connector: async () => ({ id: 1, products: [] }),
 });
 
 test('two syncs of a new connection at once create one bank account, one card and no duplicate rows', async () => {

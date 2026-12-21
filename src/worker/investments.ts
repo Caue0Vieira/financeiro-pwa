@@ -1,0 +1,268 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { saoPauloDate } from "./mapping.ts";
+import { PluggyError, type Pluggy, type PluggyItem } from "./pluggy.ts";
+
+/**
+ * Investments of a connection, read from Pluggy (GET /investments?itemId and
+ * GET /investments/{id}/transactions; fields from docs.pluggy.ai/docs/investments). Open Finance
+ * sends amountProfit, annualRate, lastMonthRate and lastTwelveMonthsRate as null, and `rate`,
+ * `rateType` and `fixedAnnualRate` are the contracted terms, so the yield is worked out by the app
+ * (src/investments/).
+ */
+export type PluggyInvestment = {
+  id: string;
+  name: string;
+  /** Typically the CNPJ of a fund or the ticker of a share. */
+  code?: string | null;
+  type: string;
+  subtype?: string | null;
+  /** Date of the balance. */
+  date?: string | null;
+  quantity?: number | null;
+  /** Gross, and net of fees and taxes (the balance). */
+  amount?: number | null;
+  balance?: number | null;
+  amountOriginal?: number | null;
+  rate?: number | null;
+  rateType?: string | null;
+  fixedAnnualRate?: number | null;
+  issueDate?: string | null;
+  dueDate?: string | null;
+  status?: string | null;
+  institution?: { name?: string | null } | null;
+};
+
+export type PluggyInvestmentTransaction = {
+  id: string;
+  date: string;
+  tradeDate?: string | null;
+  type: string;
+  movementType?: string | null;
+  amount?: number | null;
+  netAmount?: number | null;
+};
+
+export type InvestmentsStatus = "synced" | "none" | "reconnect" | "error";
+type AssetClass = "stock" | "fund" | "fixed_income" | "other";
+type Indexer = "cdi" | "selic" | "ipca" | "prefixed" | "other";
+type MovementKind = "contribution" | "withdrawal" | "distribution";
+
+const fail = (error: { message: string } | null) => {
+  if (error) throw new Error(error.message);
+};
+const cents = (value: number | null | undefined) => (typeof value === "number" && Number.isFinite(value) ? Math.round(value * 100) : null);
+const day = (value: string | null | undefined) => (value && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : null);
+
+/** What the plan screen calls stocks, funds and fixed income; the rest (COE, others) stays "other". */
+export function assetClassOf(type: string, subtype?: string | null): AssetClass {
+  switch (type) {
+    case "FIXED_INCOME": return "fixed_income";
+    case "EQUITY": return subtype === "REAL_ESTATE_FUND" ? "fund" : "stock";
+    case "ETF":
+    case "MUTUAL_FUND":
+    case "SECURITY": return "fund";
+    default: return "other";
+  }
+}
+
+/**
+ * How the asset yields, from the contracted terms. A rate with no indexer on fixed income is a
+ * prefixed rate; an indexer with no rate but an annual rate is worked as prefixed too.
+ */
+export function yieldTerms(investment: PluggyInvestment, assetClass: AssetClass): { indexer: Indexer | null; ratePct: number | null } {
+  const positive = (value: number | null | undefined) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null);
+  const rate = positive(investment.rate);
+  const annual = positive(investment.fixedAnnualRate);
+  const kind = (investment.rateType ?? "").toUpperCase();
+  const indexed: Indexer | null = kind === "CDI" ? "cdi" : kind === "SELIC" ? "selic" : kind === "IPCA" ? "ipca" : kind ? "other" : null;
+  if (indexed === "other") return { indexer: "other", ratePct: rate ?? annual };
+  if (indexed && rate !== null) return { indexer: indexed, ratePct: rate };
+  if (assetClass !== "fixed_income") return { indexer: null, ratePct: null };
+  const fixed = annual ?? (indexed ? null : rate);
+  return fixed !== null ? { indexer: "prefixed", ratePct: fixed } : { indexer: null, ratePct: null };
+}
+
+/** The app's kind of movement for a Pluggy one; null for taxes and transfers whose direction is unknown. */
+export function movementKindOf(transaction: Pick<PluggyInvestmentTransaction, "type" | "movementType">): MovementKind | null {
+  switch (transaction.type) {
+    case "BUY": return "contribution";
+    case "SELL":
+    case "AMORTIZATION": return "withdrawal";
+    case "INTEREST": return "distribution";
+    case "TRANSFER": return transaction.movementType === "CREDIT" ? "contribution" : transaction.movementType === "DEBIT" ? "withdrawal" : null;
+    default: return null;
+  }
+}
+
+export type MappedMovement = { external_id: string; occurred_on: string; kind: MovementKind; amount_cents: number };
+
+export function mapMovement(transaction: PluggyInvestmentTransaction): MappedMovement | null {
+  const kind = movementKindOf(transaction);
+  const amount = cents(Math.abs(transaction.netAmount ?? transaction.amount ?? 0));
+  const occurredOn = day(transaction.date) ?? day(transaction.tradeDate);
+  if (!kind || !amount || amount < 1 || !occurredOn || !transaction.id) return null;
+  return { external_id: transaction.id, occurred_on: occurredOn, kind, amount_cents: amount };
+}
+
+/** Net applied money from the movements (applications minus redemptions), or null with no application. */
+export function appliedFrom(movements: readonly MappedMovement[]) {
+  let applied = 0;
+  let withdrawn = 0;
+  for (const { kind, amount_cents } of movements) {
+    if (kind === "contribution") applied += amount_cents;
+    else if (kind === "withdrawal") withdrawn += amount_cents;
+  }
+  return applied > 0 ? Math.max(0, applied - withdrawn) : null;
+}
+
+export type InvestmentRow = ReturnType<typeof mapInvestment>;
+
+/** The `investments` row for a Pluggy investment; null when it has no usable balance. */
+export function mapInvestment(
+  investment: PluggyInvestment,
+  context: { userId: string; itemId: string; bankName: string; today: string; contributedCents: number | null },
+) {
+  const closed = investment.status === "TOTAL_WITHDRAWAL";
+  const balance = cents(investment.balance ?? investment.amount);
+  const name = investment.name?.trim();
+  if (balance === null || balance < 0 || !investment.id || !name) return null;
+  const assetClass = assetClassOf(investment.type, investment.subtype);
+  const { indexer, ratePct } = yieldTerms(investment, assetClass);
+  const original = cents(investment.amountOriginal);
+  const code = investment.code?.trim();
+  const quantity = typeof investment.quantity === "number" && investment.quantity >= 0 && Number.isFinite(investment.quantity) ? investment.quantity : null;
+  return {
+    user_id: context.userId,
+    source: "pluggy" as const,
+    external_id: investment.id,
+    pluggy_item_id: context.itemId,
+    name: name.slice(0, 200),
+    institution: investment.institution?.name?.trim() || context.bankName,
+    value_cents: closed ? 0 : balance,
+    contributed_cents: original && original > 0 ? original : context.contributedCents ?? 0,
+    as_of: day(investment.date) ?? context.today,
+    asset_class: assetClass,
+    asset_code: (investment.type === "EQUITY" || investment.type === "ETF") && code && code.length <= 32 ? code : null,
+    matures_on: day(investment.dueDate),
+    issued_on: day(investment.issueDate),
+    pluggy_type: investment.type.slice(0, 40),
+    pluggy_subtype: investment.subtype?.slice(0, 40) ?? null,
+    indexer,
+    rate_pct: ratePct,
+    quantity,
+    closed,
+    synced_at: new Date().toISOString(),
+  };
+}
+
+type Existing = { id: string; external_id: string; contributed_cents: number; movements_synced_at: string | null; closed: boolean };
+
+/**
+ * Imports the connection's investments (position, terms and movements) into `investments` and
+ * `investment_movements`, keyed by Pluggy's id so a repeat updates instead of duplicating, and
+ * records on the connection whether it brings investments or must be reconnected once.
+ * Never throws: investments must not stop the transactions sync that calls it. Movements are read
+ * for a few investments per run (new ones first, then the longest unread), because one Worker
+ * invocation has few subrequests; every investment comes around in the next syncs.
+ */
+export async function syncInvestments(
+  db: SupabaseClient,
+  pluggy: Pick<Pluggy, "investments" | "investmentTransactions" | "connector">,
+  userId: string,
+  item: PluggyItem,
+  options: { maxMovementReads?: number } = {},
+): Promise<{ status: InvestmentsStatus; imported: number }> {
+  try {
+    return await run(db, pluggy, userId, item, options.maxMovementReads ?? 6);
+  } catch (failure) {
+    console.error("pluggy investments", item.id, failure);
+    return { status: "error", imported: 0 };
+  }
+}
+
+async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "investmentTransactions" | "connector">, userId: string, item: PluggyItem, maxReads: number) {
+  const today = saoPauloDate(new Date().toISOString());
+  const list = await pluggy.investments(item.id).catch((failure) => {
+    // 4xx: the connection has no investments product (or Pluggy refuses it); anything else is retried next sync.
+    if (failure instanceof PluggyError && failure.status >= 400 && failure.status < 500 && failure.status !== 401 && failure.status !== 429) return [];
+    throw failure;
+  });
+  const markItem = async (status: InvestmentsStatus) => {
+    const saved = await db.from("pluggy_items").update({ investments_status: status, investments_synced_at: new Date().toISOString() })
+      .eq("item_id", item.id).eq("user_id", userId);
+    fail(saved.error);
+    return status;
+  };
+
+  if (!list.length) {
+    // Empty: the connection brings none, or it was made without the investments product.
+    let status: InvestmentsStatus = "none";
+    if (Array.isArray(item.products) && !item.products.includes("INVESTMENTS")) {
+      const connector = await pluggy.connector(item.connector.id).catch(() => null);
+      if (connector?.products?.includes("INVESTMENTS")) status = "reconnect";
+    }
+    return { status: await markItem(status), imported: 0 };
+  }
+
+  const existing = await db.from("investments")
+    .select("id, external_id, contributed_cents, movements_synced_at, closed").eq("user_id", userId).eq("pluggy_item_id", item.id);
+  fail(existing.error);
+  const known = new Map(((existing.data ?? []) as Existing[]).map((row) => [row.external_id, row]));
+
+  // Movements: new investments first, then the ones read longest ago.
+  const open = list.filter((investment) => investment.status !== "TOTAL_WITHDRAWAL" || !known.get(investment.id)?.movements_synced_at);
+  const queue = open
+    .sort((a, b) => (known.get(a.id)?.movements_synced_at ?? "").localeCompare(known.get(b.id)?.movements_synced_at ?? ""))
+    .slice(0, maxReads);
+  const movements = new Map<string, MappedMovement[]>();
+  const read: string[] = [];
+  await Promise.all(queue.map(async (investment) => {
+    try {
+      const transactions = await pluggy.investmentTransactions(investment.id);
+      movements.set(investment.id, transactions.map(mapMovement).filter((movement) => movement !== null));
+      read.push(investment.id);
+    } catch (failure) {
+      if (failure instanceof PluggyError && failure.status >= 400 && failure.status < 500 && failure.status !== 401 && failure.status !== 429) {
+        movements.set(investment.id, []);
+        read.push(investment.id);
+      } else console.error("pluggy investment transactions", investment.id, failure);
+    }
+  }));
+
+  const rows = list.map((investment) => mapInvestment(investment, {
+    userId, itemId: item.id, bankName: item.connector.name, today,
+    contributedCents: appliedFrom(movements.get(investment.id) ?? []) ?? (known.has(investment.id) ? Number(known.get(investment.id)!.contributed_cents) : null),
+  })).filter((row) => row !== null);
+
+  const ids = new Map<string, string>();
+  for (let i = 0; i < rows.length; i += 200) {
+    const saved = await db.from("investments").upsert(rows.slice(i, i + 200), { onConflict: "user_id,external_id" }).select("id, external_id");
+    fail(saved.error);
+    for (const { id, external_id } of (saved.data ?? []) as { id: string; external_id: string }[]) ids.set(external_id, id);
+  }
+
+  // Gone from Pluggy (sold, or moved): leaves the portfolio, the history stays. An empty answer never gets here.
+  const gone = [...known.values()].filter((row) => !row.closed && !list.some((investment) => investment.id === row.external_id));
+  if (gone.length) {
+    const closed = await db.from("investments").update({ closed: true, value_cents: 0, as_of: today, synced_at: new Date().toISOString() })
+      .eq("user_id", userId).in("id", gone.map((row) => row.id));
+    fail(closed.error);
+  }
+
+  const movementRows = [...movements].flatMap(([externalId, mapped]) => {
+    const investmentId = ids.get(externalId);
+    return investmentId
+      ? mapped.map((movement) => ({ ...movement, user_id: userId, investment_id: investmentId, source: "pluggy" as const }))
+      : [];
+  });
+  for (let i = 0; i < movementRows.length; i += 500) {
+    const saved = await db.from("investment_movements").upsert(movementRows.slice(i, i + 500), { onConflict: "user_id,external_id" });
+    fail(saved.error);
+  }
+  const readIds = read.map((externalId) => ids.get(externalId)).filter((id): id is string => Boolean(id));
+  if (readIds.length) {
+    const stamped = await db.from("investments").update({ movements_synced_at: new Date().toISOString() }).eq("user_id", userId).in("id", readIds);
+    fail(stamped.error);
+  }
+  return { status: await markItem("synced"), imported: rows.length };
+}

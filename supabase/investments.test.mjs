@@ -1,0 +1,92 @@
+import { PGlite } from '@electric-sql/pglite';
+import { readFile, readdir } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+// Migration 20261221120000_investments_pluggy: imported investments, owner isolation and the public rate tables.
+test('imported investments are keyed by the Pluggy id, isolated per owner, and the rate tables are read-only for users', async () => {
+  const db = new PGlite();
+  await db.exec(`
+    create role anon; create role authenticated; create role service_role;
+    create schema auth; create table auth.users(id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
+    grant usage on schema auth to authenticated,anon; grant execute on function auth.uid() to authenticated,anon;
+    create schema storage;
+    create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+    create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text,name text);
+    alter table storage.objects enable row level security;
+    create function storage.foldername(text) returns text[] language sql immutable as $$ select string_to_array($1,'/') $$;
+    grant usage on schema storage to authenticated; grant all on storage.objects to authenticated;
+  `);
+  const migrations = new URL('./migrations/', import.meta.url);
+  for (const filename of (await readdir(migrations)).filter((name) => name.endsWith('.sql')).sort()) {
+    const sql = await readFile(new URL(filename, migrations), 'utf8');
+    await db.exec(sql.replace('create extension if not exists pgcrypto;', ''));
+  }
+  const [ana, bia] = ['00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b2'];
+  for (const id of [ana, bia]) await db.query('insert into auth.users(id) values ($1)', [id]);
+  await db.query("insert into public.pluggy_items(user_id, item_id, connector_name) values ($1,'11111111-1111-4111-8111-111111111111','Banco Fictício')", [ana]);
+
+  // What the Worker writes (service role, not bound by the policies).
+  const imported = `
+    insert into public.investments(user_id, source, external_id, pluggy_item_id, name, institution, value_cents, contributed_cents, as_of,
+      asset_class, matures_on, issued_on, indexer, rate_pct, pluggy_type, pluggy_subtype)
+    values ($1,'pluggy','inv-cdb','11111111-1111-4111-8111-111111111111','CDB 110% CDI','Banco Fictício',1045033,1000000,'2026-12-18',
+      'fixed_income','2028-06-01','2026-06-01','cdi',110,'FIXED_INCOME','CDB')
+    on conflict (user_id, external_id) do update set value_cents = excluded.value_cents, as_of = excluded.as_of
+    returning id`;
+  const first = (await db.query(imported, [ana])).rows[0].id;
+  const again = (await db.query(imported.replace('1045033', '1051000').replace("'2026-12-18',\n      'fixed", "'2026-12-19',\n      'fixed"), [ana])).rows[0].id;
+  assert.equal(again, first, 'the same Pluggy id updates the same row');
+  assert.equal((await db.query('select count(*)::int as n from public.investments')).rows[0].n, 1);
+  const [row] = (await db.query('select value_cents::int as value, as_of::text as day, source, indexer, rate_pct::int as rate from public.investments')).rows;
+  assert.deepEqual(row, { value: 1051000, day: '2026-12-19', source: 'pluggy', indexer: 'cdi', rate: 110 });
+  assert.equal((await db.query('select count(*)::int as n from public.investment_valuations')).rows[0].n, 2, 'each balance reported is kept as a valuation');
+
+  await db.query("insert into public.investment_movements(user_id, investment_id, occurred_on, kind, amount_cents, source, external_id) values ($1,$2,'2026-06-01','contribution',600000,'pluggy','tx-1') on conflict (user_id, external_id) do nothing", [ana, first]);
+  await db.query("insert into public.investment_movements(user_id, investment_id, occurred_on, kind, amount_cents, source, external_id) values ($1,$2,'2026-06-01','contribution',600000,'pluggy','tx-1') on conflict (user_id, external_id) do nothing", [ana, first]);
+  assert.equal((await db.query('select count(*)::int as n from public.investment_movements')).rows[0].n, 1);
+
+  // Rules of the schema.
+  await assert.rejects(db.query("insert into public.investments(user_id, name, value_cents, as_of, source) values ($1,'x',1,'2026-01-01','pluggy')", [ana]), /investments_source_external/);
+  await assert.rejects(db.query("insert into public.investments(user_id, name, value_cents, as_of, external_id) values ($1,'x',1,'2026-01-01','a')", [ana]), /investments_source_external/);
+  await assert.rejects(db.query("insert into public.investments(user_id, name, value_cents, as_of, indexer) values ($1,'x',1,'2026-01-01','poupanca')", [ana]));
+  await assert.rejects(db.query("update public.pluggy_items set investments_status = 'broken'"));
+  await db.query("update public.pluggy_items set investments_status = 'reconnect', investments_synced_at = now()");
+
+  // A manual investment (typed by hand) keeps working as before.
+  await db.exec(`select set_config('request.jwt.claim.sub','${ana}',false); set role authenticated;`);
+  await db.query("insert into public.investments(name, value_cents, as_of) values ('Poupança', 50000, '2026-12-01')");
+  const mine = (await db.query('select name, source, external_id from public.investments order by name')).rows;
+  assert.deepEqual(mine, [{ name: 'CDB 110% CDI', source: 'pluggy', external_id: 'inv-cdb' }, { name: 'Poupança', source: 'manual', external_id: null }]);
+  const dashboard = (await db.query("select public.monthly_dashboard('2026-12-01') as value")).rows[0].value;
+  assert.ok(dashboard.investments.some((x) => x.source === 'pluggy' && x.indexer === 'cdi' && x.matures_on === '2028-06-01'), 'the dashboard returns the new columns');
+  assert.deepEqual((await db.query("select status from (select investments_status as status from public.pluggy_items) x")).rows, [{ status: 'reconnect' }]);
+
+  // Someone else sees none of it.
+  await db.exec("reset role; select set_config('request.jwt.claim.sub','" + bia + "',false); set role authenticated;");
+  assert.equal((await db.query('select count(*)::int as n from public.investments')).rows[0].n, 0);
+  assert.equal((await db.query('select count(*)::int as n from public.investment_movements')).rows[0].n, 0);
+  assert.equal((await db.query('select count(*)::int as n from public.investment_valuations')).rows[0].n, 0);
+  assert.equal((await db.query('select count(*)::int as n from public.pluggy_items')).rows[0].n, 0);
+
+  // Public rate series: any signed-in user reads them, nobody but the Worker writes.
+  await db.exec('reset role;');
+  await db.query("insert into public.market_rates(series, ref_date, value) values ('cdi','2026-12-18',0.050788)");
+  await db.query("insert into public.treasury_prices(bond, matures_on, ref_date, buy_pu, sell_pu, sell_rate) values ('Tesouro IPCA+','2035-05-15','2026-12-18',2640.67,2613.47,7.54)");
+  await db.exec(`select set_config('request.jwt.claim.sub','${bia}',false); set role authenticated;`);
+  assert.equal((await db.query('select count(*)::int as n from public.market_rates')).rows[0].n, 1);
+  assert.equal((await db.query('select count(*)::int as n from public.treasury_prices')).rows[0].n, 1);
+  await assert.rejects(db.query("insert into public.market_rates(series, ref_date, value) values ('cdi','2026-12-19',9)"));
+  await assert.rejects(db.query("update public.market_rates set value = 9"));
+  await assert.rejects(db.query("delete from public.treasury_prices"));
+  await db.exec('reset role; set role anon;');
+  await assert.rejects(db.query('select * from public.market_rates'));
+
+  // Disconnecting the bank takes its imported investments away; the typed ones stay.
+  await db.exec('reset role;');
+  await db.query("delete from public.pluggy_items where item_id = '11111111-1111-4111-8111-111111111111'");
+  assert.deepEqual((await db.query('select name from public.investments')).rows, [{ name: 'Poupança' }]);
+  assert.equal((await db.query('select count(*)::int as n from public.investment_movements')).rows[0].n, 0);
+  await db.close();
+});

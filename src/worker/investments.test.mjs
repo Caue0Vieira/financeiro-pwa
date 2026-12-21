@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { appliedFrom, assetClassOf, mapInvestment, mapMovement, movementKindOf, syncInvestments, yieldTerms } from './investments.ts';
+import { refreshMarketRates, refreshTreasuryPrices } from './marketData.ts';
+import { PluggyError } from './pluggy.ts';
+
+/**
+ * In-memory stand-in for the Supabase client: select/update/delete with eq and in filters, and
+ * upsert on a unique key. Every table's unique keys are the ones of the real schema.
+ */
+function memoryDb(seed = {}) {
+  const tables = { investments: [], investment_movements: [], pluggy_items: [], market_rates: [], treasury_prices: [], ...seed };
+  let clock = 0;
+  const keys = {
+    investments: ['user_id', 'external_id'],
+    investment_movements: ['user_id', 'external_id'],
+    market_rates: ['series', 'ref_date'],
+    treasury_prices: ['bond', 'matures_on', 'ref_date'],
+  };
+  const matches = (row, filters) => filters.every(([op, column, value]) =>
+    op === 'eq' ? row[column] === value : op === 'in' ? value.includes(row[column]) : op === 'lt' ? row[column] < value : true);
+  const from = (table) => {
+    const q = { action: 'select', filters: [], returning: false, order: null, limit: null };
+    const run = async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      const rows = (tables[table] ??= []);
+      let result = [];
+      if (q.action === 'upsert') {
+        for (const payload of q.payload) {
+          const key = q.onConflict.split(',');
+          const found = rows.find((row) => key.every((column) => row[column] === payload[column] && payload[column] != null));
+          if (found) { Object.assign(found, payload); result.push(found); }
+          else {
+            const added = { id: `${table}-${++clock}`, ...payload };
+            rows.push(added);
+            result.push(added);
+          }
+        }
+      } else {
+        const hit = rows.filter((row) => matches(row, q.filters));
+        if (q.action === 'update') hit.forEach((row) => Object.assign(row, q.payload));
+        if (q.action === 'delete') tables[table] = rows.filter((row) => !hit.includes(row));
+        result = hit;
+      }
+      if (q.order) result = [...result].sort((a, b) => String(b[q.order]).localeCompare(String(a[q.order])));
+      if (q.limit) result = result.slice(0, q.limit);
+      if (q.action !== 'select' && !q.returning) return { data: null, error: null };
+      return { data: result, error: null };
+    };
+    const chain = {
+      select() { if (q.action !== 'select') q.returning = true; return chain; },
+      upsert(payload, options) { q.action = 'upsert'; q.payload = Array.isArray(payload) ? payload : [payload]; q.onConflict = options.onConflict; assert.equal(options.onConflict, keys[table].join(',')); return chain; },
+      update(payload) { q.action = 'update'; q.payload = payload; return chain; },
+      delete() { q.action = 'delete'; return chain; },
+      eq(column, value) { q.filters.push(['eq', column, value]); return chain; },
+      in(column, value) { q.filters.push(['in', column, value]); return chain; },
+      lt(column, value) { q.filters.push(['lt', column, value]); return chain; },
+      order(column) { q.order = column; return chain; },
+      limit(count) { q.limit = count; return chain; },
+      then(resolve, reject) { return run().then(resolve, reject); },
+    };
+    return chain;
+  };
+  return { tables: () => tables, from };
+}
+
+const user = 'user-1';
+const item = { id: 'item-1', status: 'UPDATED', products: ['ACCOUNTS', 'INVESTMENTS'], connector: { id: 7, name: 'Banco Fictício' } };
+
+// Shapes follow docs.pluggy.ai/docs/investments: Open Finance sends the profit and rate fields as null.
+const nulls = { amountProfit: null, annualRate: null, lastMonthRate: null, lastTwelveMonthsRate: null };
+const cdb = { ...nulls, id: 'inv-cdb', name: 'CDB Banco Fictício 110% CDI', type: 'FIXED_INCOME', subtype: 'CDB', date: '2026-12-18T00:00:00.000Z',
+  amount: 10_500.1, balance: 10_450.33, amountOriginal: 10_000, rate: 110, rateType: 'CDI', fixedAnnualRate: null,
+  issueDate: '2026-06-01T00:00:00.000Z', dueDate: '2028-06-01T00:00:00.000Z', status: 'ACTIVE', institution: { name: 'Banco Fictício S.A.' } };
+const lci = { ...nulls, id: 'inv-lci', name: 'LCI Prefixada', type: 'FIXED_INCOME', subtype: 'LCI', date: '2026-12-18', balance: 5_200, amount: 5_200,
+  rate: null, rateType: null, fixedAnnualRate: 12.5, issueDate: '2026-09-01', dueDate: '2027-09-01', status: 'ACTIVE' };
+const treasury = { ...nulls, id: 'inv-tesouro', name: 'Tesouro IPCA+ 2035', type: 'FIXED_INCOME', subtype: 'TREASURY', date: '2026-12-18', balance: 5_300, amount: 5_300,
+  quantity: 2, value: 2_650, rate: 6.1, rateType: 'IPCA', dueDate: '2035-05-15', status: 'ACTIVE' };
+const stock = { ...nulls, id: 'inv-petr4', name: 'PETROBRAS PN', code: 'PETR4', type: 'EQUITY', subtype: 'STOCK', date: '2026-12-18', quantity: 100, value: 35, balance: 3_500, amount: 3_500, status: 'ACTIVE' };
+const reit = { ...nulls, id: 'inv-fii', name: 'FII Fictício', code: 'XPTO11', type: 'EQUITY', subtype: 'REAL_ESTATE_FUND', balance: 1_000, amount: 1_000, status: 'ACTIVE' };
+const fund = { ...nulls, id: 'inv-fund', name: 'Fundo Multimercado', code: '12.345.678/0001-90', type: 'MUTUAL_FUND', subtype: 'MULTIMARKET_FUND', balance: 2_000, amount: 2_000, status: 'ACTIVE' };
+const sold = { ...nulls, id: 'inv-sold', name: 'CDB Resgatado', type: 'FIXED_INCOME', subtype: 'CDB', balance: 0, amount: 0, status: 'TOTAL_WITHDRAWAL' };
+
+const buy = (id, date, amount) => ({ id, date, type: 'BUY', amount, netAmount: amount, movementType: 'DEBIT' });
+const transactionsOf = {
+  'inv-cdb': [buy('tx-1', '2026-06-01', 6_000), buy('tx-2', '2026-08-10', 4_000), { id: 'tx-tax', date: '2026-08-10', type: 'TAX', amount: 3 },
+    { id: 'tx-int', date: '2026-09-30', type: 'INTEREST', amount: 120.5 }],
+  'inv-petr4': [buy('tx-3', '2026-03-02', 3_000), { id: 'tx-4', date: '2026-05-05', type: 'SELL', amount: 500, netAmount: 498 }],
+};
+
+function pluggyFake({ investments = [cdb], transactions = transactionsOf, connectorProducts = ['INVESTMENTS'], failInvestments } = {}) {
+  const calls = { investments: 0, transactions: [], connector: 0 };
+  return {
+    calls,
+    investments: async () => {
+      calls.investments++;
+      if (failInvestments) throw failInvestments;
+      return investments;
+    },
+    investmentTransactions: async (id) => {
+      calls.transactions.push(id);
+      return transactions[id] ?? [];
+    },
+    connector: async (id) => {
+      calls.connector++;
+      return { id, products: connectorProducts };
+    },
+  };
+}
+const seedItem = () => [{ item_id: 'item-1', user_id: user }];
+
+test('Pluggy classes, terms and movements are mapped without any manual step', () => {
+  assert.deepEqual([['FIXED_INCOME'], ['EQUITY', 'STOCK'], ['EQUITY', 'REAL_ESTATE_FUND'], ['ETF'], ['MUTUAL_FUND'], ['SECURITY', 'PGBL'], ['COE'], ['OTHER']]
+    .map(([type, subtype]) => assetClassOf(type, subtype)), ['fixed_income', 'stock', 'fund', 'fund', 'fund', 'fund', 'other', 'other']);
+  assert.deepEqual(yieldTerms(cdb, 'fixed_income'), { indexer: 'cdi', ratePct: 110 });
+  assert.deepEqual(yieldTerms(lci, 'fixed_income'), { indexer: 'prefixed', ratePct: 12.5 });
+  assert.deepEqual(yieldTerms(treasury, 'fixed_income'), { indexer: 'ipca', ratePct: 6.1 });
+  assert.deepEqual(yieldTerms({ ...cdb, rate: null, fixedAnnualRate: 13.4 }, 'fixed_income'), { indexer: 'prefixed', ratePct: 13.4 });
+  assert.deepEqual(yieldTerms({ ...cdb, rate: null, fixedAnnualRate: null }, 'fixed_income'), { indexer: null, ratePct: null });
+  assert.deepEqual(yieldTerms({ ...stock, rate: 5 }, 'stock'), { indexer: null, ratePct: null });
+  assert.deepEqual(yieldTerms({ ...cdb, rateType: 'IGPM' }, 'fixed_income'), { indexer: 'other', ratePct: 110 });
+  assert.deepEqual(['BUY', 'SELL', 'AMORTIZATION', 'INTEREST', 'TAX'].map((type) => movementKindOf({ type })),
+    ['contribution', 'withdrawal', 'withdrawal', 'distribution', null]);
+  assert.equal(movementKindOf({ type: 'TRANSFER', movementType: 'CREDIT' }), 'contribution');
+  assert.equal(movementKindOf({ type: 'TRANSFER' }), null);
+  assert.deepEqual(mapMovement({ id: 'x', date: '2026-01-02T00:00:00Z', type: 'SELL', amount: 100, netAmount: 98.5 }), { external_id: 'x', occurred_on: '2026-01-02', kind: 'withdrawal', amount_cents: 9850 });
+  assert.equal(mapMovement({ id: 'x', date: '2026-01-02', type: 'BUY', amount: 0 }), null);
+  assert.equal(appliedFrom([{ kind: 'contribution', amount_cents: 500 }, { kind: 'withdrawal', amount_cents: 200 }, { kind: 'distribution', amount_cents: 50 }]), 300);
+  assert.equal(appliedFrom([{ kind: 'distribution', amount_cents: 50 }]), null);
+});
+
+test('the investment row carries class, maturity, amount applied and terms from the Pluggy fields', () => {
+  const context = { userId: user, itemId: 'item-1', bankName: 'Banco Fictício', today: '2026-12-21', contributedCents: null };
+  const row = mapInvestment(cdb, context);
+  assert.deepEqual({ ...row, synced_at: undefined }, {
+    user_id: user, source: 'pluggy', external_id: 'inv-cdb', pluggy_item_id: 'item-1', name: 'CDB Banco Fictício 110% CDI', institution: 'Banco Fictício S.A.',
+    value_cents: 1_045_033, contributed_cents: 1_000_000, as_of: '2026-12-18', asset_class: 'fixed_income', asset_code: null, matures_on: '2028-06-01',
+    issued_on: '2026-06-01', pluggy_type: 'FIXED_INCOME', pluggy_subtype: 'CDB', indexer: 'cdi', rate_pct: 110, quantity: null, closed: false, synced_at: undefined,
+  });
+  assert.equal(mapInvestment(stock, context).asset_code, 'PETR4');
+  assert.equal(mapInvestment(fund, context).asset_code, null);
+  assert.equal(mapInvestment(stock, { ...context, contributedCents: 250_000 }).contributed_cents, 250_000);
+  assert.equal(mapInvestment(stock, context).as_of, '2026-12-18');
+  assert.equal(mapInvestment(sold, context).closed, true);
+  assert.equal(mapInvestment({ ...cdb, balance: null, amount: null }, context), null);
+  assert.equal(mapInvestment({ ...cdb, balance: -1 }, context), null);
+});
+
+test('a sync imports positions and movements; repeating it updates instead of duplicating', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const pluggy = pluggyFake({ investments: [cdb, stock, lci, treasury, reit, fund, sold] });
+  const first = await syncInvestments(db, pluggy, user, item);
+  assert.deepEqual(first, { status: 'synced', imported: 7 });
+  await syncInvestments(db, pluggy, user, item);
+  const { investments, investment_movements: movements, pluggy_items: items } = db.tables();
+  assert.equal(investments.length, 7);
+  assert.equal(movements.length, 5, 'tax rows are skipped and the repeat adds nothing');
+  assert.deepEqual(items[0].investments_status, 'synced');
+  const byId = Object.fromEntries(investments.map((row) => [row.external_id, row]));
+  assert.equal(byId['inv-sold'].closed, true);
+  assert.equal(byId['inv-sold'].value_cents, 0);
+  assert.equal(byId['inv-petr4'].contributed_cents, 250_200, 'amount applied from the movements: 3000 bought, 498 net sold');
+  assert.equal(byId['inv-cdb'].contributed_cents, 1_000_000, 'the reported original amount wins');
+  assert.equal(byId['inv-fii'].asset_class, 'fund');
+  assert.ok(movements.every((m) => m.source === 'pluggy' && m.user_id === user && investments.some((i) => i.id === m.investment_id)));
+  assert.deepEqual(movements.map((m) => m.kind).sort(), ['contribution', 'contribution', 'contribution', 'distribution', 'withdrawal']);
+});
+
+test('what was typed by hand stays exactly as it was', async () => {
+  const manual = { id: 'manual-1', user_id: user, source: 'manual', external_id: null, name: 'Poupança', value_cents: 100_000, contributed_cents: 90_000, notes: 'minha nota' };
+  const db = memoryDb({ pluggy_items: seedItem(), investments: [manual] });
+  await syncInvestments(db, pluggyFake({ investments: [cdb, stock] }), user, item);
+  const rows = db.tables().investments;
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows[0], { id: 'manual-1', user_id: user, source: 'manual', external_id: null, name: 'Poupança', value_cents: 100_000, contributed_cents: 90_000, notes: 'minha nota' });
+});
+
+test('a note the user wrote on an imported asset survives the next sync, which only updates the Pluggy fields', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const pluggy = pluggyFake({ investments: [cdb] });
+  await syncInvestments(db, pluggy, user, item);
+  db.tables().investments[0].notes = 'comprei com o bônus';
+  await syncInvestments(db, { ...pluggy, investments: async () => [{ ...cdb, balance: 10_600 }] }, user, item);
+  const [row] = db.tables().investments;
+  assert.equal(row.notes, 'comprei com o bônus');
+  assert.equal(row.value_cents, 1_060_000);
+});
+
+test('an investment that left Pluggy is taken out of the portfolio, but an empty answer never empties it', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: [cdb, stock] }), user, item);
+  await syncInvestments(db, pluggyFake({ investments: [] }), user, item);
+  assert.deepEqual(db.tables().investments.map((row) => row.closed), [false, false]);
+  await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, item);
+  const byId = Object.fromEntries(db.tables().investments.map((row) => [row.external_id, row]));
+  assert.equal(byId['inv-petr4'].closed, true);
+  assert.equal(byId['inv-petr4'].value_cents, 0);
+  assert.equal(byId['inv-cdb'].closed, false);
+});
+
+test('movements are read for a few investments per run, new ones first and then the longest unread', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const many = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ ...stock, id: `inv-${id}`, name: `Ação ${id}` }));
+  const pluggy = pluggyFake({ investments: many, transactions: Object.fromEntries(many.map(({ id }) => [id, [buy(`t-${id}`, '2026-03-02', 100)]])) });
+  await syncInvestments(db, pluggy, user, item, { maxMovementReads: 2 });
+  assert.equal(pluggy.calls.transactions.length, 2);
+  await syncInvestments(db, pluggy, user, item, { maxMovementReads: 2 });
+  await syncInvestments(db, pluggy, user, item, { maxMovementReads: 2 });
+  assert.deepEqual(new Set(pluggy.calls.transactions), new Set(many.map(({ id }) => id)), 'every investment is read within a few syncs');
+  assert.equal(db.tables().investment_movements.length, 5);
+});
+
+test('a connection made without the investments product is flagged for one reconnect, a bank with none is not', async () => {
+  const without = { ...item, products: ['ACCOUNTS', 'TRANSACTIONS'] };
+  let db = memoryDb({ pluggy_items: seedItem() });
+  assert.deepEqual(await syncInvestments(db, pluggyFake({ investments: [], connectorProducts: ['ACCOUNTS', 'INVESTMENTS'] }), user, without), { status: 'reconnect', imported: 0 });
+  assert.equal(db.tables().pluggy_items[0].investments_status, 'reconnect');
+  db = memoryDb({ pluggy_items: seedItem() });
+  assert.equal((await syncInvestments(db, pluggyFake({ investments: [], connectorProducts: ['ACCOUNTS'] }), user, without)).status, 'none');
+  db = memoryDb({ pluggy_items: seedItem() });
+  const pluggy = pluggyFake({ investments: [] });
+  assert.equal((await syncInvestments(db, pluggy, user, item)).status, 'none');
+  assert.equal(pluggy.calls.connector, 0);
+  assert.equal((await syncInvestments(db, pluggyFake({ investments: [], connectorProducts: ['ACCOUNTS'], failInvestments: new PluggyError(404, 'sem produto') }), user, without)).status, 'none');
+  assert.equal((await syncInvestments(memoryDb({ pluggy_items: seedItem() }), pluggyFake({ investments: [], failInvestments: new PluggyError(404, 'sem produto') }), user, without)).status, 'reconnect');
+});
+
+test('a Pluggy failure is reported as an error without writing or throwing, so the transactions sync is not affected', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const result = await syncInvestments(db, pluggyFake({ failInvestments: new PluggyError(500, 'fora do ar') }), user, item);
+  assert.deepEqual(result, { status: 'error', imported: 0 });
+  assert.deepEqual(db.tables().investments, []);
+  assert.equal(db.tables().pluggy_items[0].investments_status, undefined);
+});
+
+const now = new Date('2026-12-21T12:00:00Z');
+const json = (body) => new Response(JSON.stringify(body), { status: 200 });
+
+test('rates: the first run loads CDI, Selic and IPCA since 2021, later runs only the last days, and a fresh table costs one query', async () => {
+  const db = memoryDb();
+  const urls = [];
+  const fetcher = async (url) => {
+    urls.push(String(url));
+    if (url.includes('sgs.433')) return json([{ data: '01/11/2026', valor: '0.36' }]);
+    return json([{ data: '18/12/2026', valor: '0.050788' }, { data: '21/12/2026', valor: '0.050788' }]);
+  };
+  assert.equal(await refreshMarketRates(db, fetcher, now), 5);
+  assert.ok(urls[0].includes('dataInicial=01/01/2021') && urls[0].includes('dataFinal=21/12/2026'));
+  assert.deepEqual(db.tables().market_rates.map((r) => `${r.series} ${r.ref_date} ${r.value}`).sort(), [
+    'cdi 2026-12-18 0.050788', 'cdi 2026-12-21 0.050788', 'ipca 2026-11-01 0.36', 'selic 2026-12-18 0.050788', 'selic 2026-12-21 0.050788']);
+  assert.equal(await refreshMarketRates(db, fetcher, new Date(now.getTime() + 3_600_000)), 0);
+  assert.equal(urls.length, 3);
+  assert.equal(await refreshMarketRates(db, fetcher, new Date(now.getTime() + 8 * 3_600_000)), 5);
+  assert.ok(urls[3].includes('dataInicial=01/12/2026'));
+  assert.equal(db.tables().market_rates.length, 5, 'same keys, updated in place');
+});
+
+test('rates: one series failing does not lose the others', async () => {
+  const db = memoryDb();
+  const fetcher = async (url) => (url.includes('sgs.11/') ? new Response('erro', { status: 503 }) : json([{ data: '18/12/2026', valor: '0.05' }]));
+  assert.equal(await refreshMarketRates(db, fetcher, now), 2);
+  assert.deepEqual([...new Set(db.tables().market_rates.map((r) => r.series))].sort(), ['cdi', 'ipca']);
+});
+
+test('the Treasury prices are read from the start of the big file and the stream is cut', async () => {
+  const header = 'Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Taxa Venda Manha;PU Compra Manha;PU Venda Manha;PU Base Manha\n';
+  const line = (date) => `Tesouro IPCA+;15/05/2035;${date};7,42;7,54;2640,67;2613,47;2613,47\n`;
+  let cancelled = false;
+  let produced = 0;
+  const body = new ReadableStream({
+    pull(controller) {
+      produced++;
+      controller.enqueue(new TextEncoder().encode(produced === 1 ? header + line('18/12/2026') + line('17/12/2026') : line('16/12/2026').repeat(900)));
+    },
+    cancel() { cancelled = true; },
+  });
+  const db = memoryDb();
+  const stored = await refreshTreasuryPrices(db, async () => new Response(body, { status: 200 }), now);
+  assert.ok(cancelled, 'the 15 MB file is not downloaded whole');
+  assert.ok(produced < 5);
+  assert.equal(stored > 2, true);
+  assert.deepEqual(db.tables().treasury_prices.find((row) => row.ref_date === '2026-12-18'),
+    { id: db.tables().treasury_prices[0].id, bond: 'Tesouro IPCA+', matures_on: '2035-05-15', ref_date: '2026-12-18', buy_pu: 2640.67, sell_pu: 2613.47, sell_rate: 7.54, fetched_at: now.toISOString() });
+  assert.equal(await refreshTreasuryPrices(db, async () => { throw new Error('fresh: no fetch'); }, now), 0);
+});

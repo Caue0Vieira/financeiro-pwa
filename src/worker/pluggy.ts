@@ -1,3 +1,4 @@
+import type { PluggyInvestment, PluggyInvestmentTransaction } from "./investments";
 import type { PluggyAccount, PluggyTransaction } from "./mapping";
 
 const api = "https://api.pluggy.ai";
@@ -7,6 +8,8 @@ export type PluggyItem = {
   clientUserId?: string | null;
   status?: string;
   executionStatus?: string;
+  /** Products the connection collects (ACCOUNTS, TRANSACTIONS, INVESTMENTS...). */
+  products?: string[] | null;
   connector: { id: number; name: string };
 };
 
@@ -54,6 +57,17 @@ export function pluggyClient(clientId: string, clientSecret: string) {
     return (await response.json()) as T;
   }
 
+  /** Every page of a list endpoint (500 per page; the cap only stops a runaway loop). */
+  async function paged<T>(path: string) {
+    const results: T[] = [];
+    for (let page = 1; page <= 10; page++) {
+      const data = await call<{ results: T[]; totalPages?: number }>(`${path}${path.includes("?") ? "&" : "?"}pageSize=500&page=${page}`);
+      results.push(...data.results);
+      if (page >= (data.totalPages ?? 1)) break;
+    }
+    return results;
+  }
+
   return {
     /** Fails with a PluggyError when the client id and secret don't authenticate. */
     verify: () => apiKey().then(() => undefined),
@@ -71,6 +85,11 @@ export function pluggyClient(clientId: string, clientSecret: string) {
     /** Asks Pluggy to fetch fresh data from the bank; new transactions arrive by webhook. */
     refreshItem: (itemId: string) => call<PluggyItem>(`/items/${encodeURIComponent(itemId)}`, { method: "PATCH", body: "{}" }),
     deleteItem: (itemId: string) => call<unknown>(`/items/${encodeURIComponent(itemId)}`, { method: "DELETE" }),
+    /** Products the institution can offer (tells a connection that lacks investments from a bank that has none). */
+    connector: (connectorId: number) => call<{ id: number; products?: string[] | null }>(`/connectors/${connectorId}`),
+    investments: (itemId: string) => paged<PluggyInvestment>(`/investments?itemId=${encodeURIComponent(itemId)}`),
+    investmentTransactions: (investmentId: string) =>
+      paged<PluggyInvestmentTransaction>(`/investments/${encodeURIComponent(investmentId)}/transactions`),
     accounts: (itemId: string) =>
       call<{ results: PluggyAccount[] }>(`/accounts?itemId=${encodeURIComponent(itemId)}`).then(({ results }) => results),
     async transactions(accountId: string, query: { dateFrom?: string; ids?: string[] }) {

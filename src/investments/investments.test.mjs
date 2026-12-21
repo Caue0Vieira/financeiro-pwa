@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { businessDaysBetween, interestDays, isBusinessDay, dayNumber } from './calendar.ts';
+import { cdiReturn, curveFactor, incomeTaxRate, isTaxExempt, taxOnRedemption } from './curve.ts';
+import { emptyRates, ratesFromRows } from './rates.ts';
+import { findBond, parseTreasuryCsv, treasuryMarketValue } from './treasury.ts';
+import { analyzeInvestment, monthlyReturns } from './analysis.ts';
+
+const near = (actual, expected, tolerance = 1e-9) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} is not near ${expected}`);
+
+/** Constant daily CDI of `percent` on every business day from `from` up to (not including) `to`. */
+function flatCdi(from, to, percent) {
+  const rates = emptyRates();
+  for (let day = dayNumber(from); day < dayNumber(to); day++) {
+    if (isBusinessDay(day)) rates.cdi.set(new Date(day * 86_400_000).toISOString().slice(0, 10), percent);
+  }
+  return rates;
+}
+
+test('the ANBIMA calendar skips weekends, fixed holidays, Carnival, Good Friday and Corpus Christi', () => {
+  const closed = ['2026-02-16', '2026-02-17', '2026-04-03', '2026-06-04', '2026-12-25', '2026-11-20', '2026-12-19'];
+  for (const day of closed) assert.equal(isBusinessDay(dayNumber(day)), false, day);
+  assert.equal(isBusinessDay(dayNumber('2026-12-24')), true);
+  assert.equal(isBusinessDay(dayNumber('2023-11-20')), true);
+  assert.equal(businessDaysBetween('2026-12-21', '2026-12-28'), 4);
+  assert.equal(businessDaysBetween('2026-12-28', '2026-12-21'), 0);
+  assert.deepEqual(interestDays('2026-12-18', '2026-12-22'), ['2026-12-18', '2026-12-21']);
+});
+
+test('prefixed grows by the annual rate over 252 business days', () => {
+  const du = businessDaysBetween('2026-01-02', '2026-12-18');
+  const result = curveFactor('prefixed', 12, '2026-01-02', '2026-12-18', emptyRates());
+  near(result.factor, 1.12 ** (du / 252));
+  assert.equal(curveFactor('prefixed', 12, '2026-12-18', '2026-12-18', emptyRates()).factor, 1);
+});
+
+test('CDI at 110% takes 110% of each published daily rate, and a small rate is a spread over the CDI', () => {
+  const rates = flatCdi('2026-11-02', '2026-12-18', 0.05);
+  const days = interestDays('2026-11-02', '2026-12-18').length;
+  near(curveFactor('cdi', 110, '2026-11-02', '2026-12-18', rates).factor, (1 + 0.0005 * 1.1) ** days);
+  near(curveFactor('cdi', 100, '2026-11-02', '2026-12-18', rates).factor, (1 + 0.0005) ** days);
+  near(curveFactor('cdi', 2, '2026-11-02', '2026-12-18', rates).factor, (1.0005 * 1.02 ** (1 / 252)) ** days);
+  assert.equal(curveFactor('cdi', 110, '2026-11-02', '2026-12-18', emptyRates()), null);
+});
+
+test('the last days without a published rate repeat the last known one and are counted as estimated', () => {
+  const rates = flatCdi('2026-12-01', '2026-12-15', 0.05);
+  const result = curveFactor('cdi', 100, '2026-12-01', '2026-12-18', rates);
+  assert.equal(result.estimated, 3);
+  assert.equal(result.observed + result.estimated, interestDays('2026-12-01', '2026-12-18').length);
+  near(result.factor, 1.0005 ** (result.observed + result.estimated));
+});
+
+test('Selic follows its own daily series and IPCA+ combines the month and the real rate', () => {
+  const selic = emptyRates();
+  for (const day of interestDays('2026-12-01', '2026-12-10')) selic.selic.set(day, 0.05);
+  near(curveFactor('selic', 0, '2026-12-01', '2026-12-10', selic).factor, 1.0005 ** interestDays('2026-12-01', '2026-12-10').length);
+
+  const rates = ratesFromRows([{ series: 'ipca', ref_date: '2026-11-01', value: '0.40' }, { series: 'ipca', ref_date: '2026-12-01', value: '0.50' }]);
+  const result = curveFactor('ipca', 6, '2026-11-01', '2026-12-01', rates);
+  near(result.factor, 1.004 * 1.06 ** (businessDaysBetween('2026-11-01', '2026-12-01') / 252));
+  // Money applied on the 17th of December only takes the rest of the month, pro rata by business days.
+  const partial = curveFactor('ipca', 0, '2026-12-17', '2026-12-31', rates);
+  const inMonth = businessDaysBetween('2026-11-30', '2026-12-31');
+  near(partial.factor, 1.005 ** (interestDays('2026-12-17', '2026-12-31').length / inMonth));
+});
+
+test('cdiReturn accumulates the CDI in percent and is null without data', () => {
+  const rates = flatCdi('2026-12-01', '2026-12-18', 0.05);
+  near(cdiReturn('2026-12-01', '2026-12-18', rates), (1.0005 ** interestDays('2026-12-01', '2026-12-18').length - 1) * 100);
+  assert.equal(cdiReturn('2026-12-01', '2026-12-18', emptyRates()), null);
+});
+
+test('regressive income tax and IOF on redemption', () => {
+  assert.deepEqual([180, 181, 360, 361, 720, 721].map(incomeTaxRate), [0.225, 0.2, 0.2, 0.175, 0.175, 0.15]);
+  const early = taxOnRedemption(1000, 10);
+  near(early.iof, 660);
+  near(early.ir, 340 * 0.225);
+  assert.deepEqual(taxOnRedemption(1000, 400, true), { iof: 0, ir: 0, irRate: 0 });
+  near(taxOnRedemption(1000, 400).ir, 175);
+  assert.equal(taxOnRedemption(-50, 400).ir, 0);
+  assert.ok(isTaxExempt('LCI Banco Inter') && isTaxExempt('x', 'LCA') && !isTaxExempt('CDB Banco Inter'));
+});
+
+const treasuryCsv = [
+  'Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Taxa Venda Manha;PU Compra Manha;PU Venda Manha;PU Base Manha',
+  'Tesouro Selic;01/03/2029;18/12/2026;0,05;0,06;20529,33;20514,34;20514,34',
+  'Tesouro IPCA+;15/05/2035;18/12/2026;7,42;7,54;2640,67;2613,47;2613,47',
+  'Tesouro IPCA+;15/08/2032;18/12/2026;7,47;7,59;3200,37;3177,05;3177,05',
+  'Tesouro IPCA+;15/05/2035;17/12/2026;7,40;7,52;2641,00;2615,00;2615,00',
+  'Tesouro IPCA+;15/05/2035;16/12/2026;7,40;7,52;2641,00;2616,00;2616,00',
+  'Tesouro IPCA+;15/05/20',
+].join('\n');
+
+test('the Treasury CSV is read from its beginning, newest days only, dropping the cut last line', () => {
+  const prices = parseTreasuryCsv(treasuryCsv, 2);
+  assert.equal(prices.length, 4);
+  assert.deepEqual(prices[1], { bond: 'Tesouro IPCA+', matures_on: '2035-05-15', ref_date: '2026-12-18', buy_pu: 2640.67, sell_pu: 2613.47, sell_rate: 7.54 });
+  assert.deepEqual(new Set(prices.map((p) => p.ref_date)), new Set(['2026-12-18', '2026-12-17']));
+  assert.deepEqual(parseTreasuryCsv('nada;aqui\n1;2'), []);
+});
+
+test('a bond is found by family and maturity, or by the year in its name when that is unique', () => {
+  const prices = parseTreasuryCsv(treasuryCsv, 2);
+  assert.deepEqual(findBond(prices, 'Tesouro IPCA+ 2035', 'ipca', '2035-05-15'), { bond: 'Tesouro IPCA+', matures_on: '2035-05-15' });
+  assert.deepEqual(findBond(prices, 'Tesouro IPCA+ 2035', null, null), { bond: 'Tesouro IPCA+', matures_on: '2035-05-15' });
+  assert.deepEqual(findBond(prices, 'Tesouro Selic 2029', 'selic', '2029-03-01'), { bond: 'Tesouro Selic', matures_on: '2029-03-01' });
+  assert.equal(findBond(prices, 'Tesouro IPCA+ 2045', 'ipca', '2045-05-15'), null);
+  assert.equal(findBond(prices, 'CDB Banco X', 'cdi', '2030-01-01'), null);
+});
+
+test('Treasury market value is quantity times the latest sell price, never from a future price', () => {
+  const prices = parseTreasuryCsv(treasuryCsv, 2);
+  const holding = { name: 'Tesouro IPCA+ 2035', indexer: 'ipca', maturesOn: '2035-05-15', quantity: 2 };
+  const result = treasuryMarketValue(prices, holding, '2026-12-21');
+  near(result.value, 2 * 2613.47);
+  assert.equal(result.priceDate, '2026-12-18');
+  near(treasuryMarketValue(prices, holding, '2026-12-17').value, 2 * 2615);
+  assert.equal(treasuryMarketValue(prices, { ...holding, quantity: 0 }, '2026-12-21'), null);
+  assert.equal(treasuryMarketValue(prices, holding, '2035-05-15'), null);
+});
+
+const cdb = {
+  name: 'CDB Banco Fictício', assetClass: 'fixed_income', source: 'pluggy', indexer: 'cdi', ratePct: 110,
+  value: 1_050_000, contributed: 1_000_000, updatedOn: '2026-12-15', issuedOn: '2026-06-01',
+};
+
+test('an imported CDB is moved along the curve from the last balance to today', () => {
+  const rates = flatCdi('2026-06-01', '2026-12-21', 0.05);
+  const result = analyzeInvestment(cdb, { today: '2026-12-21', rates, treasury: [] });
+  const days = interestDays('2026-12-15', '2026-12-21').length;
+  assert.equal(result.basis, 'curve');
+  assert.equal(result.estimated, true);
+  assert.equal(result.value, Math.round(1_050_000 * (1 + 0.0005 * 1.1) ** days));
+  near(result.profitPct, ((result.value - 1_000_000) / 1_000_000) * 100);
+  assert.ok(result.curve.gross > 1_000_000 && result.curve.net < result.curve.gross && result.curve.net > 1_000_000);
+  const benchmark = cdiReturn('2026-06-01', '2026-12-21', rates);
+  near(result.cdiShare, (result.profitPct / benchmark) * 100);
+});
+
+test('what was typed by hand is left exactly as it was', () => {
+  const rates = flatCdi('2026-06-01', '2026-12-21', 0.05);
+  const manual = { ...cdb, source: 'manual', indexer: null, ratePct: null, issuedOn: null };
+  const result = analyzeInvestment(manual, { today: '2026-12-21', rates, treasury: [] });
+  assert.deepEqual(result, { value: 1_050_000, basis: 'reported', estimated: false, profit: 50_000, profitPct: 5 });
+});
+
+test('without published rates the reported balance stays and nothing is invented', () => {
+  const result = analyzeInvestment(cdb, { today: '2026-12-21', rates: emptyRates(), treasury: [] });
+  assert.equal(result.basis, 'reported');
+  assert.equal(result.value, 1_050_000);
+  assert.equal(result.cdiShare, undefined);
+  assert.equal(result.curve, undefined);
+});
+
+test('a Treasury bond is valued at the market price, unless the price does not fit the reported balance', () => {
+  const prices = parseTreasuryCsv(treasuryCsv, 2);
+  const bond = {
+    name: 'Tesouro IPCA+ 2035', assetClass: 'fixed_income', source: 'pluggy', indexer: 'ipca', ratePct: 7, maturesOn: '2035-05-15',
+    quantity: 2, value: 520_000, contributed: 500_000, updatedOn: '2026-12-15', issuedOn: '2026-01-10',
+  };
+  const context = { today: '2026-12-21', rates: emptyRates(), treasury: prices };
+  const market = analyzeInvestment(bond, context);
+  assert.equal(market.basis, 'market');
+  assert.equal(market.value, Math.round(2 * 2613.47 * 100));
+  assert.deepEqual(market.market, { price: 2613.47, date: '2026-12-18' });
+  const wrong = analyzeInvestment({ ...bond, quantity: 200 }, context);
+  assert.equal(wrong.basis, 'reported');
+  assert.equal(wrong.value, 520_000);
+});
+
+const flat = (investmentId, points) => points.map(([date, value]) => ({ investmentId, date, value }));
+
+test('monthly return: an application is never profit (Modified Dietz) and the months are chained', () => {
+  const valuations = [
+    ...flat('a', [['2026-01-01', 10_000], ['2026-01-31', 15_150], ['2026-02-28', 15_300]]),
+  ];
+  const flows = [{ investmentId: 'a', date: '2026-01-16', kind: 'contribution', amount: 5_000 }];
+  const rates = flatCdi('2026-01-01', '2026-03-01', 0.04);
+  const [january, february] = monthlyReturns(valuations, flows, rates);
+  const weight = (dayNumber('2026-01-31') - dayNumber('2026-01-16')) / 30;
+  near(january.returnPct, (150 / (10_000 + 5_000 * weight)) * 100, 1e-9);
+  assert.equal(january.month, '2026-01');
+  near(february.returnPct, (150 / 15_150) * 100, 1e-9);
+  near(february.accumulatedPct, ((1 + january.returnPct / 100) * (1 + february.returnPct / 100) - 1) * 100, 1e-9);
+  assert.ok(january.cdiPct > 0 && february.cdiAccumulatedPct > january.cdiAccumulatedPct);
+});
+
+test('monthly return: money in with no growth is 0%, a redemption is not a loss, a new asset starts at its second valuation', () => {
+  const valuations = [
+    ...flat('a', [['2026-03-01', 100], ['2026-03-20', 200]]),
+    ...flat('b', [['2026-03-01', 1_000], ['2026-03-20', 400]]),
+    ...flat('new', [['2026-03-20', 9_999]]),
+  ];
+  const flows = [
+    { investmentId: 'a', date: '2026-03-10', kind: 'contribution', amount: 100 },
+    { investmentId: 'b', date: '2026-03-10', kind: 'withdrawal', amount: 600 },
+  ];
+  const [march] = monthlyReturns(valuations, flows, emptyRates());
+  near(march.returnPct, 0, 1e-9);
+  assert.equal(march.cdiPct, null);
+  assert.deepEqual(monthlyReturns([], [], emptyRates()), []);
+});
+
+test('monthly return ignores a jump that no movement explains', () => {
+  const valuations = flat('a', [['2026-04-01', 100], ['2026-04-20', 100_000]]);
+  assert.deepEqual(monthlyReturns(valuations, [], emptyRates()), []);
+});

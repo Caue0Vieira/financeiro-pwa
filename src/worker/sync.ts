@@ -3,6 +3,7 @@ import { bankNameFor, dayOf, invoiceMonthFor, mapTransaction, purchasesAreNegati
 import { inferCategory } from "../frontend/merchants.ts";
 import { descriptionKey, loadRules } from "./categorize.ts";
 import type { Pluggy, PluggyItem } from "./pluggy.ts";
+import { syncInvestments } from "./investments.ts";
 
 type Link = { pluggy_account_id: string; account_id: string | null; card_id: string | null };
 
@@ -92,14 +93,15 @@ const cents = (value: number | null | undefined) => (typeof value === "number" ?
  * except that transfers between the user's own accounts, savings-pot moves and yields that an
  * older version recorded as expense or income are corrected (unless the user chose a category).
  * Categories come from the user's learned rules first, then the built-in merchant patterns.
- * Card limits and the open invoice balance are copied to the card.
+ * Card limits and the open invoice balance are copied to the card. The connection's investments
+ * (positions and movements) are imported at the end, without ever failing the transactions sync.
  */
 export async function syncItem(
   db: SupabaseClient,
   pluggy: Pluggy,
   userId: string,
   itemId: string,
-  options: { dateFrom?: string } = {},
+  options: { dateFrom?: string; maxMovementReads?: number } = {},
 ) {
   const [item, accounts, stored, rules] = await Promise.all([
     pluggy.item(itemId),
@@ -199,7 +201,8 @@ export async function syncItem(
     })
     .eq("item_id", itemId).eq("user_id", userId);
   fail(updated.error);
-  return { inserted };
+  const investments = await syncInvestments(db, pluggy, userId, item, { maxMovementReads: options.maxMovementReads });
+  return { inserted, investments };
 }
 
 type Target = { column: string; id: string };

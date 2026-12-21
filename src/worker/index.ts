@@ -5,6 +5,7 @@ import { categorizeEveryone, categorizePending, type Ai } from "./categorize";
 import { manifestFor } from "./manifest";
 import { PluggyError, pluggyClient, tokenHeader, validSignature, validToken, type Pluggy } from "./pluggy";
 import { deleteTransactions, syncItem, updateTransactions } from "./sync";
+import { refreshMarketData } from "./marketData";
 import { hashToken, newToken, open as openSecret, seal as sealSecret, validKey } from "./credentials";
 import { pruneLog, runNotices, saoPauloClock, SubrequestBudget } from "./notifications";
 import { generateSummaries } from "./summaries";
@@ -180,6 +181,7 @@ async function registerItem(services: Services, request: Request, context: Conte
   }
   const result = await syncItem(services.db, pluggy, userId, item.id);
   context.waitUntil(autoCategorize(services, userId));
+  context.waitUntil(refreshMarketData(services.db));
   return json(result);
 }
 
@@ -281,6 +283,7 @@ async function syncOne(services: Services, request: Request, context: Context, i
   await pluggy.refreshItem(itemId).catch(() => undefined);
   const result = await syncItem(services.db, pluggy, userId, itemId);
   context.waitUntil(autoCategorize(services, userId));
+  context.waitUntil(refreshMarketData(services.db));
   return json(result);
 }
 
@@ -295,6 +298,7 @@ async function syncStalest(services: Services, request: Request, context: Contex
   const pluggy = await appFor(services, userId, Boolean(stalest.own_app));
   const result = await syncItem(services.db, pluggy, userId, stalest.item_id as string);
   context.waitUntil(autoCategorize(services, userId));
+  context.waitUntil(refreshMarketData(services.db));
   return json(result);
 }
 
@@ -366,7 +370,8 @@ async function handleEvent(services: Services, userId: string, event: WebhookEve
     case "item/created":
     case "item/updated":
     case "transactions/created":
-      await syncItem(db, await app(), userId, event.itemId!);
+      // Fewer investment movement reads than a user-started sync: the webhook shares one invocation with the AI pass and the push.
+      await syncItem(db, await app(), userId, event.itemId!, { maxMovementReads: 3 });
       await autoCategorize(services, userId);
       await notifyLargeExpenses(services.env, userId);
       break;
@@ -490,6 +495,8 @@ async function syncStalestItem(services: Services) {
       .catch((failure) => console.error("pluggy scheduled sync", item_id, failure));
     break;
   }
+  // CDI, Selic, IPCA and Treasury prices the investment yields are worked out from (one query when fresh).
+  await refreshMarketData(services.db);
   // Also covers CSV/OFX imports and anything a previous pass missed. Its own budget, because the
   // sync above already spent part of this invocation's subrequests; users left over wait an hour.
   if (services.env.AI) {

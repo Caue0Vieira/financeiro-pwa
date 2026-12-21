@@ -1,8 +1,10 @@
 import { useEffect, useId, useState } from "react";
-import type { Dashboard, InvestmentMovement, InvestmentPlan, Valuation } from "../../contracts";
+import type { BankConnection, Dashboard, InvestmentMovement, InvestmentPlan, Valuation } from "../../contracts";
+import type { MonthlyReturn } from "../../investments/analysis";
+import { signedPercent, termsLabel } from "../../investments/labels";
 import { addDays, shiftMonth, todayInSaoPaulo } from "../../date";
 import { Icon, PageHeading } from "../components/common";
-import { dateLabel, money } from "../format";
+import { dateLabel, money, monthName } from "../format";
 import type { FinanceCommands, OpenEditor } from "../types";
 import { movementLabel, portfolioAllocation, portfolioMovementSummary } from "../assistantContext";
 
@@ -63,8 +65,11 @@ function PortfolioChart({ series }: { series: Valuation[] }) {
   );
 }
 
-export default function Investments({ data, setModal, commands }: {
-  data: Dashboard; setModal: OpenEditor; commands: Pick<FinanceCommands, "investmentMovements" | "investmentPlan" | "mutate">;
+const percent = (value: number) => value.toLocaleString("pt-BR", { style: "percent", maximumFractionDigits: 1, signDisplay: "exceptZero" });
+
+export default function Investments({ data, setModal, commands, onConnections }: {
+  data: Dashboard; setModal: OpenEditor; onConnections?: () => void;
+  commands: Pick<FinanceCommands, "investmentMovements" | "investmentPlan" | "investmentPerformance" | "bankConnections" | "mutate">;
 }) {
   const [range, setRange] = useState<(typeof ranges)[number][0]>(1);
   const contributed = data.investments.reduce((sum, item) => sum + item.contributed, 0);
@@ -78,6 +83,8 @@ export default function Investments({ data, setModal, commands }: {
   const [selectedMovement, setSelectedMovement] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [performance, setPerformance] = useState<MonthlyReturn[]>([]);
+  const [reconnect, setReconnect] = useState<BankConnection[]>([]);
   const activityFrom = from || "1900-01-01";
   const activityKey = activityFrom + ":" + today;
   const movements = activity?.key === activityKey ? activity.rows : [];
@@ -93,6 +100,23 @@ export default function Investments({ data, setModal, commands }: {
     });
     return () => { active = false; };
   }, [commands.investmentMovements, data, activityFrom, today, activityKey, revision]);
+  useEffect(() => {
+    let active = true;
+    commands.investmentPerformance().then((rows) => {
+      if (active) setPerformance(rows);
+    }).catch(() => {
+      if (active) setPerformance([]);
+    });
+    return () => { active = false; };
+  }, [commands.investmentPerformance, data]);
+  // A connection made before investments were read is asked to reconnect once, by the app itself.
+  useEffect(() => {
+    let active = true;
+    commands.bankConnections?.list().then((items) => {
+      if (active) setReconnect(items.filter(({ investments }) => investments === "reconnect"));
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [commands.bankConnections, data]);
   useEffect(() => {
     let active = true;
     commands.investmentPlan().then((value) => {
@@ -177,38 +201,58 @@ export default function Investments({ data, setModal, commands }: {
             ).join(" · ")}</span>
           )}
         </header>
+        {reconnect.length > 0 && (
+          <p className="empty" role="status">
+            Para trazer seus investimentos sozinho, reconecte {reconnect.map(({ bank }) => bank).join(", ")} uma vez.{" "}
+            {onConnections && <button className="text-button" onClick={onConnections}>Reconectar</button>}
+          </p>
+        )}
         {data.investments.length === 0 ? (
-          <p className="empty">Adicione seu primeiro investimento para acompanhar seu patrimônio.</p>
+          <p className="empty">
+            Seus investimentos aparecem aqui sozinhos assim que um banco ou corretora conectado trouxer as posições.
+            {onConnections && <> <button className="text-button" onClick={onConnections}>Conectar</button></>}
+          </p>
         ) : (
-          data.investments.map((item, index) => (
-            <button
-              key={item.id}
-              className="transaction portfolio-row"
-              onClick={() => setModal({ type: "investment", item })}
-              aria-label={`Editar ${item.name}`}
-            >
+          data.investments.map((item, index) => {
+            const imported = item.source === "pluggy";
+            const terms = termsLabel(item.indexer, item.ratePct);
+            const analysis = item.analysis;
+            const body = (
+              <>
               <span className="transaction-icon" data-portfolio-tone={index % 3}>
                 <Icon name={index % 3 === 0 ? "chart" : index % 3 === 1 ? "piggy" : "wallet"} />
               </span>
               <span className="transaction-info">
-                <strong>{item.name}</strong>
-                <span>{[item.assetCode, item.institution, item.maturesOn && `Vence em ${dateLabel(item.maturesOn)}`]
+                <strong>{item.name}{imported && <> <span className="badge">Automático</span></>}</strong>
+                <span>{[terms, item.assetCode, item.institution, item.maturesOn && `Vence em ${dateLabel(item.maturesOn)}`]
                   .filter(Boolean).join(" · ") || "Instituição não informada"}</span>
+                {analysis?.profit !== undefined && imported && (
+                  <span>
+                    Resultado {money(analysis.profit)}
+                    {analysis.cdiShare !== undefined && ` · rende ${Math.round(analysis.cdiShare)}% do CDI`}
+                    {analysis.basis === "market" && ` · preço do Tesouro de ${dateLabel(analysis.market!.date)}`}
+                    {analysis.estimated && analysis.basis === "curve" && " · atualizado na curva até hoje"}
+                  </span>
+                )}
               </span>
               <span className="portfolio-value">
                 <strong className="transaction-amount">{money(item.value)}</strong>
                 {item.contributed > 0 && (
                   <small className={item.value >= item.contributed ? "income" : "expense-change"}>
-                    {((item.value - item.contributed) / item.contributed).toLocaleString("pt-BR", {
-                      style: "percent",
-                      maximumFractionDigits: 1,
-                      signDisplay: "exceptZero",
-                    })}
+                    {percent((item.value - item.contributed) / item.contributed)}
                   </small>
                 )}
               </span>
-            </button>
-          ))
+              </>
+            );
+            // What came from Open Finance is kept up to date by the app: nothing to edit by hand.
+            return imported ? (
+              <div key={item.id} className="transaction portfolio-row">{body}</div>
+            ) : (
+              <button key={item.id} className="transaction portfolio-row" onClick={() => setModal({ type: "investment", item })}
+                aria-label={`Editar ${item.name}`}>{body}</button>
+            );
+          })
         )}
       </section>
       <button className="button reference-investment-cta" onClick={() => setModal({ type: "investment" })}>
@@ -225,6 +269,25 @@ export default function Investments({ data, setModal, commands }: {
             {" "}{plan.allocation.fund}% fundos e ETFs · {plan.allocation.fixed_income}% renda fixa
             {plan.watchlist.length ? ` · Acompanhando ${plan.watchlist.join(", ")}` : ""}</p>}
       </section>
+      {performance.length > 0 && <section className="panel screen-list" aria-label="Rentabilidade mês a mês">
+        <header className="panel-head">
+          <h2>Rentabilidade mês a mês</h2>
+          <span>Carteira {signedPercent(performance.at(-1)!.accumulatedPct)}
+            {performance.at(-1)!.cdiAccumulatedPct !== null && ` · CDI ${signedPercent(performance.at(-1)!.cdiAccumulatedPct!)}`} no acumulado</span>
+        </header>
+        {performance.slice(-6).reverse().map((month) => <div className="transaction" key={month.month}>
+          <span className="transaction-info">
+            <strong>{monthName(month.month)}</strong>
+            <span>{month.cdiPct !== null ? `CDI ${signedPercent(month.cdiPct)}` : "CDI indisponível"}
+              {month.month === today.slice(0, 7) && " · mês em andamento"}</span>
+          </span>
+          <span className="portfolio-value">
+            <strong className={`transaction-amount ${month.returnPct >= 0 ? "income" : "expense-change"}`}>{signedPercent(month.returnPct)}</strong>
+            {month.cdiPct !== null && month.cdiPct > 0 && <small>{Math.round((month.returnPct / month.cdiPct) * 100)}% do CDI</small>}
+          </span>
+        </div>)}
+        <p className="empty">Calculado sozinho com o saldo de cada dia: aplicar ou resgatar não conta como ganho ou perda.</p>
+      </section>}
       {upcomingMaturities.length > 0 && <section className="panel screen-list">
         <header className="panel-head"><h2>Vencimentos em até 30 dias</h2></header>
         {upcomingMaturities.map((item) => <p className="transaction" key={item.id}>{item.name} · {dateLabel(item.maturesOn!)}</p>)}
@@ -240,7 +303,7 @@ export default function Investments({ data, setModal, commands }: {
           <span className="transaction-info"><strong>{movementLabel[item.kind]} · {money(item.amount)}</strong>
             <span>{data.investments.find(({ id }) => id === item.investmentId)?.name} · {dateLabel(item.date)}</span>
           </span>
-          {selectedMovement === item.id ? <>
+          {item.source === "pluggy" ? <span className="badge">Automático</span> : selectedMovement === item.id ? <>
             <button className="button secondary" disabled={deleting} onClick={() => setSelectedMovement("")}>Voltar</button>
             <button className="button" disabled={deleting} onClick={() => void deleteMovement(item.id)}>Confirmar exclusão</button>
           </> : <button className="button secondary" disabled={deleting} onClick={() => setSelectedMovement(item.id)}>Excluir</button>}

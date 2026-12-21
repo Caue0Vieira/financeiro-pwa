@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { investmentFromRow, loadMarketData, noMarketData, ratesNeededSince, withAnalysis } from './investmentData.ts';
+import { demoPortfolio } from './demoInvestments.ts';
+import { createDemoService } from './demo.ts';
+import { signedPercent, termsLabel } from '../investments/labels.ts';
+import { assistantFacts } from '../frontend/assistantContext.ts';
+import { todayInSaoPaulo } from '../date.ts';
+
+test('terms are written in words', () => {
+  assert.deepEqual([['cdi', 110], ['cdi', 2], ['selic', 0], ['selic', 0.1], ['ipca', 7.1], ['prefixed', 11.8], ['other', 5], ['cdi', null]]
+    .map(([indexer, rate]) => termsLabel(indexer, rate)), ['110% do CDI', 'CDI + 2% a.a.', 'Selic', 'Selic + 0,1% a.a.', 'IPCA + 7,1% a.a.', 'Pré 11,8% a.a.', null, null]);
+  assert.equal(signedPercent(1.123), '+1,12%');
+  assert.equal(signedPercent(-0.5), '-0,50%');
+});
+
+test('a row of the investments table becomes an investment, hand-typed or imported', () => {
+  const typed = investmentFromRow({ id: 'a', name: 'Poupança', institution: null, contributed_cents: '90000', value_cents: '100000', as_of: '2026-12-01' });
+  assert.deepEqual(typed, {
+    id: 'a', name: 'Poupança', institution: '', contributed: 90000, value: 100000, updatedOn: '2026-12-01', assetClass: undefined, assetCode: undefined,
+    maturesOn: undefined, liquidityDays: undefined, source: 'manual',
+  });
+  const imported = investmentFromRow({ id: 'b', name: 'CDB', institution: 'Inter', contributed_cents: 1000000, value_cents: 1045033, as_of: '2026-12-18', asset_class: 'fixed_income',
+    matures_on: '2028-06-01', source: 'pluggy', indexer: 'cdi', rate_pct: '110', issued_on: '2026-06-01', quantity: null });
+  assert.equal(imported.source, 'pluggy');
+  assert.equal(imported.ratePct, 110);
+  assert.equal(imported.issuedOn, '2026-06-01');
+  assert.equal('quantity' in imported, false);
+});
+
+test('without market data nothing is invented: the reported balance and the result over what was applied stay', () => {
+  const imported = investmentFromRow({ id: 'b', name: 'CDB', contributed_cents: 1000000, value_cents: 1045033, as_of: '2026-12-18', asset_class: 'fixed_income',
+    source: 'pluggy', indexer: 'cdi', rate_pct: 110, issued_on: '2026-06-01' });
+  const result = withAnalysis(imported, noMarketData(), '2026-12-21');
+  assert.equal(result.value, 1045033);
+  assert.equal(result.analysis.basis, 'reported');
+  assert.equal(result.analysis.profit, 45033);
+});
+
+test('rates are needed from the first application of what was imported', () => {
+  const items = [{ source: 'pluggy', issuedOn: '2025-03-10', updatedOn: '2026-12-01' }, { source: 'manual', updatedOn: '2020-01-01' }, { source: 'pluggy', updatedOn: '2026-11-01' }];
+  assert.equal(ratesNeededSince(items, '2026-12-21'), '2025-03-10');
+  assert.equal(ratesNeededSince([], '2026-12-21'), '2026-01-01');
+});
+
+test('a missing rates table (migration not applied) leaves the app working on reported balances', async () => {
+  const failing = { from: () => ({ select: () => ({ gte: () => ({ order: () => ({ range: async () => ({ data: null, error: { message: 'relation "market_rates" does not exist' } }) }) }), order: () => ({ range: async () => ({ data: null, error: { message: 'x' } }) }) }) }) };
+  assert.deepEqual(await loadMarketData(failing, '2020-01-01'), noMarketData());
+});
+
+test('the demo shows imported investments that update by themselves and beat the CDI month by month', async () => {
+  const today = todayInSaoPaulo();
+  const portfolio = demoPortfolio(today);
+  const byId = Object.fromEntries(portfolio.investments.map((item) => [item.id, item]));
+  assert.equal(portfolio.investments.length, 6);
+  assert.ok(portfolio.investments.every((item) => item.source === 'pluggy' && item.assetClass));
+  // The balance was reported a few days ago: the app moved it along the curve to today.
+  assert.equal(byId['cdb-inter'].analysis.basis, 'curve');
+  assert.ok(byId['cdb-inter'].analysis.estimated && byId['cdb-inter'].value > portfolio.valuations.get('cdb-inter').at(-1).value);
+  assert.equal(byId['tesouro-ipca'].analysis.basis, 'market');
+  assert.equal(byId['petr4'].analysis.basis, 'reported');
+  // 110% of the CDI as contracted.
+  const share = byId['cdb-inter'].analysis.cdiShare;
+  assert.ok(share > 100 && share < 125, `CDB yields ${share}% of the CDI`);
+  assert.ok(byId['cdb-inter'].analysis.curve.net < byId['cdb-inter'].analysis.curve.gross);
+  const months = portfolio.performance();
+  assert.ok(months.length >= 3 && months.every((month) => month.cdiPct !== null));
+  assert.ok(months.at(-1).accumulatedPct !== 0 && months.at(-1).cdiAccumulatedPct > 0);
+
+  const demo = createDemoService();
+  const data = await demo.dashboard(today.slice(0, 7));
+  assert.equal(data.investments.filter((item) => item.source === 'pluggy').length, 6);
+  assert.equal(data.invested, data.investments.reduce((sum, item) => sum + item.value, 0));
+  assert.equal((await demo.investmentPerformance()).length, months.length);
+  assert.ok((await demo.investmentMovements('2000-01-01', today)).every((movement) => movement.source === 'pluggy'));
+  const facts = assistantFacts(data, ['portfolio']);
+  assert.match(facts, /CDB Inter 110% do CDI \(valor registrado .*importado do Open Finance, rende 110% do CDI, resultado R\$\s[\d.,]+, cerca de 1\d\d% do CDI, valor atualizado na curva até hoje/);
+  assert.match(facts, /Tesouro IPCA\+ 2035 .*a preço de mercado do Tesouro/);
+});

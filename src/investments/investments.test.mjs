@@ -206,3 +206,24 @@ test('monthly return ignores a jump that no movement explains', () => {
   const valuations = flat('a', [['2026-04-01', 100], ['2026-04-20', 100_000]]);
   assert.deepEqual(monthlyReturns(valuations, [], emptyRates()), []);
 });
+
+test('with several applications each one grows from its own day, so a 100% CDI asset yields 100% of the CDI', () => {
+  const rates = flatCdi('2026-01-01', '2026-12-21', 0.05);
+  const lots = [{ date: '2026-02-02', amount: 1_000_000 }, { date: '2026-10-01', amount: 500_000 }];
+  const grown = (lot) => lot.amount * 1.0005 ** interestDays(lot.date, '2026-12-21').length;
+  const input = {
+    name: 'CDB 100% CDI', assetClass: 'fixed_income', source: 'pluggy', indexer: 'cdi', ratePct: 100, issuedOn: '2026-02-02',
+    value: Math.round(lots.reduce((sum, lot) => sum + grown(lot), 0)), contributed: 1_500_000, updatedOn: '2026-12-21', lots,
+  };
+  const result = analyzeInvestment(input, { today: '2026-12-21', rates, treasury: [] });
+  near(result.cdiShare, 100, 0.01);
+  assert.equal(result.curve.gross, input.value);
+  assert.ok(result.curve.net < result.curve.gross);
+  // Counted as one application on the first day it would look like 63% of the CDI.
+  const single = analyzeInvestment({ ...input, lots: undefined }, { today: '2026-12-21', rates, treasury: [] });
+  assert.ok(single.cdiShare < 80);
+  // A redemption is money out, never a loss.
+  const withdrawn = analyzeInvestment({ ...input, value: Math.round(input.value - 200_000 * 1.0005 ** interestDays('2026-11-01', '2026-12-21').length), contributed: 1_300_000,
+    lots: [...lots, { date: '2026-11-01', amount: -200_000 }] }, { today: '2026-12-21', rates, treasury: [] });
+  near(withdrawn.cdiShare, 100, 0.01);
+});

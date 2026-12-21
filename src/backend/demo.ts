@@ -7,6 +7,7 @@ import { matchesSearch, normalizeTags, tagTotals } from '../search.ts';
 import { addDays, currentMonth, dateInMonth, invoiceDates, shiftMonth, todayInSaoPaulo } from '../date.ts';
 import { spendingWindow, summarizeSpending } from './spending.ts';
 import { autoRecordDate, chargeDate, chargeInvoiceMonth, chargesInInvoice } from '../recurring.ts';
+import { demoPortfolio } from './demoInvestments.ts';
 
 export function createDemoService(): FinanceService {
   const month = currentMonth();
@@ -20,12 +21,13 @@ export function createDemoService(): FinanceService {
   ];
   /** Per-month invoice date adjustments, keyed by `${cardId}:${month}`. */
   const invoiceDateOverrides = new Map<string, { closingDate: string | null; dueDate: string | null }>();
+  // Imported as if Open Finance had brought them (nothing typed), plus one the user typed by hand.
+  const portfolio = demoPortfolio(todayInSaoPaulo());
   const investments: Investment[] = [
-    { id: 'acoes', institution: 'Corretora Pontal', name: 'Ações', contributed: 218025, value: 245060, updatedOn: todayInSaoPaulo(), assetClass: 'stock' },
-    { id: 'fundo', institution: 'Corretora Pontal', name: 'Fundos de investimento', contributed: 113197, value: 123045, updatedOn: todayInSaoPaulo(), assetClass: 'fund' },
+    ...portfolio.investments,
     { id: 'cripto', institution: 'Corretora Pontal', name: 'Criptomoedas', contributed: 55481, value: 63970, updatedOn: todayInSaoPaulo(), assetClass: 'other' },
   ];
-  const investmentMovements: InvestmentMovement[] = [];
+  const investmentMovements: InvestmentMovement[] = [...portfolio.movements];
   let investmentPlan: InvestmentPlan | null = null;
   const savedInstallmentProposals = new Set<string>();
   const recurrences: Recurrence[] = [
@@ -54,12 +56,12 @@ export function createDemoService(): FinanceService {
     { id: 'notebook', name: 'Notebook novo', amount: 150000, saved: 60000 },
     { id: 'casa', name: 'Entrada da casa', amount: 2000000, saved: 500000 },
   ];
-  const values = new Map<string, Valuation[]>(investments.map((item) => [item.id,
+  const values = new Map<string, Valuation[]>([...portfolio.valuations, ...investments.filter((item) => item.source !== 'pluggy').map((item): [string, Valuation[]] => [item.id,
     Array.from({ length: 73 }, (_, index) => ({
       date: addDays(todayInSaoPaulo(), (index - 72) * 3),
       value: Math.round(item.value * (0.78 + index * 0.22 / 72 + Math.sin(index * Math.PI / 4) * 0.017)),
     })),
-  ]));
+  ])]);
 
   function portfolioHistory() {
     const series = [...values.values()].map((points) => [...points].sort((a, b) => a.date.localeCompare(b.date)));
@@ -295,6 +297,7 @@ export function createDemoService(): FinanceService {
         .sort((left, right) => right.date.localeCompare(left.date)).map((movement) => ({ ...movement }));
     },
     async investmentPlan() { return structuredClone(investmentPlan); },
+    async investmentPerformance() { return portfolio.performance(); },
     async mutate(action) {
       switch (action.type) {
         case 'saveEntry': {

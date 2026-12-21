@@ -1,6 +1,7 @@
 import type { Dashboard, InvestmentClass, InvestmentMovement, InvestmentPlan, Valuation } from "../contracts.ts";
 import { shiftMonth } from "../date.ts";
 import { mentionedMonth, parseMoney } from "./assistantActions.ts";
+import { termsLabel } from "../investments/labels.ts";
 import { money } from "./format.ts";
 
 export type AssistantTopic = "portfolio" | "budget" | "bills" | "goals" | "accounts" | "entries";
@@ -86,6 +87,17 @@ export function contributionAllocation(question: string, data: Pick<Dashboard, "
   return { label: investmentClassLabel[assetClass], before: total ? classValue / total : 0,
     after: (classValue + amount) / (total + amount),
     hasUnclassified: data.investments.some((item) => item.value > 0 && !item.assetClass) };
+}
+
+/** What the app itself worked out for an asset that came from Open Finance (nothing was typed). */
+function importedDetail(item: Dashboard["investments"][number]) {
+  if (item.source !== "pluggy") return "";
+  const terms = termsLabel(item.indexer, item.ratePct);
+  const analysis = item.analysis;
+  return ", importado do Open Finance" + (terms ? ", rende " + terms : "") +
+    (analysis?.profit !== undefined ? ", resultado " + money(analysis.profit) : "") +
+    (analysis?.cdiShare !== undefined ? ", cerca de " + Math.round(analysis.cdiShare) + "% do CDI" : "") +
+    (analysis?.basis === "market" ? ", a preço de mercado do Tesouro" : analysis?.estimated ? ", valor atualizado na curva até hoje" : "");
 }
 
 export const investmentClassLabel: Record<InvestmentClass, string> = {
@@ -236,7 +248,7 @@ export function assistantFacts(data: Dashboard, topics: readonly AssistantTopic[
       rows(data.investments, (item) => item.name + " (valor registrado " + money(item.value) +
         ", aplicado " + money(item.contributed) + ", avaliação em " + item.updatedOn +
         (item.assetCode ? ", código " + item.assetCode : "") +
-        (item.maturesOn ? ", vence em " + item.maturesOn : "") +
+        (item.maturesOn ? ", vence em " + item.maturesOn : "") + importedDetail(item) +
         (item.liquidityDays != null ? ", resgate em " + item.liquidityDays + " dias úteis" : ", liquidez não informada") + ")"),
     accounts: () => "Contas: " + rows(data.accounts, (item) => item.name + " " +
       (item.balance === undefined ? "sem saldo sincronizado" : money(item.balance) +

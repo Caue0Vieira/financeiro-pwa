@@ -28,6 +28,8 @@ export type AnalysisInput = {
   quantity?: number | null;
   subtype?: string | null;
   maturesOn?: string | null;
+  /** Cents in (positive) and out (negative) by date, from the movements: gives the real age of each application. */
+  lots?: readonly { date: string; amount: number }[];
 };
 
 export type AnalysisContext = { today: string; rates: Rates; treasury: readonly TreasuryPrice[] };
@@ -86,17 +88,25 @@ export function analyzeInvestment(input: AnalysisInput, context: AnalysisContext
   if (input.contributed > 0) {
     analysis.profit = value - input.contributed;
     analysis.profitPct = (analysis.profit / input.contributed) * 100;
-    if (imported && fixedIncome && indexer && input.issuedOn && input.issuedOn < today) {
-      const grown = curveFactor(indexer, input.ratePct!, input.issuedOn, today, rates);
-      const benchmark = cdiReturn(input.issuedOn, today, rates);
-      if (grown && grown.observed > 0) {
-        const gross = input.contributed * grown.factor;
-        const tax = taxOnRedemption(gross - input.contributed, dayNumber(today) - dayNumber(input.issuedOn),
-          isTaxExempt(input.name, input.subtype));
+    const lots = input.lots?.some((lot) => lot.amount > 0) ? input.lots : input.issuedOn ? [{ date: input.issuedOn, amount: input.contributed }] : [];
+    if (imported && fixedIncome && indexer && lots.length) {
+      const dated = lots.filter((lot) => lot.date < today);
+      const net = dated.reduce((sum, lot) => sum + lot.amount, 0);
+      // Each application grows from its own day: the money of the last lot has not yielded for months.
+      const grown = dated.map((lot) => ({ lot, curve: curveFactor(indexer, input.ratePct!, lot.date, today, rates), cdi: cdiReturn(lot.date, today, rates) }));
+      if (net > 0 && grown.every(({ curve }) => curve && curve.observed >= 0)) {
+        const gross = grown.reduce((sum, { lot, curve }) => sum + lot.amount * curve!.factor, 0);
+        const positive = dated.filter((lot) => lot.amount > 0);
+        const applied = positive.reduce((sum, lot) => sum + lot.amount, 0);
+        const age = positive.reduce((sum, lot) => sum + lot.amount * (dayNumber(today) - dayNumber(lot.date)), 0) / applied;
+        const tax = taxOnRedemption(gross - net, age, isTaxExempt(input.name, input.subtype));
         analysis.curve = { gross: Math.round(gross), net: Math.round(gross - tax.iof - tax.ir) };
+        // The CDI on the same money, lot by lot; under half a percent of gain the ratio only measures noise.
+        if (grown.every(({ cdi }) => cdi !== null)) {
+          const cdiGain = grown.reduce((sum, { lot, cdi }) => sum + lot.amount * (cdi! / 100), 0);
+          if (cdiGain >= net * 0.005) analysis.cdiShare = ((value - net) / cdiGain) * 100;
+        }
       }
-      // Under half a percent of CDI the ratio only measures noise.
-      if (benchmark !== null && benchmark >= 0.5) analysis.cdiShare = (analysis.profitPct / benchmark) * 100;
     }
   }
   return analysis;

@@ -125,6 +125,16 @@ A tela **Assinaturas** (em **Mais**) encontra cobranças recorrentes nos último
 
 No chat do assistente, frases como "gastei 45 no ifood ontem no nubank", "paguei 23,90 de uber no pix", "recebi 300 de freela" ou "comprei uma TV de 3 mil em 10x no inter" viram um cartão de cadastro para conferir e confirmar. O app entende valor, data (hoje, ontem, dia 12, 12/11, "na sexta"), cartão ou conta e estabelecimento sozinho, sem a IA ([parseQuickEntry](src/frontend/assistantActions.ts)), então funciona também na demonstração; frases fora desse padrão seguem para a IA, que pode propor o mesmo cadastro. No app instalado, segure o ícone e toque em **Novo gasto** para abrir o lançamento direto.
 
+### Investimentos automáticos (Open Finance)
+
+Nada precisa ser cadastrado. A cada sincronização (cron de hora em hora, webhook da Pluggy e **Sincronizar**), o Worker lê `/investments?itemId` e `/investments/{id}/transactions` de cada conexão ([investments.ts](src/worker/investments.ts)) e grava em `investments` e `investment_movements`, usando o id da Pluggy como chave (repetir a sincronização atualiza, não duplica). Classe, vencimento, valor aplicado, indexador e taxa vêm sozinhos dos campos da Pluggy. O que o usuário cadastrou à mão (`source = 'manual'`) não é tocado.
+
+O Open Finance envia `amountProfit`, `annualRate` e as rentabilidades como `null`, então o app calcula ([src/investments/](src/investments/), regras portadas do Carteirada, veja [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)): renda fixa na curva (CDI, Selic, IPCA+ e prefixado, dias úteis ANBIMA) com o IR regressivo, Tesouro a preço de mercado e a rentabilidade mês a mês contra o CDI. CDI, Selic e IPCA vêm da API pública do Banco Central e os preços do Tesouro do Tesouro Transparente; o Worker os guarda em `market_rates` e `treasury_prices` (sem chave nem segredo).
+
+Se uma conexão foi feita sem o produto de investimentos, a sincronização marca `pluggy_items.investments_status = 'reconnect'` e o app mostra **Reconectar** em Investimentos e em Conexões. É um passo único.
+
+Antes de publicar, aplique a migração `20261221120000_investments_pluggy.sql` no Supabase.
+
 ### Nix e investimentos
 
 Na carteira, cadastre classe, ticker ou CNPJ, vencimento e prazo de resgate. Em **Plano de investimentos**, defina objetivo, prazo, tolerância a oscilações, percentuais por classe e uma lista de ativos. Registre aportes, resgates e proventos retirados da carteira em **Movimentações**. Atualize as avaliações de saldo para estimar o resultado entre datas. O resultado considera apenas os fluxos registrados entre as avaliações.

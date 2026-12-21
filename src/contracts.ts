@@ -1,3 +1,5 @@
+import type { Analysis, MonthlyReturn } from './investments/analysis.ts';
+
 export type EntryKind = 'income' | 'expense' | 'transfer' | 'card_payment' | 'investment' | 'saving' | 'refund' | 'uncategorized';
 export type EntryStatus = 'planned' | 'confirmed';
 export type Source = 'manual' | 'statement' | 'invoice' | 'installment' | 'recurrence';
@@ -57,6 +59,15 @@ export interface Investment {
   assetCode?: string | null;
   maturesOn?: string | null;
   liquidityDays?: number | null;
+  /** "pluggy": imported and kept up to date from Open Finance, nothing to type. */
+  source?: "manual" | "pluggy";
+  /** How it yields: indexer (cdi, selic, ipca, prefixed) and its rate in % (110 = 110% of the CDI). */
+  indexer?: string | null;
+  ratePct?: number | null;
+  issuedOn?: string | null;
+  quantity?: number | null;
+  /** Worked out by the app (src/investments/analysis.ts); `value` already is today's estimate when `analysis.estimated`. */
+  analysis?: Analysis;
 }
 export type InvestmentClass = "stock" | "fund" | "fixed_income" | "other";
 export interface InvestmentMovement {
@@ -65,6 +76,8 @@ export interface InvestmentMovement {
   date: string;
   kind: "contribution" | "withdrawal" | "distribution";
   amount: number;
+  /** "pluggy": brought by Open Finance, not typed (and not deleted by hand). */
+  source?: "manual" | "pluggy";
 }
 export interface InvestmentPlan {
   objective: string;
@@ -257,6 +270,8 @@ export interface FinanceService {
   expenseRecurrences(month: string): Promise<Recurrence[]>;
   investmentMovements(from: string, to: string): Promise<InvestmentMovement[]>;
   investmentPlan(): Promise<InvestmentPlan | null>;
+  /** Return of the imported portfolio month by month against the CDI. */
+  investmentPerformance(): Promise<MonthlyReturn[]>;
   mutate(action: Action): Promise<void>;
   confirmImport(payload: ImportPayload): Promise<ImportResult>;
   saveProfile(name: string, avatar?: File | null): Promise<void>;
@@ -386,6 +401,8 @@ export interface Assistant {
 
 export interface BankConnection {
   itemId: string; bank: string; status: string | null; lastSyncedAt: string | null;
+  /** Whether the connection brings investments, or must be reconnected once to bring them. */
+  investments?: "synced" | "none" | "reconnect" | "error" | null;
   /** Made with the user's own Pluggy application (else the server's). */
   ownApp: boolean;
 }

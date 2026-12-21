@@ -1,0 +1,138 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Investment } from "../contracts";
+import { analyzeInvestment, monthlyReturns, type Flow, type MonthlyReturn, type Valuation } from "../investments/analysis.ts";
+import { emptyRates, ratesFromRows, type RateRow, type Rates } from "../investments/rates.ts";
+import type { TreasuryPrice } from "../investments/treasury.ts";
+
+/** CDI, Selic, IPCA and the Treasury's prices (public tables the Worker keeps fresh). */
+export type MarketData = { rates: Rates; treasury: TreasuryPrice[] };
+export const noMarketData = (): MarketData => ({ rates: emptyRates(), treasury: [] });
+
+const fail = (error: { message: string } | null) => {
+  if (error) throw new Error(error.message);
+};
+const pageSize = 1000;
+
+async function allRows<T>(read: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) {
+  const rows: T[] = [];
+  for (let page = 0; page < 20; page++) {
+    const { data, error } = await read(page * pageSize, page * pageSize + pageSize - 1);
+    fail(error);
+    rows.push(...(data ?? []));
+    if ((data?.length ?? 0) < pageSize) break;
+  }
+  return rows;
+}
+
+let cached: { since: string; at: number; data: MarketData } | undefined;
+const cacheMs = 10 * 60_000;
+
+/**
+ * The rates from `since` on and the latest Treasury prices. Kept for ten minutes, because the
+ * dashboard is read on every month change. Before the migration exists the tables are missing:
+ * there is simply nothing to work out from, and the reported balances are shown as they are.
+ */
+export async function loadMarketData(db: SupabaseClient, since: string): Promise<MarketData> {
+  if (cached && cached.since <= since && Date.now() - cached.at < cacheMs) return cached.data;
+  try {
+    const [rates, treasury] = await Promise.all([
+      allRows<RateRow>((from, to) => db.from("market_rates").select("series, ref_date, value")
+        .gte("ref_date", since).order("ref_date").range(from, to)),
+      allRows<TreasuryPrice>((from, to) => db.from("treasury_prices")
+        .select("bond, matures_on, ref_date, buy_pu, sell_pu, sell_rate").order("ref_date").range(from, to)),
+    ]);
+    const data = {
+      rates: ratesFromRows(rates),
+      treasury: treasury.map((row) => ({ ...row, buy_pu: row.buy_pu == null ? null : Number(row.buy_pu),
+        sell_pu: row.sell_pu == null ? null : Number(row.sell_pu), sell_rate: row.sell_rate == null ? null : Number(row.sell_rate) })),
+    };
+    cached = { since, at: Date.now(), data };
+    return data;
+  } catch {
+    return noMarketData();
+  }
+}
+
+/** An `investments` row (as the dashboard function returns it) in the shape the app uses. */
+export function investmentFromRow(x: any): Investment {
+  return {
+    id: x.id,
+    name: x.name,
+    institution: x.institution ?? "",
+    contributed: Number(x.contributed_cents),
+    value: Number(x.value_cents),
+    updatedOn: x.as_of,
+    assetClass: x.asset_class ?? undefined,
+    assetCode: x.asset_code ?? undefined,
+    maturesOn: x.matures_on ?? undefined,
+    liquidityDays: x.liquidity_days ?? undefined,
+    // Before the investments_pluggy migration these columns don't exist: everything is hand-typed.
+    source: x.source === "pluggy" ? "pluggy" : "manual",
+    ...(x.indexer && { indexer: x.indexer }),
+    ...(x.rate_pct != null && { ratePct: Number(x.rate_pct) }),
+    ...(x.issued_on && { issuedOn: x.issued_on }),
+    ...(x.quantity != null && { quantity: Number(x.quantity) }),
+  };
+}
+
+/** The investment with what the app works out by itself; `value` becomes today's estimate. */
+export function withAnalysis(investment: Investment, market: MarketData, today: string, lots?: Lots): Investment {
+  const analysis = analyzeInvestment({
+    name: investment.name, assetClass: investment.assetClass, value: investment.value, contributed: investment.contributed,
+    updatedOn: investment.updatedOn, source: investment.source, indexer: investment.indexer, ratePct: investment.ratePct,
+    issuedOn: investment.issuedOn, quantity: investment.quantity, maturesOn: investment.maturesOn, lots,
+  }, { today, rates: market.rates, treasury: market.treasury });
+  return { ...investment, value: analysis.value, analysis };
+}
+
+/** Applications (positive) and redemptions (negative) of an investment, by date. */
+export type Lots = { date: string; amount: number }[];
+
+/**
+ * The money in and out of each imported investment, from its movements (applications,
+ * redemptions and paid-out income). Empty before the migration or when nothing was imported.
+ */
+export async function loadLots(db: SupabaseClient): Promise<Map<string, Lots>> {
+  const lots = new Map<string, Lots>();
+  try {
+    const rows = await allRows<{ investment_id: string; occurred_on: string; kind: string; amount_cents: number | string }>((from, to) =>
+      db.from("investment_movements").select("investment_id, occurred_on, kind, amount_cents").eq("source", "pluggy").order("occurred_on").range(from, to));
+    for (const row of rows) {
+      const list = lots.get(row.investment_id) ?? [];
+      list.push({ date: row.occurred_on, amount: (row.kind === "contribution" ? 1 : -1) * Number(row.amount_cents) });
+      lots.set(row.investment_id, list);
+    }
+  } catch {
+    lots.clear();
+  }
+  return lots;
+}
+
+/** Earliest date the rates are needed from, for the imported fixed income. */
+export function ratesNeededSince(investments: readonly Pick<Investment, "issuedOn" | "updatedOn" | "source">[], today: string) {
+  const dates = investments.filter((item) => item.source === "pluggy").map((item) => item.issuedOn ?? item.updatedOn);
+  return [today.slice(0, 4) + "-01-01", ...dates].reduce((a, b) => (a < b ? a : b));
+}
+
+/**
+ * Month-by-month return of what was imported from Open Finance (its valuations and movements are
+ * reliable; hand-typed ones are not, so they stay out), against the CDI.
+ */
+export async function loadPerformance(db: SupabaseClient): Promise<MonthlyReturn[]> {
+  const { data, error } = await db.from("investments").select("id").eq("source", "pluggy");
+  fail(error);
+  const ids = ((data ?? []) as { id: string }[]).map(({ id }) => id);
+  if (!ids.length) return [];
+  const [valuations, movements] = await Promise.all([
+    allRows<{ investment_id: string; snapshot_on: string; value_cents: number | string }>((from, to) => db.from("investment_valuations")
+      .select("investment_id, snapshot_on, value_cents").in("investment_id", ids).order("snapshot_on").range(from, to)),
+    allRows<{ investment_id: string; occurred_on: string; kind: Flow["kind"]; amount_cents: number | string }>((from, to) => db.from("investment_movements")
+      .select("investment_id, occurred_on, kind, amount_cents").in("investment_id", ids).order("occurred_on").range(from, to)),
+  ]);
+  if (valuations.length < 2) return [];
+  const since = valuations.reduce((first, row) => (row.snapshot_on < first ? row.snapshot_on : first), valuations[0].snapshot_on);
+  const market = await loadMarketData(db, since);
+  const series: Valuation[] = valuations.map((row) => ({ investmentId: row.investment_id, date: row.snapshot_on, value: Number(row.value_cents) }));
+  const flows: Flow[] = movements.map((row) => ({ investmentId: row.investment_id, date: row.occurred_on, kind: row.kind, amount: Number(row.amount_cents) }));
+  return monthlyReturns(series, flows, market.rates);
+}

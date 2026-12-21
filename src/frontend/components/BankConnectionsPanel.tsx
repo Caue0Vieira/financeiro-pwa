@@ -127,11 +127,13 @@ export function BankConnectionsPanel({
             <BankIcon bank={item.bank} />
             <span className="transaction-info">
               <strong>{item.bank}</strong>
-              <span>{needsAttention(item.status) ? "Precisa reconectar" : syncedLabel(item.lastSyncedAt)}</span>
+              <span>{needsAttention(item.status) ? "Precisa reconectar"
+                : item.investments === "reconnect" ? "Reconecte uma vez para trazer seus investimentos"
+                : syncedLabel(item.lastSyncedAt)}</span>
             </span>
           </div>
           <div className="bank-connection-actions">
-            {needsAttention(item.status) && (
+            {(needsAttention(item.status) || item.investments === "reconnect") && (
               <button className="text-button" disabled={busy !== null} onClick={() => void connect(item.itemId)}>
                 Reconectar
               </button>

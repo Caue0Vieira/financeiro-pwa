@@ -7,6 +7,7 @@ import { spendingWindow, summarizeSpending } from "./spending";
 import { autoRecordDate, chargeDate, chargeInvoiceMonth, chargesInInvoice, type CardDays } from "../recurring";
 import { normalizePreferences } from "../notices";
 import { summaryFrom } from "../summary";
+import { investmentFromRow, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import type {
   Account,
@@ -163,11 +164,14 @@ export function createSupabaseService(
     saveApp: (clientId, clientSecret) => api<{ own: PluggyApp }>("app", "PUT", { clientId, clientSecret }).then((r) => r.own),
     removeApp: () => api<void>("app", "DELETE"),
     async list() {
-      const { data, error } = await db.from("pluggy_items")
-        .select("item_id, connector_name, status, last_synced_at, own_app").order("created_at");
+      const columns = "item_id, connector_name, status, last_synced_at, own_app";
+      let { data, error }: { data: any[] | null; error: any } = await db.from("pluggy_items").select(`${columns}, investments_status`).order("created_at");
+      // Before the investments_pluggy migration the column doesn't exist.
+      if (error) ({ data, error } = await db.from("pluggy_items").select(columns).order("created_at"));
       fail(error);
-      return (data ?? []).map((x) => ({
+      return ((data ?? []) as any[]).map((x) => ({
         itemId: x.item_id, bank: x.connector_name, status: x.status, lastSyncedAt: x.last_synced_at, ownApp: Boolean(x.own_app),
+        investments: x.investments_status ?? null,
       }));
     },
     connectToken: (itemId) => api<{ connectToken: string }>("connect-token", "POST", { itemId }).then((r) => r.connectToken),
@@ -533,18 +537,20 @@ export function createSupabaseService(
       const size = 500;
       for (let offset = 0; offset < 5_000; offset += size) {
         const { data, error } = await db.from("investment_movements")
-          .select("id, investment_id, occurred_on, kind, amount_cents").gte("occurred_on", from).lte("occurred_on", to)
+          .select("*").gte("occurred_on", from).lte("occurred_on", to)
           .order("occurred_on", { ascending: false }).order("id", { ascending: false }).range(offset, offset + size - 1);
         fail(error);
         const page = data ?? [];
         movements.push(...page.map((row) => ({
           id: row.id as string, investmentId: row.investment_id as string, date: row.occurred_on as string,
           kind: row.kind as "contribution" | "withdrawal" | "distribution", amount: Number(row.amount_cents),
+          source: row.source === "pluggy" ? "pluggy" as const : "manual" as const,
         })));
         if (page.length < size) return movements;
       }
       throw new Error("Há muitas movimentações nesse período. Consulte um intervalo menor.");
     },
+    investmentPerformance: () => loadPerformance(db),
     async investmentPlan() {
       const { data, error } = await db.from("investment_plans")
         .select("objective,horizon_months,risk,stock_pct,fund_pct,fixed_income_pct,watchlist").maybeSingle();
@@ -1043,6 +1049,11 @@ export function createSupabaseService(
         projectedExpenses = -sum(
           entries.filter((e) => ["expense", "refund"].includes(e.kind)),
         );
+      // Imported investments move to today along the curve or to the Treasury's price (no typing).
+      const held = investments.filter((x) => !x.closed).map(investmentFromRow);
+      const market = held.some((x) => x.source === "pluggy") ? await loadMarketData(db, ratesNeededSince(held, today)) : noMarketData();
+      const lots = held.some((x) => x.source === "pluggy") ? await loadLots(db) : new Map();
+      const portfolio = held.map((x) => withAnalysis(x, market, today, lots.get(x.id)));
       return {
         month,
         profile: { name: profile[0]?.name ?? "", avatarUrl },
@@ -1060,7 +1071,7 @@ export function createSupabaseService(
         saved: -sum(confirmed.filter((e) => e.kind === "saving")),
         cashIn: sum(confirmed.filter((e) => !!e.accountId && e.amount > 0)),
         cashOut: -sum(confirmed.filter((e) => !!e.accountId && e.amount < 0)),
-        invested: investments.reduce((a, x) => a + Number(x.value_cents), 0),
+        invested: portfolio.reduce((a, x) => a + x.value, 0),
         recent: confirmed.slice(0, 8),
         upcoming: entries.filter((e) => e.status === "planned"),
         // Card installments belong to the month of their invoice, not of the purchase date.
@@ -1090,18 +1101,7 @@ export function createSupabaseService(
           ...(x.bill_balance_cents != null && { billBalance: Number(x.bill_balance_cents) }),
           ...(x.limits_synced_at && { limitsUpdatedAt: x.limits_synced_at }),
         })),
-        investments: investments.map((x) => ({
-          id: x.id,
-          name: x.name,
-          institution: x.institution ?? "",
-          contributed: Number(x.contributed_cents),
-          value: Number(x.value_cents),
-          updatedOn: x.as_of,
-          assetClass: x.asset_class ?? undefined,
-          assetCode: x.asset_code ?? undefined,
-          maturesOn: x.matures_on ?? undefined,
-          liquidityDays: x.liquidity_days ?? undefined,
-        })),
+        investments: portfolio,
         recurrences: rules.map(recurrence),
         invoices: invoiceList,
         // Until the push_notifications migration is applied there are no category limits.

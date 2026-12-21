@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { Fragment, useEffect, useId, useState } from "react";
 import type { BankConnection, Dashboard, InvestmentMovement, InvestmentPlan, Valuation } from "../../contracts";
 import type { MonthlyReturn } from "../../investments/analysis";
 import { signedPercent, termsLabel } from "../../investments/labels";
@@ -67,11 +67,17 @@ function PortfolioChart({ series }: { series: Valuation[] }) {
 
 const percent = (value: number) => value.toLocaleString("pt-BR", { style: "percent", maximumFractionDigits: 1, signDisplay: "exceptZero" });
 
+type View = "portfolio" | "returns" | "movements";
+
 export default function Investments({ data, setModal, commands, onConnections }: {
   data: Dashboard; setModal: OpenEditor; onConnections?: () => void;
   commands: Pick<FinanceCommands, "investmentMovements" | "investmentPlan" | "investmentPerformance" | "bankConnections" | "mutate">;
 }) {
   const [range, setRange] = useState<(typeof ranges)[number][0]>(1);
+  const [view, setView] = useState<View>("portfolio");
+  const [openAsset, setOpenAsset] = useState("");
+  const [allMonths, setAllMonths] = useState(false);
+  const [allMovements, setAllMovements] = useState(false);
   const contributed = data.investments.reduce((sum, item) => sum + item.contributed, 0);
   const allocation = portfolioAllocation(data);
   const today = todayInSaoPaulo();
@@ -142,6 +148,12 @@ export default function Investments({ data, setModal, commands, onConnections }:
   }
   const startValue = series[0]?.value ?? 0;
   const movement = series.length > 1 ? series.at(-1)!.value - startValue : undefined;
+  // One list at a time keeps the screen short; a tab only exists when it has something to show.
+  const views: [View, string][] = [["portfolio", "Carteira"],
+    ...(performance.length ? [["returns", "Rentabilidade"] as [View, string]] : []),
+    ...(data.investments.length ? [["movements", "Movimentações"] as [View, string]] : [])];
+  const current: View = views.some(([value]) => value === view) ? view : "portfolio";
+  const months = performance.slice(allMonths ? -12 : -3).reverse();
   return (
     <>
       <PageHeading
@@ -175,10 +187,6 @@ export default function Investments({ data, setModal, commands, onConnections }:
           )}
         </header>
         <PortfolioChart series={series} />
-        {movementSummary && (
-          <p className="empty">Fluxo líquido registrado entre avaliações {money(movementSummary.cashIn)} ·
-            Resultado estimado após movimentações {money(movementSummary.result)}. Confira se o histórico está completo.</p>
-        )}
       </section>
       <div className="segmented period-tabs portfolio-tabs" role="group" aria-label="Período da carteira">
         {ranges.map(([value, label]) => (
@@ -192,90 +200,115 @@ export default function Investments({ data, setModal, commands, onConnections }:
           </button>
         ))}
       </div>
-      <section className="panel screen-list portfolio-list">
+      {views.length > 1 && (
+        <div className="segmented period-tabs portfolio-tabs" role="group" aria-label="O que ver">
+          {views.map(([value, label]) => (
+            <button key={value} aria-pressed={current === value} onClick={() => setView(value)}>{label}</button>
+          ))}
+        </div>
+      )}
+      {current === "portfolio" && <section className="panel screen-list portfolio-list">
         <header className="panel-head">
           <h2>Sua carteira</h2>
-          {allocation.some(({ label }) => label !== "Sem classe") && (
-            <span>{allocation.map(({ label, share }) =>
-              label + " " + share.toLocaleString("pt-BR", { style: "percent", maximumFractionDigits: 1 })
-            ).join(" · ")}</span>
-          )}
+          <button className="text-button" onClick={() => setModal({ type: "investment" })}>Adicionar</button>
         </header>
+        {allocation.some(({ label }) => label !== "Sem classe") && (
+          <p className="portfolio-note">{allocation.map(({ label, share }) =>
+            label + " " + share.toLocaleString("pt-BR", { style: "percent", maximumFractionDigits: 1 })
+          ).join(" · ")}</p>
+        )}
         {reconnect.length > 0 && (
-          <p className="empty" role="status">
+          <p className="portfolio-note" role="status">
             Para trazer seus investimentos sozinho, reconecte {reconnect.map(({ bank }) => bank).join(", ")} uma vez.{" "}
             {onConnections && <button className="text-button" onClick={onConnections}>Reconectar</button>}
           </p>
         )}
         {data.investments.length === 0 ? (
-          <p className="empty">
+          <p className="portfolio-note">
             Seus investimentos aparecem aqui sozinhos assim que um banco ou corretora conectado trouxer as posições.
             {onConnections && <> <button className="text-button" onClick={onConnections}>Conectar</button></>}
           </p>
         ) : (
           data.investments.map((item, index) => {
             const imported = item.source === "pluggy";
-            const terms = termsLabel(item.indexer, item.ratePct);
             const analysis = item.analysis;
+            const shortLine = [termsLabel(item.indexer, item.ratePct), item.assetCode, item.maturesOn && `Vence em ${dateLabel(item.maturesOn)}`]
+              .filter(Boolean).join(" · ") || item.institution || "Instituição não informada";
+            const expanded = imported && openAsset === item.id;
             const body = (
               <>
-              <span className="transaction-icon" data-portfolio-tone={index % 3}>
-                <Icon name={index % 3 === 0 ? "chart" : index % 3 === 1 ? "piggy" : "wallet"} />
-              </span>
-              <span className="transaction-info">
-                <strong>{item.name}{imported && <> <span className="badge">Automático</span></>}</strong>
-                <span>{[terms, item.assetCode, item.institution, item.maturesOn && `Vence em ${dateLabel(item.maturesOn)}`]
-                  .filter(Boolean).join(" · ") || "Instituição não informada"}</span>
-                {analysis?.profit !== undefined && imported && (
-                  <span>
-                    Resultado {money(analysis.profit)}
-                    {analysis.cdiShare !== undefined && ` · rende ${Math.round(analysis.cdiShare)}% do CDI`}
-                    {analysis.basis === "market" && ` · preço do Tesouro de ${dateLabel(analysis.market!.date)}`}
-                    {analysis.estimated && analysis.basis === "curve" && " · atualizado na curva até hoje"}
-                  </span>
-                )}
-              </span>
-              <span className="portfolio-value">
-                <strong className="transaction-amount">{money(item.value)}</strong>
-                {item.contributed > 0 && (
-                  <small className={item.value >= item.contributed ? "income" : "expense-change"}>
-                    {percent((item.value - item.contributed) / item.contributed)}
-                  </small>
-                )}
-              </span>
+                <span className="transaction-icon" data-portfolio-tone={index % 3}>
+                  <Icon name={index % 3 === 0 ? "chart" : index % 3 === 1 ? "piggy" : "wallet"} />
+                </span>
+                <span className="transaction-info">
+                  <strong className="portfolio-name"><span>{item.name}</span>{imported && <span className="badge">Automático</span>}</strong>
+                  <span className="portfolio-short">{shortLine}</span>
+                </span>
+                <span className="portfolio-value">
+                  <strong className="transaction-amount">{money(item.value)}</strong>
+                  {item.contributed > 0 && (
+                    <small className={item.value >= item.contributed ? "income" : "expense-change"}>
+                      {percent((item.value - item.contributed) / item.contributed)}
+                    </small>
+                  )}
+                </span>
               </>
             );
-            // What came from Open Finance is kept up to date by the app: nothing to edit by hand.
-            return imported ? (
-              <div key={item.id} className="transaction portfolio-row">{body}</div>
-            ) : (
-              <button key={item.id} className="transaction portfolio-row" onClick={() => setModal({ type: "investment", item })}
-                aria-label={`Editar ${item.name}`}>{body}</button>
+            return (
+              <Fragment key={item.id}>
+                {imported ? (
+                  // Open Finance keeps it up to date: nothing to edit, the details open instead.
+                  <button className="transaction portfolio-row" aria-expanded={expanded}
+                    onClick={() => setOpenAsset(expanded ? "" : item.id)}>{body}</button>
+                ) : (
+                  <button className="transaction portfolio-row" onClick={() => setModal({ type: "investment", item })}
+                    aria-label={`Editar ${item.name}`}>{body}</button>
+                )}
+                {expanded && analysis && (
+                  <div className="portfolio-detail">
+                    <span>{item.name} · {item.institution}{item.quantity ? ` · ${item.quantity.toLocaleString("pt-BR", { maximumFractionDigits: 4 })} cotas` : ""}</span>
+                    {analysis.profit !== undefined && <span>
+                      Resultado {money(analysis.profit)}
+                      {analysis.profitPct !== undefined && ` (${signedPercent(analysis.profitPct)})`}
+                      {analysis.cdiShare !== undefined && ` · rende ${Math.round(analysis.cdiShare)}% do CDI`}
+                    </span>}
+                    {analysis.curve && <span>Na curva contratada: {money(analysis.curve.gross)} bruto, {money(analysis.curve.net)} líquido de IR</span>}
+                    <span>
+                      {analysis.basis === "market" ? `Preço de venda do Tesouro de ${dateLabel(analysis.market!.date)}`
+                        : analysis.estimated ? `Saldo de ${dateLabel(item.updatedOn)} atualizado na curva até hoje`
+                        : `Saldo informado em ${dateLabel(item.updatedOn)}`}
+                    </span>
+                  </div>
+                )}
+              </Fragment>
             );
           })
         )}
-      </section>
-      <button className="button reference-investment-cta" onClick={() => setModal({ type: "investment" })}>
-        Adicionar investimento <Icon name="arrowRight" size={17} />
-      </button>
-      <section className="panel screen-list">
-        <header className="panel-head">
-          <h2>Plano de investimentos</h2>
-          {plan !== undefined && !planFailed && <button className="button secondary"
+        <div className="transaction portfolio-plan">
+          <span className="transaction-info">
+            <strong>Plano de investimentos</strong>
+            <span className="portfolio-short">{planFailed ? "Indisponível agora" : plan
+              ? `${plan.objective} · ${plan.horizonMonths} meses · ${plan.allocation.stock}/${plan.allocation.fund}/${plan.allocation.fixed_income}%`
+              : "Defina objetivo e prazo para o Nix sugerir aportes"}</span>
+          </span>
+          {plan !== undefined && !planFailed && <button className="text-button"
             onClick={() => setModal({ type: "investment-plan", item: plan ?? undefined })}>{plan ? "Editar" : "Criar plano"}</button>}
-        </header>
-        {planFailed ? <p className="empty" role="status">Plano de investimentos indisponível.</p> : plan &&
-          <p className="empty">{plan.objective} · {plan.horizonMonths} meses · {plan.allocation.stock}% ações ·
-            {" "}{plan.allocation.fund}% fundos e ETFs · {plan.allocation.fixed_income}% renda fixa
-            {plan.watchlist.length ? ` · Acompanhando ${plan.watchlist.join(", ")}` : ""}</p>}
-      </section>
-      {performance.length > 0 && <section className="panel screen-list" aria-label="Rentabilidade mês a mês">
+        </div>
+        {upcomingMaturities.length > 0 && <p className="portfolio-note">
+          Vencem em até 30 dias: {upcomingMaturities.map((item) => `${item.name} (${dateLabel(item.maturesOn!)})`).join(", ")}
+        </p>}
+      </section>}
+      {current === "returns" && <section className="panel screen-list" aria-label="Rentabilidade mês a mês">
         <header className="panel-head">
           <h2>Rentabilidade mês a mês</h2>
-          <span>Carteira {signedPercent(performance.at(-1)!.accumulatedPct)}
-            {performance.at(-1)!.cdiAccumulatedPct !== null && ` · CDI ${signedPercent(performance.at(-1)!.cdiAccumulatedPct!)}`} no acumulado</span>
+          {performance.length > 3 && <button className="text-button" aria-expanded={allMonths} onClick={() => setAllMonths(!allMonths)}>
+            {allMonths ? "Ver menos" : `Ver todos (${Math.min(performance.length, 12)})`}
+          </button>}
         </header>
-        {performance.slice(-6).reverse().map((month) => <div className="transaction" key={month.month}>
+        <p className="portfolio-note">Acumulado: carteira {signedPercent(performance.at(-1)!.accumulatedPct)}
+          {performance.at(-1)!.cdiAccumulatedPct !== null && ` · CDI ${signedPercent(performance.at(-1)!.cdiAccumulatedPct!)}`}.
+          Aplicar ou resgatar não conta como ganho ou perda.</p>
+        {months.map((month) => <div className="transaction" key={month.month}>
           <span className="transaction-info">
             <strong>{monthName(month.month)}</strong>
             <span>{month.cdiPct !== null ? `CDI ${signedPercent(month.cdiPct)}` : "CDI indisponível"}
@@ -286,20 +319,19 @@ export default function Investments({ data, setModal, commands, onConnections }:
             {month.cdiPct !== null && month.cdiPct > 0 && <small>{Math.round((month.returnPct / month.cdiPct) * 100)}% do CDI</small>}
           </span>
         </div>)}
-        <p className="empty">Calculado sozinho com o saldo de cada dia: aplicar ou resgatar não conta como ganho ou perda.</p>
       </section>}
-      {upcomingMaturities.length > 0 && <section className="panel screen-list">
-        <header className="panel-head"><h2>Vencimentos em até 30 dias</h2></header>
-        {upcomingMaturities.map((item) => <p className="transaction" key={item.id}>{item.name} · {dateLabel(item.maturesOn!)}</p>)}
-      </section>}
-      {data.investments.length > 0 && <section className="panel screen-list">
+      {current === "movements" && <section className="panel screen-list">
         <header className="panel-head">
           <h2>Movimentações</h2>
-          <button className="button secondary" onClick={() => setModal({ type: "investment-movement" })}>Registrar</button>
+          <button className="text-button" onClick={() => setModal({ type: "investment-movement" })}>Registrar</button>
         </header>
-        {activity?.key === activityKey && activity.error && <p className="empty" role="status">{activity.error}</p>}
-        {activity?.key === activityKey && !activity.error && !movements.length && <p className="empty">Nenhuma movimentação nesse período.</p>}
-        {movements.slice(0, 30).map((item) => <div className="transaction" key={item.id}>
+        {movementSummary && (
+          <p className="portfolio-note">Fluxo líquido registrado entre avaliações {money(movementSummary.cashIn)} ·
+            resultado estimado após movimentações {money(movementSummary.result)}. Confira se o histórico está completo.</p>
+        )}
+        {activity?.key === activityKey && activity.error && <p className="portfolio-note" role="status">{activity.error}</p>}
+        {activity?.key === activityKey && !activity.error && !movements.length && <p className="portfolio-note">Nenhuma movimentação nesse período.</p>}
+        {movements.slice(0, allMovements ? 30 : 5).map((item) => <div className="transaction" key={item.id}>
           <span className="transaction-info"><strong>{movementLabel[item.kind]} · {money(item.amount)}</strong>
             <span>{data.investments.find(({ id }) => id === item.investmentId)?.name} · {dateLabel(item.date)}</span>
           </span>
@@ -308,7 +340,10 @@ export default function Investments({ data, setModal, commands, onConnections }:
             <button className="button" disabled={deleting} onClick={() => void deleteMovement(item.id)}>Confirmar exclusão</button>
           </> : <button className="button secondary" disabled={deleting} onClick={() => setSelectedMovement(item.id)}>Excluir</button>}
         </div>)}
-        {movements.length > 30 && <p className="empty">Mostrando as 30 movimentações mais recentes do período.</p>}
+        {movements.length > 5 && <button className="text-button" aria-expanded={allMovements} onClick={() => setAllMovements(!allMovements)}>
+          {allMovements ? "Ver menos" : `Ver todas (${Math.min(movements.length, 30)})`}
+        </button>}
+        {allMovements && movements.length > 30 && <p className="portfolio-note">Mostrando as 30 movimentações mais recentes do período.</p>}
       </section>}
     </>
   );

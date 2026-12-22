@@ -154,7 +154,7 @@
     padding-inline: 19px;
   }
   .app-shell:is([data-page="activity"],[data-page="investments"]) .main {
-    padding-bottom: max(24px, env(safe-area-inset-bottom));
+    padding-bottom: calc(16px + var(--nix-space) + max(14px, env(safe-area-inset-bottom)));
   }
   .app-shell:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) .page-heading {
     min-height: 46px;
@@ -244,7 +244,7 @@
 
   .app-shell[data-page="profile"] .main {
     padding-top: max(10px, env(safe-area-inset-top));
-    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+    padding-bottom: calc(80px + var(--nix-space) + max(14px, env(safe-area-inset-bottom)));
   }
   .app-shell[data-page="profile"] .page-heading {
     position: absolute;

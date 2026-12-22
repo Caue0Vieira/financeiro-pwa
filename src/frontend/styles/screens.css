@@ -444,7 +444,7 @@
   /* Bleed stays inside the page padding (≥ 11px) so the clip never widens the page. */
   .planning-panels { min-block-size: 56svh; --panel-bleed: 10px; }
   .app-shell { background: linear-gradient(var(--mobile-top), var(--mobile-surface) 230px); }
-  .main { padding: max(12px, env(safe-area-inset-top)) 16px calc(86px + env(safe-area-inset-bottom)); }
+  .main { padding: max(12px, env(safe-area-inset-top)) 16px calc(80px + var(--nix-space) + max(14px, env(safe-area-inset-bottom))); }
   .topbar { display: none; }
   .topbar:has(.demo-label) { display: flex; min-height: 0; margin: 0 0 6px; }
   .topbar .top-actions { display: none; }

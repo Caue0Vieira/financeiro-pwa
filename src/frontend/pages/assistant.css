@@ -140,7 +140,9 @@
 .assistant-send:disabled { opacity: .45; }
 .assistant-note { margin-top: 8px; text-align: center; }
 
-/* Floating bubble on every other screen. */
+/* Floating bubble on every other screen. --nix-space is its height (52px) plus a gap: the pages
+   add it to their bottom padding so the last line can always be scrolled clear of the bubble. */
+:root { --nix-space: 64px; }
 .assistant-bubble {
   position: fixed;
   z-index: 7;

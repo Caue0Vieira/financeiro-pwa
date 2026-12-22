@@ -508,7 +508,7 @@ progress::-moz-progress-bar { border-radius: 99px; background: var(--primary); }
 @media (max-width: 820px) {
   .sidebar, .desktop-add, .top-import { display: none; }
   .mobile-brand { display: inline-flex; align-self: center; }
-  .main { padding: max(16px, env(safe-area-inset-top)) 20px calc(105px + env(safe-area-inset-bottom)); }
+  .main { padding: max(16px, env(safe-area-inset-top)) 20px calc(80px + var(--nix-space) + max(14px, env(safe-area-inset-bottom))); }
   .topbar { margin-bottom: 19px; }
   .demo-label { margin-left: auto; }
   .top-actions { margin-left: auto; gap: 8px; }

@@ -402,3 +402,18 @@ test('refresh log: if the log table is missing the refresh still works', async (
   await refreshMarketData(broken, fetcher, now);
   assert.equal(db.tables().market_rates.length, 3);
 });
+
+test('rates: the BCB 404 "Value(s) not found" of a window without a new value is not an error (the monthly IPCA)', async () => {
+  const db = memoryDb();
+  const fetcher = async (url) => (url.includes('sgs.433')
+    ? new Response('{"erro":{"statusCode":404,"detail":"SGSNegocioException: Value(s) not found"}}', { status: 404 })
+    : json([{ data: '18/12/2026', valor: '0.05' }]));
+  assert.equal(await refreshMarketRates(db, fetcher, now), 2);
+  await refreshMarketData(memoryDb(), fetcher, now);
+  const clean = memoryDb();
+  await refreshMarketData(clean, fetcher, now);
+  assert.equal(clean.tables().market_refresh_log.find((row) => row.source === 'market_rates').ok, true);
+  const other = memoryDb();
+  await refreshMarketData(other, async () => new Response('not here', { status: 404 }), now);
+  assert.equal(other.tables().market_refresh_log.find((row) => row.source === 'market_rates').ok, false, 'a 404 without the BCB message stays an error');
+});

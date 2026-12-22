@@ -70,6 +70,8 @@ export async function refreshMarketRates(db: SupabaseClient, fetcher: typeof fet
       const response = await fetcher(url).catch((failure) => {
         throw new Error(`${describe(failure)} (GET ${url})`);
       });
+      // The BCB answers 404 "Value(s) not found" when the window has no new value (IPCA comes out once a month): not an error.
+      if (response.status === 404 && /not found/i.test(await response.clone().text())) return 0;
       if (!response.ok) throw new Error(`BCB ${response.status} (GET ${url})`);
       const body = (await response.json()) as { data: string; valor: string }[];
       const rows = body.map(({ data, valor }) => ({ series: name, ref_date: isoFromBr(data), value: Number(valor), fetched_at: fetchedAt }))

@@ -50,6 +50,11 @@ type MovementKind = "contribution" | "withdrawal" | "distribution";
 const fail = (error: { message: string } | null) => {
   if (error) throw new Error(error.message);
 };
+/** Limits of the columns' checks (investment_movements.amount_cents, investments.rate_pct, external_id). */
+const maxMovementCents = 10_000_000_000;
+const maxBalanceCents = 1e13;
+const maxRatePct = 10_000;
+const maxIdLength = 100;
 const cents = (value: number | null | undefined) => (typeof value === "number" && Number.isFinite(value) ? Math.round(value * 100) : null);
 const day = (value: string | null | undefined) => (value && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : null);
 
@@ -100,7 +105,8 @@ export function mapMovement(transaction: PluggyInvestmentTransaction): MappedMov
   const kind = movementKindOf(transaction);
   const amount = cents(Math.abs(transaction.netAmount ?? transaction.amount ?? 0));
   const occurredOn = day(transaction.date) ?? day(transaction.tradeDate);
-  if (!kind || !amount || amount < 1 || !occurredOn || !transaction.id) return null;
+  // Outside the table's checks (amount 1 cent to R$ 100 million, id up to 100 characters) the movement is dropped, not the batch.
+  if (!kind || !amount || amount < 1 || amount > maxMovementCents || !occurredOn || !transaction.id || transaction.id.length > maxIdLength) return null;
   return { external_id: transaction.id, occurred_on: occurredOn, kind, amount_cents: amount };
 }
 
@@ -125,9 +131,11 @@ export function mapInvestment(
   const closed = investment.status === "TOTAL_WITHDRAWAL";
   const balance = cents(investment.balance ?? investment.amount);
   const name = investment.name?.trim();
-  if (balance === null || balance < 0 || !investment.id || !name) return null;
+  if (balance === null || balance < 0 || balance > maxBalanceCents || !investment.id || investment.id.length > maxIdLength || !name) return null;
   const assetClass = assetClassOf(investment.type, investment.subtype);
-  const { indexer, ratePct } = yieldTerms(investment, assetClass);
+  const terms = yieldTerms(investment, assetClass);
+  // A rate the column can't hold is a bad record: the asset is still imported, with no terms to work its yield from.
+  const { indexer, ratePct } = terms.ratePct !== null && terms.ratePct >= maxRatePct ? { indexer: null, ratePct: null } : terms;
   const original = cents(investment.amountOriginal);
   const code = investment.code?.trim();
   const quantity = typeof investment.quantity === "number" && investment.quantity >= 0 && Number.isFinite(investment.quantity) ? investment.quantity : null;
@@ -139,7 +147,7 @@ export function mapInvestment(
     name: name.slice(0, 200),
     institution: investment.institution?.name?.trim() || context.bankName,
     value_cents: closed ? 0 : balance,
-    contributed_cents: original && original > 0 ? original : context.contributedCents ?? 0,
+    contributed_cents: original && original > 0 && original <= maxBalanceCents ? original : context.contributedCents ?? 0,
     as_of: day(investment.date) ?? context.today,
     asset_class: assetClass,
     asset_code: (investment.type === "EQUITY" || investment.type === "ETF") && code && code.length <= 32 ? code : null,
@@ -182,11 +190,13 @@ export async function syncInvestments(
 
 async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "investmentTransactions" | "connector">, userId: string, item: PluggyItem, maxReads: number) {
   const today = saoPauloDate(new Date().toISOString());
-  const list = await pluggy.investments(item.id).catch((failure) => {
+  const answer = await pluggy.investments(item.id).catch((failure) => {
     // 4xx: the connection has no investments product (or Pluggy refuses it); anything else is retried next sync.
     if (failure instanceof PluggyError && failure.status >= 400 && failure.status < 500 && failure.status !== 401 && failure.status !== 429) return [];
     throw failure;
   });
+  // Paging that shifts between pages can repeat an investment; one upsert can't touch the same row twice.
+  const list = [...new Map(answer.map((investment) => [investment.id, investment])).values()];
   const markItem = async (status: InvestmentsStatus) => {
     const saved = await db.from("pluggy_items").update({ investments_status: status, investments_synced_at: new Date().toISOString() })
       .eq("item_id", item.id).eq("user_id", userId);
@@ -241,20 +251,22 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     for (const { id, external_id } of (saved.data ?? []) as { id: string; external_id: string }[]) ids.set(external_id, id);
   }
 
-  // Gone from Pluggy (sold, or moved): leaves the portfolio, the history stays. An empty answer never gets here.
-  const gone = [...known.values()].filter((row) => !row.closed && !list.some((investment) => investment.id === row.external_id));
+  // Gone from Pluggy (sold, or moved): leaves the portfolio, the history stays. An empty answer never gets here,
+  // and neither does a connection that is updating or failing: its list may be partial, and the next healthy sync decides.
+  const healthy = item.status === "UPDATED" && (!item.executionStatus || item.executionStatus === "SUCCESS");
+  const gone = healthy ? [...known.values()].filter((row) => !row.closed && !list.some((investment) => investment.id === row.external_id)) : [];
   if (gone.length) {
     const closed = await db.from("investments").update({ closed: true, value_cents: 0, as_of: today, synced_at: new Date().toISOString() })
       .eq("user_id", userId).in("id", gone.map((row) => row.id));
     fail(closed.error);
   }
 
-  const movementRows = [...movements].flatMap(([externalId, mapped]) => {
+  const movementRows = [...new Map([...movements].flatMap(([externalId, mapped]) => {
     const investmentId = ids.get(externalId);
     return investmentId
-      ? mapped.map((movement) => ({ ...movement, user_id: userId, investment_id: investmentId, source: "pluggy" as const }))
+      ? mapped.map((movement) => [movement.external_id, { ...movement, user_id: userId, investment_id: investmentId, source: "pluggy" as const }] as const)
       : [];
-  });
+  })).values()];
   for (let i = 0; i < movementRows.length; i += 500) {
     const saved = await db.from("investment_movements").upsert(movementRows.slice(i, i + 500), { onConflict: "user_id,external_id" });
     fail(saved.error);

@@ -181,7 +181,7 @@ async function registerItem(services: Services, request: Request, context: Conte
   }
   const result = await syncItem(services.db, pluggy, userId, item.id);
   context.waitUntil(autoCategorize(services, userId));
-  context.waitUntil(refreshMarketData(services.db));
+  context.waitUntil(refreshMarket(services.env));
   return json(result);
 }
 
@@ -283,7 +283,7 @@ async function syncOne(services: Services, request: Request, context: Context, i
   await pluggy.refreshItem(itemId).catch(() => undefined);
   const result = await syncItem(services.db, pluggy, userId, itemId);
   context.waitUntil(autoCategorize(services, userId));
-  context.waitUntil(refreshMarketData(services.db));
+  context.waitUntil(refreshMarket(services.env));
   return json(result);
 }
 
@@ -298,7 +298,7 @@ async function syncStalest(services: Services, request: Request, context: Contex
   const pluggy = await appFor(services, userId, Boolean(stalest.own_app));
   const result = await syncItem(services.db, pluggy, userId, stalest.item_id as string);
   context.waitUntil(autoCategorize(services, userId));
-  context.waitUntil(refreshMarketData(services.db));
+  context.waitUntil(refreshMarket(services.env));
   return json(result);
 }
 
@@ -495,8 +495,6 @@ async function syncStalestItem(services: Services) {
       .catch((failure) => console.error("pluggy scheduled sync", item_id, failure));
     break;
   }
-  // CDI, Selic, IPCA and Treasury prices the investment yields are worked out from (one query when fresh).
-  await refreshMarketData(services.db);
   // Also covers CSV/OFX imports and anything a previous pass missed. Its own budget, because the
   // sync above already spent part of this invocation's subrequests; users left over wait an hour.
   if (services.env.AI) {
@@ -512,6 +510,17 @@ const database = (env: Env, fetcher?: typeof fetch) =>
     auth: { persistSession: false, autoRefreshToken: false },
     ...(fetcher && { global: { fetch: fetcher } }),
   });
+
+/**
+ * CDI, Selic, IPCA and Treasury prices the investment yields are worked out from. A refresh of
+ * fresh data costs two queries; the very first load about fourteen, so it gets a budget of its own
+ * and stops there instead of eating into the sync that runs in the same invocation.
+ */
+const marketBudget = 14;
+const refreshMarket = (env: Env) => {
+  const budget = new SubrequestBudget(marketBudget);
+  return refreshMarketData(database(env, budget.fetch), budget.fetch);
+};
 
 function servicesFor(env: Env): Services {
   return {
@@ -573,6 +582,8 @@ async function scheduledWork(env: Env, now: Date) {
       if (hour === 21 && !result.idle) await pruneLog(db, now);
     }
   }
+  // Market data on odd hours only (even hours go to the bank sync); user-triggered syncs refresh it too.
+  if (pluggyReady && hour % 2 === 1 && env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY) await refreshMarket(env);
   if (pluggyReady && !busy) await syncStalestItem(servicesFor(env));
 }
 

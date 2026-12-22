@@ -119,6 +119,15 @@ export function ratesNeededSince(investments: readonly Pick<Investment, "issuedO
  * reliable; hand-typed ones are not, so they stay out), against the CDI.
  */
 export async function loadPerformance(db: SupabaseClient): Promise<MonthlyReturn[]> {
+  try {
+    return await performanceOf(db);
+  } catch {
+    // Before the investments_pluggy migration `source` doesn't exist: nothing was imported, so no return to show.
+    return [];
+  }
+}
+
+async function performanceOf(db: SupabaseClient): Promise<MonthlyReturn[]> {
   const { data, error } = await db.from("investments").select("id").eq("source", "pluggy");
   fail(error);
   const ids = ((data ?? []) as { id: string }[]).map(({ id }) => id);

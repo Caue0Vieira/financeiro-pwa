@@ -22,36 +22,43 @@ const brDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.sl
 const isoFromBr = (text: string) => `${text.slice(6, 10)}-${text.slice(3, 5)}-${text.slice(0, 2)}`;
 const daysBefore = (now: Date, days: number) => new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10);
 
-async function latestFetch(db: SupabaseClient, table: "market_rates" | "treasury_prices") {
-  const { data, error } = await db.from(table).select("fetched_at").order("fetched_at", { ascending: false }).limit(1);
+async function latestFetch(db: SupabaseClient, table: "market_rates" | "treasury_prices", seriesName?: string) {
+  const query = db.from(table).select("fetched_at");
+  const { data, error } = await (seriesName ? query.eq("series", seriesName) : query).order("fetched_at", { ascending: false }).limit(1);
   fail(error);
   const at = (data as { fetched_at: string }[] | null)?.[0]?.fetched_at;
   return at ? Date.parse(at) : 0;
 }
 
-/** CDI, Selic and IPCA: everything since 2021 the first time, the last 20 days after that (it also picks up corrections). */
+/**
+ * CDI, Selic and IPCA: everything since 2021 the first time a series is loaded, the last 20 days
+ * after that (it also picks up corrections). Each series is judged and saved on its own, in one
+ * statement, so a series that failed the first time is backfilled on a later run and a saved one
+ * is never half of its history.
+ */
 export async function refreshMarketRates(db: SupabaseClient, fetcher: typeof fetch = fetch, now = new Date()) {
-  const last = await latestFetch(db, "market_rates");
-  if (now.getTime() - last < freshHours * hour) return 0;
-  const from = last === 0 ? `${firstYear}-01-01` : daysBefore(now, 20);
+  // Anything fresh at all: the usual case costs this one query (a series that failed waits for the next window).
+  if (now.getTime() - (await latestFetch(db, "market_rates")) < freshHours * hour) return 0;
   const fetchedAt = now.toISOString();
-  const results = await Promise.all(series.map(async ([name, code]) => {
+  const counts = await Promise.all(series.map(async ([name, code]) => {
     try {
+      const last = await latestFetch(db, "market_rates", name);
+      if (now.getTime() - last < freshHours * hour) return 0;
+      const from = last === 0 ? `${firstYear}-01-01` : daysBefore(now, 20);
       const response = await fetcher(`${bcb}.${code}/dados?formato=json&dataInicial=${brDate(from)}&dataFinal=${brDate(now.toISOString().slice(0, 10))}`);
       if (!response.ok) throw new Error(`BCB ${response.status}`);
       const body = (await response.json()) as { data: string; valor: string }[];
-      return body.map(({ data, valor }) => ({ series: name, ref_date: isoFromBr(data), value: Number(valor), fetched_at: fetchedAt }))
+      const rows = body.map(({ data, valor }) => ({ series: name, ref_date: isoFromBr(data), value: Number(valor), fetched_at: fetchedAt }))
         .filter((row) => Number.isFinite(row.value));
+      if (!rows.length) return 0;
+      fail((await db.from("market_rates").upsert(rows, { onConflict: "series,ref_date" })).error);
+      return rows.length;
     } catch (failure) {
       console.error("market rates", name, failure);
-      return [];
+      return 0;
     }
   }));
-  const rows = results.flat();
-  for (let i = 0; i < rows.length; i += 1000) {
-    fail((await db.from("market_rates").upsert(rows.slice(i, i + 1000), { onConflict: "series,ref_date" })).error);
-  }
-  return rows.length;
+  return counts.reduce((sum, count) => sum + count, 0);
 }
 
 /**

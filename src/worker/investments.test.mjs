@@ -198,6 +198,34 @@ test('an investment that left Pluggy is taken out of the portfolio, but an empty
   assert.equal(byId['inv-cdb'].closed, false);
 });
 
+test('a connection that is updating or failing never closes positions: its list may be partial', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: [cdb, stock] }), user, item);
+  for (const unhealthy of [{ status: 'UPDATING' }, { status: 'LOGIN_ERROR' }, { status: 'OUTDATED' }, { executionStatus: 'PARTIAL_SUCCESS' }, { status: undefined }]) {
+    await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, { ...item, ...unhealthy });
+    assert.deepEqual(db.tables().investments.map((row) => [row.external_id, row.closed, row.value_cents > 0]), [['inv-cdb', false, true], ['inv-petr4', false, true]], JSON.stringify(unhealthy));
+  }
+  await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, { ...item, executionStatus: 'SUCCESS' });
+  assert.equal(db.tables().investments.find((row) => row.external_id === 'inv-petr4').closed, true, 'a healthy sync closes it');
+});
+
+test('a repeated id and a record outside the table checks do not take the whole batch down', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const huge = { ...stock, id: 'inv-huge', name: 'Fora da faixa', balance: 5e12, amount: 5e12 };
+  const absurdRate = { ...lci, id: 'inv-rate', name: 'Taxa absurda', fixedAnnualRate: 25_000 };
+  const longId = { ...stock, id: 'x'.repeat(101), name: 'Id enorme' };
+  const transactions = {
+    'inv-cdb': [buy('tx-1', '2026-06-01', 6_000), buy('tx-1', '2026-06-01', 6_000), buy('tx-big', '2026-06-02', 200_000_000), buy('x'.repeat(101), '2026-06-03', 10)],
+  };
+  const result = await syncInvestments(db, pluggyFake({ investments: [cdb, stock, cdb, { ...stock, balance: 3_600 }, huge, absurdRate, longId], transactions }), user, item);
+  assert.deepEqual(result, { status: 'synced', imported: 3 });
+  const byId = Object.fromEntries(db.tables().investments.map((row) => [row.external_id, row]));
+  assert.deepEqual(Object.keys(byId).sort(), ['inv-cdb', 'inv-petr4', 'inv-rate']);
+  assert.equal(byId['inv-petr4'].value_cents, 360_000, 'the last copy of a repeated id wins');
+  assert.deepEqual([byId['inv-rate'].indexer, byId['inv-rate'].rate_pct], [null, null], 'an absurd rate is left out, the asset is kept');
+  assert.deepEqual(db.tables().investment_movements.map((row) => row.external_id), ['tx-1']);
+});
+
 test('movements are read for a few investments per run, new ones first and then the longest unread', async () => {
   const db = memoryDb({ pluggy_items: seedItem() });
   const many = ['a', 'b', 'c', 'd', 'e'].map((id) => ({ ...stock, id: `inv-${id}`, name: `Ação ${id}` }));
@@ -260,6 +288,24 @@ test('rates: one series failing does not lose the others', async () => {
   const fetcher = async (url) => (url.includes('sgs.11/') ? new Response('erro', { status: 503 }) : json([{ data: '18/12/2026', valor: '0.05' }]));
   assert.equal(await refreshMarketRates(db, fetcher, now), 2);
   assert.deepEqual([...new Set(db.tables().market_rates.map((r) => r.series))].sort(), ['cdi', 'ipca']);
+});
+
+test('rates: a series that failed on the first load gets its whole history on a later run, the others only the last days', async () => {
+  const db = memoryDb();
+  const urls = [];
+  let selicDown = true;
+  const fetcher = async (url) => {
+    urls.push(String(url));
+    if (url.includes('sgs.11/') && selicDown) return new Response('erro', { status: 503 });
+    return json([{ data: '18/12/2026', valor: '0.05' }]);
+  };
+  assert.equal(await refreshMarketRates(db, fetcher, now), 2);
+  selicDown = false;
+  urls.length = 0;
+  assert.equal(await refreshMarketRates(db, fetcher, new Date(now.getTime() + 8 * 3_600_000)), 3);
+  const since = (code) => urls.find((url) => url.includes(`sgs.${code}`)).match(/dataInicial=([\d/]+)/)[1];
+  assert.deepEqual([since('11'), since('12'), since('433')], ['01/01/2021', '01/12/2026', '01/12/2026']);
+  assert.deepEqual([...new Set(db.tables().market_rates.map((r) => r.series))].sort(), ['cdi', 'ipca', 'selic']);
 });
 
 test('the Treasury prices are read from the start of the big file and the stream is cut', async () => {

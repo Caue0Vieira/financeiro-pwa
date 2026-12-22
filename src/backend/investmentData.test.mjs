@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { investmentFromRow, loadMarketData, noMarketData, ratesNeededSince, withAnalysis } from './investmentData.ts';
+import { investmentFromRow, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from './investmentData.ts';
 import { demoPortfolio } from './demoInvestments.ts';
 import { createDemoService } from './demo.ts';
 import { signedPercent, termsLabel } from '../investments/labels.ts';
@@ -76,4 +76,11 @@ test('the demo shows imported investments that update by themselves and beat the
   const facts = assistantFacts(data, ['portfolio']);
   assert.match(facts, /CDB Inter 110% do CDI \(valor registrado .*importado do Open Finance, rende 110% do CDI, resultado R\$\s[\d.,]+, cerca de 1\d\d% do CDI, valor atualizado na curva até hoje/);
   assert.match(facts, /Tesouro IPCA\+ 2035 .*a preço de mercado do Tesouro/);
+});
+
+test('before the migration the performance tab gets an empty answer instead of an error', async () => {
+  const missingColumn = { from: () => ({ select: () => ({ eq: async () => ({ data: null, error: { message: 'column investments.source does not exist' } }) }) }) };
+  assert.deepEqual(await loadPerformance(missingColumn), []);
+  const offline = { from: () => { throw new Error('rede'); } };
+  assert.deepEqual(await loadPerformance(offline), []);
 });

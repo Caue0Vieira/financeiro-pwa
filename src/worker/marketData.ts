@@ -94,3 +94,11 @@ export async function refreshMarketData(db: SupabaseClient, fetcher: typeof fetc
   await refreshMarketRates(db, fetcher, now).catch((failure) => console.error("market rates", failure));
   await refreshTreasuryPrices(db, fetcher, now).catch((failure) => console.error("treasury prices", failure));
 }
+
+/**
+ * Whether the hourly cron refreshes the market data now: on odd São Paulo hours (even ones go to
+ * the bank sync) whenever the database is reachable. Public data, so it does not depend on Pluggy
+ * being configured.
+ */
+export const marketRefreshDue = (hour: number, env: { SUPABASE_URL?: string; SUPABASE_SERVICE_ROLE_KEY?: string }) =>
+  hour % 2 === 1 && Boolean(env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY);

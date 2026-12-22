@@ -5,7 +5,7 @@ import { categorizeEveryone, categorizePending, type Ai } from "./categorize";
 import { manifestFor } from "./manifest";
 import { PluggyError, pluggyClient, tokenHeader, validSignature, validToken, type Pluggy } from "./pluggy";
 import { deleteTransactions, syncItem, updateTransactions } from "./sync";
-import { refreshMarketData } from "./marketData";
+import { marketRefreshDue, refreshMarketData } from "./marketData";
 import { hashToken, newToken, open as openSecret, seal as sealSecret, validKey } from "./credentials";
 import { pruneLog, runNotices, saoPauloClock, SubrequestBudget } from "./notifications";
 import { generateSummaries } from "./summaries";
@@ -582,8 +582,8 @@ async function scheduledWork(env: Env, now: Date) {
       if (hour === 21 && !result.idle) await pruneLog(db, now);
     }
   }
-  // Market data on odd hours only (even hours go to the bank sync); user-triggered syncs refresh it too.
-  if (pluggyReady && hour % 2 === 1 && env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY) await refreshMarket(env);
+  // Market data on odd hours only (even hours go to the bank sync), with or without Pluggy; user-triggered syncs refresh it too.
+  if (marketRefreshDue(hour, env)) await refreshMarket(env);
   if (pluggyReady && !busy) await syncStalestItem(servicesFor(env));
 }
 

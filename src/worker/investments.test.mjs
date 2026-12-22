@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { appliedFrom, assetClassOf, mapInvestment, mapMovement, movementKindOf, syncInvestments, yieldTerms } from './investments.ts';
-import { refreshMarketRates, refreshTreasuryPrices } from './marketData.ts';
+import { marketRefreshDue, refreshMarketData, refreshMarketRates, refreshTreasuryPrices } from './marketData.ts';
 import { PluggyError } from './pluggy.ts';
 
 /**
@@ -328,4 +328,29 @@ test('the Treasury prices are read from the start of the big file and the stream
   assert.deepEqual(db.tables().treasury_prices.find((row) => row.ref_date === '2026-12-18'),
     { id: db.tables().treasury_prices[0].id, bond: 'Tesouro IPCA+', matures_on: '2035-05-15', ref_date: '2026-12-18', buy_pu: 2640.67, sell_pu: 2613.47, sell_rate: 7.54, fetched_at: now.toISOString() });
   assert.equal(await refreshTreasuryPrices(db, async () => { throw new Error('fresh: no fetch'); }, now), 0);
+});
+
+test('cron: sem Pluggy configurada o mercado ainda atualiza, só nas horas ímpares e dentro do limite de chamadas externas', async () => {
+  const withoutPluggy = { SUPABASE_URL: 'https://projeto.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'service-role' };
+  assert.deepEqual(
+    Array.from({ length: 24 }, (_, hour) => hour).filter((hour) => marketRefreshDue(hour, withoutPluggy)),
+    [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23],
+    'odd São Paulo hours only; even hours stay with the bank sync',
+  );
+  assert.equal(marketRefreshDue(3, {}), false, 'no database, nothing to refresh');
+  assert.equal(marketRefreshDue(3, { SUPABASE_URL: 'https://projeto.supabase.co' }), false);
+  assert.equal(marketRefreshDue(3, { ...withoutPluggy, PLUGGY_CLIENT_ID: 'id', PLUGGY_CLIENT_SECRET: 'segredo' }), true, 'with Pluggy it is the same rule');
+
+  const header = 'Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Taxa Venda Manha;PU Compra Manha;PU Venda Manha;PU Base Manha\n';
+  const csv = header + 'Tesouro IPCA+;15/05/2035;18/12/2026;7,42;7,54;2640,67;2613,47;2613,47\n';
+  let external = 0;
+  const fetcher = async (url) => {
+    external++;
+    return String(url).includes('bcdata.sgs') ? json([{ data: '18/12/2026', valor: '0.050788' }]) : new Response(csv, { status: 200 });
+  };
+  const db = memoryDb();
+  await refreshMarketData(db, fetcher, now);
+  assert.deepEqual([...new Set(db.tables().market_rates.map((row) => row.series))].sort(), ['cdi', 'ipca', 'selic']);
+  assert.equal(db.tables().treasury_prices.length, 1);
+  assert.ok(external > 0 && external <= 14, `the first load stays within the 14 external calls (used ${external})`);
 });

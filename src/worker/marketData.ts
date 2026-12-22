@@ -22,6 +22,23 @@ const brDate = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.sl
 const isoFromBr = (text: string) => `${text.slice(6, 10)}-${text.slice(3, 5)}-${text.slice(0, 2)}`;
 const daysBefore = (now: Date, days: number) => new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10);
 
+/**
+ * Last attempt and real outcome of each refresh, one row per source in `market_refresh_log` (only the
+ * service role reads or writes it). The Worker's errors otherwise only reach console.error, which
+ * nobody can read without a Cloudflare login. Never throws: a missing table must not stop the refresh.
+ */
+async function recordAttempt(db: SupabaseClient, source: "market_rates" | "treasury_prices", ok: boolean, rows: number, detail: string, now: Date) {
+  try {
+    const { error } = await db.from("market_refresh_log")
+      .upsert({ source, attempted_at: now.toISOString(), ok, rows, detail: detail.slice(0, 600) }, { onConflict: "source" });
+    if (error) console.error("market refresh log", error.message);
+  } catch (failure) {
+    console.error("market refresh log", failure);
+  }
+}
+
+const describe = (failure: unknown) => (failure instanceof Error ? `${failure.name}: ${failure.message}` : String(failure));
+
 async function latestFetch(db: SupabaseClient, table: "market_rates" | "treasury_prices", seriesName?: string) {
   const query = db.from(table).select("fetched_at");
   const { data, error } = await (seriesName ? query.eq("series", seriesName) : query).order("fetched_at", { ascending: false }).limit(1);
@@ -38,15 +55,22 @@ async function latestFetch(db: SupabaseClient, table: "market_rates" | "treasury
  */
 export async function refreshMarketRates(db: SupabaseClient, fetcher: typeof fetch = fetch, now = new Date()) {
   // Anything fresh at all: the usual case costs this one query (a series that failed waits for the next window).
-  if (now.getTime() - (await latestFetch(db, "market_rates")) < freshHours * hour) return 0;
+  if (now.getTime() - (await latestFetch(db, "market_rates")) < freshHours * hour) {
+    await recordAttempt(db, "market_rates", true, 0, "fresh: nothing to fetch", now);
+    return 0;
+  }
   const fetchedAt = now.toISOString();
+  const errors: string[] = [];
   const counts = await Promise.all(series.map(async ([name, code]) => {
     try {
       const last = await latestFetch(db, "market_rates", name);
       if (now.getTime() - last < freshHours * hour) return 0;
       const from = last === 0 ? `${firstYear}-01-01` : daysBefore(now, 20);
-      const response = await fetcher(`${bcb}.${code}/dados?formato=json&dataInicial=${brDate(from)}&dataFinal=${brDate(now.toISOString().slice(0, 10))}`);
-      if (!response.ok) throw new Error(`BCB ${response.status}`);
+      const url = `${bcb}.${code}/dados?formato=json&dataInicial=${brDate(from)}&dataFinal=${brDate(now.toISOString().slice(0, 10))}`;
+      const response = await fetcher(url).catch((failure) => {
+        throw new Error(`${describe(failure)} (GET ${url})`);
+      });
+      if (!response.ok) throw new Error(`BCB ${response.status} (GET ${url})`);
       const body = (await response.json()) as { data: string; valor: string }[];
       const rows = body.map(({ data, valor }) => ({ series: name, ref_date: isoFromBr(data), value: Number(valor), fetched_at: fetchedAt }))
         .filter((row) => Number.isFinite(row.value));
@@ -55,10 +79,13 @@ export async function refreshMarketRates(db: SupabaseClient, fetcher: typeof fet
       return rows.length;
     } catch (failure) {
       console.error("market rates", name, failure);
+      errors.push(`${name}: ${describe(failure)}`);
       return 0;
     }
   }));
-  return counts.reduce((sum, count) => sum + count, 0);
+  const total = counts.reduce((sum, count) => sum + count, 0);
+  await recordAttempt(db, "market_rates", errors.length === 0, total, errors.join(" | ") || "ok", now);
+  return total;
 }
 
 /**
@@ -66,9 +93,14 @@ export async function refreshMarketRates(db: SupabaseClient, fetcher: typeof fet
  * beginning: the stream is cut after the first few days.
  */
 export async function refreshTreasuryPrices(db: SupabaseClient, fetcher: typeof fetch = fetch, now = new Date()) {
-  if (now.getTime() - (await latestFetch(db, "treasury_prices")) < 12 * hour) return 0;
-  const response = await fetcher(treasuryCsvUrl, { headers: { "user-agent": "Mozilla/5.0 (financeiro-pwa)" } });
-  if (!response.ok || !response.body) throw new Error(`Tesouro ${response.status}`);
+  if (now.getTime() - (await latestFetch(db, "treasury_prices")) < 12 * hour) {
+    await recordAttempt(db, "treasury_prices", true, 0, "fresh: nothing to fetch", now);
+    return 0;
+  }
+  const response = await fetcher(treasuryCsvUrl, { headers: { "user-agent": "Mozilla/5.0 (financeiro-pwa)" } }).catch((failure) => {
+    throw new Error(`${describe(failure)} (GET ${treasuryCsvUrl})`);
+  });
+  if (!response.ok || !response.body) throw new Error(`Tesouro ${response.status} (GET ${treasuryCsvUrl})`);
   const reader = response.body.getReader();
   const decoder = new TextDecoder("utf-8");
   let text = "";
@@ -86,13 +118,20 @@ export async function refreshTreasuryPrices(db: SupabaseClient, fetcher: typeof 
   if (!rows.length) throw new Error("arquivo do Tesouro sem preços");
   fail((await db.from("treasury_prices").upsert(rows, { onConflict: "bond,matures_on,ref_date" })).error);
   fail((await db.from("treasury_prices").delete().lt("ref_date", daysBefore(now, 20))).error);
+  await recordAttempt(db, "treasury_prices", true, rows.length, "ok", now);
   return rows.length;
 }
 
 /** Both refreshes; a failure of one is logged and does not stop the caller or the other. */
 export async function refreshMarketData(db: SupabaseClient, fetcher: typeof fetch = fetch, now = new Date()) {
-  await refreshMarketRates(db, fetcher, now).catch((failure) => console.error("market rates", failure));
-  await refreshTreasuryPrices(db, fetcher, now).catch((failure) => console.error("treasury prices", failure));
+  await refreshMarketRates(db, fetcher, now).catch(async (failure) => {
+    console.error("market rates", failure);
+    await recordAttempt(db, "market_rates", false, 0, describe(failure), now);
+  });
+  await refreshTreasuryPrices(db, fetcher, now).catch(async (failure) => {
+    console.error("treasury prices", failure);
+    await recordAttempt(db, "treasury_prices", false, 0, describe(failure), now);
+  });
 }
 
 /**

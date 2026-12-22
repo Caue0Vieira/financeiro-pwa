@@ -9,13 +9,14 @@ import { PluggyError } from './pluggy.ts';
  * upsert on a unique key. Every table's unique keys are the ones of the real schema.
  */
 function memoryDb(seed = {}) {
-  const tables = { investments: [], investment_movements: [], pluggy_items: [], market_rates: [], treasury_prices: [], ...seed };
+  const tables = { investments: [], investment_movements: [], pluggy_items: [], market_rates: [], treasury_prices: [], market_refresh_log: [], ...seed };
   let clock = 0;
   const keys = {
     investments: ['user_id', 'external_id'],
     investment_movements: ['user_id', 'external_id'],
     market_rates: ['series', 'ref_date'],
     treasury_prices: ['bond', 'matures_on', 'ref_date'],
+    market_refresh_log: ['source'],
   };
   const matches = (row, filters) => filters.every(([op, column, value]) =>
     op === 'eq' ? row[column] === value : op === 'in' ? value.includes(row[column]) : op === 'lt' ? row[column] < value : true);
@@ -353,4 +354,51 @@ test('cron: sem Pluggy configurada o mercado ainda atualiza, só nas horas ímpa
   assert.deepEqual([...new Set(db.tables().market_rates.map((row) => row.series))].sort(), ['cdi', 'ipca', 'selic']);
   assert.equal(db.tables().treasury_prices.length, 1);
   assert.ok(external > 0 && external <= 14, `the first load stays within the 14 external calls (used ${external})`);
+});
+
+const logOf = (db) => Object.fromEntries(db.tables().market_refresh_log.map((row) => [row.source, row]));
+
+test('refresh log: a BCB or Treasury failure leaves its real status and URL in market_refresh_log', async () => {
+  const db = memoryDb();
+  const fetcher = async (url) => (String(url).includes('bcdata.sgs') ? new Response('nope', { status: 403 }) : new Response('nope', { status: 503 }));
+  await refreshMarketData(db, fetcher, now);
+  const log = logOf(db);
+  assert.equal(log.market_rates.ok, false);
+  assert.equal(log.market_rates.rows, 0);
+  assert.match(log.market_rates.detail, /cdi: Error: BCB 403 \(GET https:\/\/api\.bcb\.gov\.br\/dados\/serie\/bcdata\.sgs\.12\/dados/);
+  assert.match(log.market_rates.detail, /selic: .*BCB 403/);
+  assert.equal(log.treasury_prices.ok, false);
+  assert.match(log.treasury_prices.detail, /Tesouro 503 \(GET https:\/\//);
+  assert.equal(log.market_rates.attempted_at, now.toISOString());
+});
+
+test('refresh log: a network error (fetch throws) is recorded with its message and URL, and a good run says ok with the rows', async () => {
+  const db = memoryDb();
+  await refreshMarketData(db, async () => { throw new TypeError('fetch failed'); }, now);
+  assert.match(logOf(db).market_rates.detail, /TypeError: fetch failed \(GET https:\/\/api\.bcb\.gov\.br/);
+  assert.match(logOf(db).treasury_prices.detail, /TypeError: fetch failed \(GET https:\/\//);
+
+  const good = memoryDb();
+  const header = 'Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Taxa Venda Manha;PU Compra Manha;PU Venda Manha;PU Base Manha\n';
+  const csv = header + 'Tesouro IPCA+;15/05/2035;18/12/2026;7,42;7,54;2640,67;2613,47;2613,47\n';
+  const fetcher = async (url) => (String(url).includes('bcdata.sgs') ? json([{ data: '18/12/2026', valor: '0.05' }]) : new Response(csv, { status: 200 }));
+  await refreshMarketData(good, fetcher, now);
+  assert.deepEqual([logOf(good).market_rates.ok, logOf(good).market_rates.rows, logOf(good).market_rates.detail], [true, 3, 'ok']);
+  assert.deepEqual([logOf(good).treasury_prices.ok, logOf(good).treasury_prices.rows], [true, 1]);
+  await refreshMarketData(good, fetcher, new Date(now.getTime() + 3_600_000));
+  assert.match(logOf(good).market_rates.detail, /^fresh/, 'a run that finds fresh data is also recorded: the cron did reach the refresh');
+  assert.equal(logOf(good).market_rates.attempted_at, new Date(now.getTime() + 3_600_000).toISOString());
+});
+
+test('refresh log: if the log table is missing the refresh still works', async () => {
+  const db = memoryDb();
+  const base = db.from;
+  const broken = { ...db, from: (table) => {
+    if (table !== 'market_refresh_log') return base(table);
+    const chain = { upsert: () => chain, then: (resolve) => resolve({ data: null, error: { message: 'relation does not exist' } }) };
+    return chain;
+  } };
+  const fetcher = async (url) => (String(url).includes('bcdata.sgs') ? json([{ data: '18/12/2026', valor: '0.05' }]) : new Response('x', { status: 500 }));
+  await refreshMarketData(broken, fetcher, now);
+  assert.equal(db.tables().market_rates.length, 3);
 });

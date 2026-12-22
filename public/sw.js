@@ -1,4 +1,4 @@
-const CACHE_NAME = 'financeiro-static-v12';
+const CACHE_NAME = 'financeiro-static-v13';
 const OFFLINE_PATH = '/offline.html';
 const STATIC_PATHS = new Set([
   OFFLINE_PATH,

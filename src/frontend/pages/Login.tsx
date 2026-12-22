@@ -61,10 +61,10 @@ export default function Login({
       <div className="login-content">
         <header className="login-heading">
           <div className="login-emblem">
-            <BrandMark size={132} />
+            <BrandMark size={52} />
+            {brandName}
           </div>
-          <h1>{brandName}</h1>
-          <p>{mode === "reset" ? "Recupere o acesso à sua conta" : "Entre na sua conta"}</p>
+          <h1>{mode === "reset" ? "Recupere o acesso à sua conta" : "Entre na sua conta"}</h1>
         </header>
         <form className="login-form" onSubmit={signIn} aria-busy={busy}>
           <div className="login-field">
@@ -186,7 +186,8 @@ export function SetPassword({
       <div className="login-content">
         <header className="login-heading">
           <div className="login-emblem">
-            <BrandMark size={110} />
+            <BrandMark size={52} />
+            {brandName}
           </div>
           <h1>{kind === "invite" ? `Boas-vindas ao ${brandName}` : "Crie uma senha nova"}</h1>
           <p>{kind === "invite" ? `Crie a senha da conta ${email}` : `Para a conta ${email}`}</p>

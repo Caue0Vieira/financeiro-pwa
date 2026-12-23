@@ -242,7 +242,7 @@ export async function syncItem(
 type Target = { column: string; id: string };
 
 const fingerprint = (row: { occurred_on: string; amount_cents: number; description: string }) =>
-  `${row.occurred_on} ${row.amount_cents} ${row.description.trim().replace(/s+/g, " ").toLowerCase()}`;
+  `${row.occurred_on}\u0000${row.amount_cents}\u0000${row.description.trim().replace(/\s+/g, " ").toLowerCase()}`;
 
 /**
  * First import of a connection that lands on an account or card that already has history (the

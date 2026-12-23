@@ -26,3 +26,16 @@ export async function staleConnections(db: SupabaseClient, serverApp: boolean, l
  * header, so its secret rides in the URL the app shows once in Configuração.
  */
 export const webhookTokenOf = (header: string | null, url: string) => header ?? new URL(url).searchParams.get("t");
+
+/** A webhook token is at least 32 characters; anything shorter (or missing) is refused before any lookup. */
+export const usableWebhookToken = (token: string | null) => (token && token.trim().length >= 32 ? token.trim() : null);
+
+/**
+ * Whether the application that authenticated a webhook call may speak for this item: the server's
+ * app only for connections with own_app = false, a user's own app only for that user's own_app = true
+ * connections. A token of one user never moves another user's connection.
+ */
+export const appOwnsItem = (
+  source: { own: false } | { own: true; userId: string },
+  owner: { user_id: string; own_app: boolean | null } | null,
+) => Boolean(owner) && (source.own ? owner!.own_app === true && owner!.user_id === source.userId : owner!.own_app !== true);

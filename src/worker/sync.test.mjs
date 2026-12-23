@@ -163,6 +163,8 @@ test('duplicates: counts rows per date, amount and description, so repeated purc
   assert.deepEqual(skipAlreadyThere(fresh, [row('CAFE'), row('CAFE')]), [row(' café  Bar '), row('CAFE', 700), row('PADARIA')]);
   assert.equal(skipAlreadyThere(fresh, []).length, 5);
   assert.equal(skipAlreadyThere(fresh, [row('CAFE', 500, '2026-12-02')]).length, 5, 'another date is another purchase');
+  assert.deepEqual(skipAlreadyThere([row('POSTO  SHELL 	 12')], [row('posto shell 12')]), [], 'runs of blanks and case do not make a different description');
+  assert.equal(skipAlreadyThere([row('sssss')], [row('s')]).length, 1, 'a letter s is not whitespace');
 });
 
 test('a new item for a bank already imported reuses the account and the card and does not import the same purchases again', async () => {

@@ -5,7 +5,7 @@ import { categorizeEveryone, categorizePending, type Ai } from "./categorize";
 import { manifestFor } from "./manifest";
 import { PluggyError, pluggyClient, tokenHeader, validSignature, validToken, type Pluggy } from "./pluggy";
 import { deleteTransactions, syncItem, updateTransactions } from "./sync";
-import { canReachPluggy, staleConnections, webhookTokenOf } from "./connections";
+import { appOwnsItem, canReachPluggy, staleConnections, usableWebhookToken, webhookTokenOf } from "./connections";
 import { marketRefreshDue, refreshMarketData } from "./marketData";
 import { hashToken, newToken, open as openSecret, seal as sealSecret, validKey } from "./credentials";
 import { pruneLog, runNotices, saoPauloClock, SubrequestBudget } from "./notifications";
@@ -423,8 +423,8 @@ async function webhookSource({ env, db }: Services, request: Request, raw: strin
   if (validToken(header, secret) || (await validSignature(request.headers.get("x-pluggy-signature"), raw, secret))) {
     return { own: false as const };
   }
-  const token = webhookTokenOf(header, request.url);
-  if (!token || token.trim().length < 32) return null;
+  const token = usableWebhookToken(webhookTokenOf(header, request.url));
+  if (!token) return null;
   const { data, error } = await db.from("pluggy_credentials")
     .select("user_id, client_id, client_secret, webhook_id").eq("webhook_token_hash", await hashToken(token)).maybeSingle();
   if (error) throw error;
@@ -449,9 +449,7 @@ async function webhook(services: Services, request: Request, context: Context) {
   // An app may only speak for its own connections: the server's for own_app = false, a user's
   // app only for that user's own_app = true. Checked before the event id is recorded, so a copy
   // of the event from another webhook (e.g. the old dashboard one) doesn't hide the real one.
-  const sameApp = owner && (source.own
-    ? owner.own_app === true && owner.user_id === source.row.user_id
-    : owner.own_app !== true);
+  const sameApp = appOwnsItem(source.own ? { own: true, userId: source.row.user_id } : { own: false }, owner);
   if (!owner || !sameApp) return json({ ok: true, ignored: true });
   const userId = owner.user_id as string;
   if (event.eventId) {

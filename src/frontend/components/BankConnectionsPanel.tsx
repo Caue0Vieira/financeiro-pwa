@@ -138,7 +138,7 @@ export function BankConnectionsPanel({
               value={itemId}
               onChange={(event) => setItemId(event.target.value)}
               placeholder="Cole o ID da conexão (Item ID)"
-              pattern="s*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}s*"
+              pattern="\s*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\s*"
               title="O ID tem o formato 00000000-0000-0000-0000-000000000000"
               autoComplete="off"
               spellCheck={false}

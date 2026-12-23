@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canReachPluggy, staleConnections, webhookTokenOf } from './connections.ts';
+import { appOwnsItem, canReachPluggy, staleConnections, usableWebhookToken, webhookTokenOf } from './connections.ts';
 
 /** Minimal stand-in for `from("pluggy_items").select().eq().order().limit()`. */
 function itemsDb(rows) {
@@ -62,4 +62,27 @@ test('webhook: the token comes from the header, or from ?t= for a webhook made i
   assert.equal(webhookTokenOf('from-header', `https://app.example/api/pluggy/webhook?t=${token}`), 'from-header', 'the header wins');
   assert.equal(webhookTokenOf(null, 'https://app.example/api/pluggy/webhook'), null);
   assert.equal(webhookTokenOf(null, 'https://app.example/api/pluggy/webhook?other=1'), null);
+});
+
+test('webhook: no token, or a short one, is refused (401) before any lookup', () => {
+  assert.equal(usableWebhookToken(null), null);
+  assert.equal(usableWebhookToken(''), null);
+  assert.equal(usableWebhookToken('curto'), null);
+  assert.equal(usableWebhookToken('a'.repeat(31)), null);
+  assert.equal(usableWebhookToken('a'.repeat(32)), 'a'.repeat(32));
+  assert.equal(usableWebhookToken(`  ${'b'.repeat(64)}
+`), 'b'.repeat(64), 'blanks around a pasted token are ignored');
+  assert.equal(usableWebhookToken(webhookTokenOf(null, 'https://app.example/api/pluggy/webhook')), null, 'a call with neither header nor ?t=');
+});
+
+test('webhook: a user token only moves the connections of that same user, and the server app only the old ones', () => {
+  const mine = { user_id: 'me', own_app: true };
+  const theirs = { user_id: 'other', own_app: true };
+  const server = { user_id: 'me', own_app: false };
+  assert.equal(appOwnsItem({ own: true, userId: 'me' }, mine), true);
+  assert.equal(appOwnsItem({ own: true, userId: 'me' }, theirs), false, 'a token of another user is ignored');
+  assert.equal(appOwnsItem({ own: true, userId: 'me' }, server), false, 'an old server-app connection is not reachable with a user app token');
+  assert.equal(appOwnsItem({ own: true, userId: 'me' }, null), false, 'unknown item');
+  assert.equal(appOwnsItem({ own: false }, server), true);
+  assert.equal(appOwnsItem({ own: false }, mine), false, 'the server app cannot speak for a user app connection');
 });

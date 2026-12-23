@@ -3,7 +3,7 @@ import claude from "./assets/merchants/claude.svg";
 import gemini from "./assets/merchants/googlegemini.svg";
 import ifood from "./assets/merchants/ifood.svg";
 import netflix from "./assets/merchants/netflix.svg";
-import primeVideo from "./assets/merchants/prime-video.png";
+import primeVideo from "./assets/merchants/prime-video.png?no-inline";
 import shopee from "./assets/merchants/shopee.svg";
 import spotify from "./assets/merchants/spotify.svg";
 import starbucks from "./assets/merchants/starbucks.svg";

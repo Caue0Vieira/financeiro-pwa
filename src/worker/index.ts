@@ -5,6 +5,7 @@ import { categorizeEveryone, categorizePending, type Ai } from "./categorize";
 import { manifestFor } from "./manifest";
 import { PluggyError, pluggyClient, tokenHeader, validSignature, validToken, type Pluggy } from "./pluggy";
 import { deleteTransactions, syncItem, updateTransactions } from "./sync";
+import { canReachPluggy, staleConnections } from "./connections";
 import { marketRefreshDue, refreshMarketData } from "./marketData";
 import { hashToken, newToken, open as openSecret, seal as sealSecret, validKey } from "./credentials";
 import { pruneLog, runNotices, saoPauloClock, SubrequestBudget } from "./notifications";
@@ -310,10 +311,15 @@ async function categorize(services: Services, request: Request) {
 
 async function removeItem(services: Services, request: Request, itemId: string) {
   const userId = await signedInUser(services, request);
-  const pluggy = await appFor(services, userId, (await ownedItem(services, userId, itemId)).own);
-  await pluggy.deleteItem(itemId).catch((error) => {
-    if (!(error instanceof PluggyError && error.status === 404)) throw error;
-  });
+  const { own } = await ownedItem(services, userId, itemId);
+  // A connection of the server's app, with that app gone, can't be reached at Pluggy any more:
+  // it is only forgotten here (the owner can still delete it in the Pluggy dashboard).
+  if (canReachPluggy(own, Boolean(services.server))) {
+    const pluggy = await appFor(services, userId, own);
+    await pluggy.deleteItem(itemId).catch((error) => {
+      if (!(error instanceof PluggyError && error.status === 404)) throw error;
+    });
+  }
   // Imported transactions stay; only the connection and its account links go.
   const { error } = await services.db.from("pluggy_items").delete().eq("item_id", itemId).eq("user_id", userId);
   if (error) throw error;
@@ -482,12 +488,11 @@ async function retryEvents(services: Services, limit = 2) {
  */
 async function syncStalestItem(services: Services) {
   await retryEvents(services).catch((failure) => console.error("pluggy retry", failure));
-  const { data, error } = await services.db.from("pluggy_items").select("item_id, user_id, own_app")
-    .order("last_synced_at", { ascending: true, nullsFirst: true }).limit(3);
-  if (error) throw error;
-  // A connection whose app can't be used (credentials removed or unreadable) fails before any
-  // Pluggy call; move on to the next one so it doesn't hold up everybody else's backup.
-  for (const { item_id, user_id, own_app } of data ?? []) {
+  // Rows that can never be synced (server app gone) are left out by the query itself, so they
+  // don't occupy the window; one whose credentials are unreadable fails before any Pluggy call
+  // and the loop moves on to the next, so it doesn't hold up everybody else's backup.
+  const candidates = await staleConnections(services.db, Boolean(services.server));
+  for (const { item_id, user_id, own_app } of candidates) {
     const pluggy = await appFor(services, user_id, Boolean(own_app))
       .catch((failure) => console.error("pluggy scheduled sync app", item_id, failure));
     if (!pluggy) continue;

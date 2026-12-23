@@ -483,7 +483,10 @@
 }
 
 /* Open Finance (Pluggy) panel on the Cartões screen. */
+.open-finance-tabs { display: flex; margin: 0 0 14px; }
+.open-finance-tabs button { flex: 1; }
 .bank-connections { margin-top: 0; }
+.bank-connections .pluggy-app:first-of-type { margin-top: 4px; padding-top: 0; border-top: 0; }
 .bank-connections > .subtle { margin: 4px 0 12px; }
 .bank-connection + .bank-connection { border-top: 1px solid var(--line); }
 .bank-connection-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 12px; margin-bottom: 6px; }

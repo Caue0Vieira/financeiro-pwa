@@ -29,11 +29,16 @@ export function BankConnectionsPanel({
   onImported,
   showNotice,
   onOpenHelp,
+  view = "connections",
+  onOpenConfig,
 }: {
   connections?: BankConnections;
   onImported: () => Promise<void>;
   showNotice: (message: string, kind?: "success" | "error") => void;
   onOpenHelp: () => void;
+  /** "connections": the banks and their buttons. "config": the Pluggy application and linking an item by id. */
+  view?: "connections" | "config";
+  onOpenConfig?: () => void;
 }) {
   const { resolvedTheme } = useTheme();
   const [items, setItems] = useState<BankConnection[]>();
@@ -100,6 +105,49 @@ export function BankConnectionsPanel({
   if (!items && !loadFailed) return <PanelSkeleton rows={3} label="Carregando conexões…" />;
   const list = items ?? [];
 
+  if (view === "config") {
+    return (
+      <section className="panel screen-list bank-connections" aria-busy={busy !== null}>
+        <PluggyAppForm
+          connections={connections}
+          hasConnections={list.some(({ ownApp }) => ownApp)}
+          serverConnections={list.some(({ ownApp }) => !ownApp)}
+          showNotice={showNotice}
+        />
+        <form
+          className="bank-link"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const id = itemId.trim();
+            void run("link", async () => {
+              const { inserted } = await connections.register(id);
+              setItemId("");
+              return `Conexão vinculada. ${imported(inserted)}`;
+            });
+          }}
+        >
+          <label className="field full">
+            Vincular conexão do Meu Pluggy
+            <input
+              value={itemId}
+              onChange={(event) => setItemId(event.target.value)}
+              placeholder="Cole o ID da conexão (Item ID)"
+              pattern="s*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}s*"
+              title="O ID tem o formato 00000000-0000-0000-0000-000000000000"
+              autoComplete="off"
+              spellCheck={false}
+              required
+            />
+          </label>
+          <button className="button" disabled={busy !== null}>{busy === "link" ? "Vinculando…" : "Vincular"}</button>
+        </form>
+        <button type="button" className="text-button bank-link-help" onClick={onOpenHelp}>
+          <Icon name="help" size={15} /> Como achar o ID? Ver passo a passo em Ajuda e suporte
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section className="panel screen-list bank-connections" aria-busy={busy !== null}>
       <header className="panel-head">
@@ -120,6 +168,11 @@ export function BankConnectionsPanel({
           Conecte o seu banco pelo Meu Pluggy (grátis para uso pessoal) e as compras novas entram sozinhas, já na
           fatura certa do cartão.
         </p>
+      )}
+      {list.length === 0 && !loadFailed && onOpenConfig && (
+        <button type="button" className="text-button bank-link-help" onClick={onOpenConfig}>
+          <Icon name="bank" size={15} /> Configurar a Pluggy e vincular uma conexão
+        </button>
       )}
       {list.map((item) => (
         <div className="bank-connection" key={item.itemId}>
@@ -162,42 +215,6 @@ export function BankConnectionsPanel({
           </div>
         </div>
       ))}
-      <PluggyAppForm
-        connections={connections}
-        hasConnections={list.some(({ ownApp }) => ownApp)}
-        serverConnections={list.some(({ ownApp }) => !ownApp)}
-        showNotice={showNotice}
-      />
-      <form
-        className="bank-link"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const id = itemId.trim();
-          void run("link", async () => {
-            const { inserted } = await connections.register(id);
-            setItemId("");
-            return `Conexão vinculada. ${imported(inserted)}`;
-          });
-        }}
-      >
-        <label className="field full">
-          Vincular conexão do Meu Pluggy
-          <input
-            value={itemId}
-            onChange={(event) => setItemId(event.target.value)}
-            placeholder="Cole o ID da conexão (Item ID)"
-            pattern="\s*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\s*"
-            title="O ID tem o formato 00000000-0000-0000-0000-000000000000"
-            autoComplete="off"
-            spellCheck={false}
-            required
-          />
-        </label>
-        <button className="button" disabled={busy !== null}>{busy === "link" ? "Vinculando…" : "Vincular"}</button>
-      </form>
-      <button type="button" className="text-button bank-link-help" onClick={onOpenHelp}>
-        <Icon name="help" size={15} /> Como achar o ID? Ver passo a passo em Ajuda e suporte
-      </button>
       <button className="text-button bank-connect-widget" disabled={busy !== null} onClick={() => void connect()}>
         <Icon name="bank" size={15} /> {busy === "connect" ? "Abrindo…" : "Conectar direto pela Pluggy (plano pago)"}
       </button>

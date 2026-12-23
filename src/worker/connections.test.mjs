@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { canReachPluggy, staleConnections } from './connections.ts';
+
+/** Minimal stand-in for `from("pluggy_items").select().eq().order().limit()`. */
+function itemsDb(rows) {
+  return {
+    from(table) {
+      assert.equal(table, 'pluggy_items');
+      const q = { filters: [], order: null, limit: null };
+      const chain = {
+        select: () => chain,
+        eq: (column, value) => { q.filters.push([column, value]); return chain; },
+        order: (column, options) => { q.order = [column, options]; return chain; },
+        limit: (count) => { q.limit = count; return chain; },
+        then(resolve) {
+          let out = rows.filter((row) => q.filters.every(([column, value]) => row[column] === value));
+          const [column, { nullsFirst }] = q.order;
+          out = [...out].sort((a, b) => {
+            if (a[column] === b[column]) return 0;
+            if (a[column] == null) return nullsFirst ? -1 : 1;
+            if (b[column] == null) return nullsFirst ? 1 : -1;
+            return a[column].localeCompare(b[column]);
+          }).slice(0, q.limit);
+          return resolve({ data: out, error: null });
+        },
+      };
+      return chain;
+    },
+  };
+}
+
+const old = (id, at) => ({ item_id: id, user_id: 'u', own_app: false, last_synced_at: at });
+const fresh = (id, at) => ({ item_id: id, user_id: 'u', own_app: true, last_synced_at: at });
+const rows = [
+  old('old-inter', '2026-12-11T09:00:00Z'), old('old-mp', '2026-12-11T11:00:00Z'), old('old-nu', '2026-12-11T07:00:00Z'),
+  fresh('new-inter', '2026-12-23T01:00:00Z'), fresh('new-mp', '2026-12-23T02:00:00Z'), fresh('new-nu', null),
+];
+
+test('cron: with no server app, connections that can never be synced do not fill the window and starve the new ones', async () => {
+  const picked = await staleConnections(itemsDb(rows), false);
+  assert.deepEqual(picked.map((row) => row.item_id), ['new-nu', 'new-inter', 'new-mp'], 'oldest first, never synced first, and only own_app = true');
+  assert.ok(picked.every((row) => row.own_app === true));
+});
+
+test('cron: with the server app present the old connections still take their turn', async () => {
+  const picked = await staleConnections(itemsDb(rows), true);
+  assert.deepEqual(picked.map((row) => row.item_id), ['new-nu', 'old-nu', 'old-inter']);
+});
+
+test('disconnecting: Pluggy is only called when the Worker holds credentials for the connection', () => {
+  assert.equal(canReachPluggy(true, false), true, 'own application');
+  assert.equal(canReachPluggy(false, true), true, 'server application still configured');
+  assert.equal(canReachPluggy(false, false), false, 'server application gone: only the local row is removed');
+  assert.equal(canReachPluggy(true, true), true);
+});

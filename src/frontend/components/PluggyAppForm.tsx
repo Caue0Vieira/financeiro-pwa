@@ -103,10 +103,10 @@ export function PluggyAppForm({
       <div className="pluggy-app">
         <h3>Sua aplicação da Pluggy</h3>
         <p className="subtle">
-          {serverConnections
+          {serverConnections && status.serverApp
             ? "Cole o Client ID e o Client Secret da aplicação que as suas conexões já usam. Elas passam a usar as credenciais guardadas na sua conta, sem reconectar."
-            : <>O Meu Pluggy só aceita as contas do titular, então cada pessoa usa a própria aplicação. Crie a sua grátis em{" "}
-              <strong>dashboard.pluggy.ai</strong> e cole aqui o Client ID e o Client Secret. O segredo fica cifrado no servidor e
+            : <>O Meu Pluggy só aceita as contas do titular, então cada pessoa usa a própria aplicação. Crie a sua grátis no{" "}
+              <strong>Pluggy Passport</strong> (Acesso via API) ou em <strong>dashboard.pluggy.ai</strong> e cole aqui o Client ID e o Client Secret. O segredo fica cifrado no servidor e
               nunca volta para o aparelho.</>}
         </p>
         {form}

@@ -13,6 +13,12 @@ revoke all on all functions in schema public from public, anon;
 alter default privileges in schema public revoke all on tables from anon;
 alter default privileges in schema public revoke all on sequences from anon;
 alter default privileges in schema public revoke all on functions from public, anon;
+-- O EXECUTE padrão de PUBLIC em funções é global (não sai com "in schema"): revoga para o papel que roda as
+-- migrations, e dá ao service_role o que for criado daqui em diante.
+alter default privileges revoke execute on functions from public;
+alter default privileges in schema public grant all on tables to service_role;
+alter default privileges in schema public grant all on sequences to service_role;
+alter default privileges in schema public grant execute on functions to service_role;
 
 -- O revoke de PUBLIC acima também tirava o EXECUTE da conta comum: devolve só o que o app chama.
 do $$

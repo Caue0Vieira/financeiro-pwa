@@ -211,3 +211,16 @@ for (const legacy of [false, true]) test(`Pagar fatura, foto do Perfil e fluxos 
   assert.equal((await one("select public.consume_ai_quota($1,'2026-12-02',40) ok", [A])).ok, true);
   assert.ok((await one("select count(*)::int n from public.net_worth_snapshots where user_id=$1", [A])).n >= 1);
 });
+
+test('função e tabela criadas depois pelo mesmo papel nascem fechadas para anon e abertas ao service_role', async () => {
+  const db = await schema({ legacy: true });
+  await asAdmin(db);
+  await db.exec(`create function public.nova_funcao() returns int language sql as $$ select 1 $$;
+    create table public.nova_tabela(id int primary key);`);
+  const row = (await db.query(`select has_function_privilege('anon','public.nova_funcao()','execute') anon_fn,
+    has_function_privilege('authenticated','public.nova_funcao()','execute') auth_fn,
+    has_function_privilege('service_role','public.nova_funcao()','execute') svc_fn,
+    has_table_privilege('anon','public.nova_tabela','select') anon_tbl,
+    has_table_privilege('service_role','public.nova_tabela','select') svc_tbl`)).rows[0];
+  assert.deepEqual(row, { anon_fn: false, auth_fn: false, svc_fn: true, anon_tbl: false, svc_tbl: true });
+});

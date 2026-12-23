@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { forgetDevice, nixHistoryPrefix } from "./signOut.ts";
+import { endSession, forgetDevice, nixHistoryPrefix } from "./signOut.ts";
 
 function memoryStorage(entries) {
   const map = new Map(Object.entries(entries));
@@ -46,4 +46,20 @@ test("servidor que não responde não prende o sair", async () => {
 test("aparelho sem push nem localStorage: nada quebra", async () => {
   await forgetDevice({ storage: null, subscription: async () => null });
   await forgetDevice({ storage: { get length() { throw new Error("blocked"); } } });
+});
+
+test("servidor lento no sair: depois do limite, a sessão sai só do aparelho", async () => {
+  const calls = [];
+  const started = Date.now();
+  await endSession(() => new Promise(() => {}), async () => { calls.push("local"); }, 50);
+  assert.ok(Date.now() - started < 1000);
+  assert.deepEqual(calls, ["local"]);
+});
+
+test("sair com erro do servidor também sai do aparelho; sair normal não repete", async () => {
+  const calls = [];
+  await endSession(async () => ({ error: new Error("offline") }), async () => { calls.push("local erro"); });
+  await endSession(async () => { throw new TypeError("Failed to fetch"); }, async () => { calls.push("local exceção"); });
+  await endSession(async () => ({ error: null }), async () => { calls.push("não devia"); });
+  assert.deepEqual(calls, ["local erro", "local exceção"]);
 });

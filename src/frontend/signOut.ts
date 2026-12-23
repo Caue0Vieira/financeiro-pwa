@@ -37,6 +37,19 @@ export function forgetNixHistory(storage: Storage | null | undefined) {
   }
 }
 
+/**
+ * Ends the session on the server with a time limit; when it fails or takes too long, forgets the
+ * session on this device only (`local` makes no request), so the screen always signs out.
+ */
+export async function endSession(
+  remote: () => Promise<{ error: unknown } | void>,
+  local: () => Promise<unknown>,
+  timeoutMs = 5000,
+) {
+  const result = await within(remote().then((r) => (r && r.error ? "failed" : "ok"), () => "failed"), timeoutMs);
+  if (result !== "ok") await local().catch(() => undefined);
+}
+
 /** Never throws and never takes much longer than `timeoutMs`. */
 export async function forgetDevice({ storage, subscription, removeSubscription, timeoutMs = 3000 }: DeviceCleanup) {
   forgetNixHistory(storage);

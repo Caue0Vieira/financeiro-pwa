@@ -219,8 +219,8 @@ export default function Investments({ data, setModal, commands, onConnections }:
         )}
         {reconnect.length > 0 && (
           <p className="portfolio-note" role="status">
-            Para trazer seus investimentos sozinho, reconecte {reconnect.map(({ bank }) => bank).join(", ")} uma vez.{" "}
-            {onConnections && <button className="text-button" onClick={onConnections}>Reconectar</button>}
+            Para trazer seus investimentos sozinho, atualize {reconnect.map(({ bank }) => bank).join(", ")} no Pluggy Passport e toque em Sincronizar.{" "}
+            {onConnections && <button className="text-button" onClick={onConnections}>Abrir Open Finance</button>}
           </p>
         )}
         {data.investments.length === 0 ? (

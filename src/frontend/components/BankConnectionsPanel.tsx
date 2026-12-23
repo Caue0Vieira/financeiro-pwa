@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import type { BankConnection, BankConnections } from "../../contracts";
-import { useTheme } from "../theme/ThemeProvider";
 import { BankIcon } from "./BankIcon";
 import { Icon } from "./common";
 import { PanelSkeleton } from "./Skeleton";
@@ -41,7 +40,6 @@ export function BankConnectionsPanel({
   showNotice: (message: string, kind?: "success" | "error") => void;
   onOpenHelp: () => void;
 }) {
-  const { resolvedTheme } = useTheme();
   const [items, setItems] = useState<BankConnection[]>();
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
@@ -69,32 +67,6 @@ export function BankConnectionsPanel({
       showNotice(error instanceof Error ? error.message : "Não foi possível concluir.", "error");
     } finally {
       setBusy(null);
-    }
-  }
-
-  /** Opens Pluggy Connect; `itemId` reconnects an existing bank (e.g. after a password change). */
-  async function connect(itemId?: string) {
-    if (!connections) return;
-    setBusy(itemId ?? "connect");
-    try {
-      const [connectToken, { PluggyConnect }] = await Promise.all([
-        connections.connectToken(itemId),
-        import("pluggy-connect-sdk"),
-      ]);
-      await new PluggyConnect({
-        connectToken,
-        updateItem: itemId,
-        includeSandbox: import.meta.env.DEV,
-        language: "pt",
-        theme: resolvedTheme,
-        onSuccess: ({ item }) =>
-          run(item.id, async () => imported((await connections.register(item.id)).inserted)),
-        onError: ({ message }) => showNotice(message || "A conexão com o banco não foi concluída.", "error"),
-        onClose: () => setBusy((current) => (current === (itemId ?? "connect") ? null : current)),
-      }).init();
-    } catch (error) {
-      setBusy(null);
-      showNotice(error instanceof Error ? error.message : "Não foi possível abrir a conexão.", "error");
     }
   }
 
@@ -193,15 +165,13 @@ export function BankConnectionsPanel({
             <span className="transaction-info">
               <strong>{item.bank}</strong>
               <span>{needsAttention(item.status) ? "Precisa reconectar"
-                : item.investments === "reconnect" ? "Reconecte uma vez para trazer seus investimentos"
+                : item.investments === "reconnect" ? "Esta conexão ainda não traz os seus investimentos"
                 : syncedLabel(item.lastSyncedAt)}</span>
             </span>
           </div>
           <div className="bank-connection-actions">
             {(needsAttention(item.status) || item.investments === "reconnect") && (
-              <button className="text-button" disabled={busy !== null} onClick={() => void connect(item.itemId)}>
-                Reconectar
-              </button>
+              <span className="subtle">Atualize esta conexão no Pluggy Passport e toque em Sincronizar.</span>
             )}
             {confirmRemove === item.itemId ? (
               <>

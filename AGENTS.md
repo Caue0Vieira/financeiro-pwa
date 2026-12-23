@@ -8,7 +8,7 @@ Aplicativo pessoal para acompanhar receitas, despesas, faturas, investimentos e 
 - A hospedagem é Cloudflare Workers. O Worker se chama `financeiro-pwa` e sua configuração fica em [`cloudflare.config.ts`](cloudflare.config.ts).
 - Quando o usuário pedir o link do app rodando, use a URL de produção acima. Se o endereço mudar, confira **Domains & Routes** no painel do Worker e atualize este arquivo.
 - O [`README.md`](README.md) descreve o fluxo de publicação. Para conferir o site que já está no ar, acesse a URL de produção.
-- O deploy é feito pela máquina local: depois do push, rode `npm run build` e `npx cf deploy` (o login da Cloudflare já está feito). O workflow do GitHub ([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)) falha porque o repositório não tem os segredos; não dependa dele.
+- A publicação é automática: o merge na `master` dispara o workflow Deploy do GitHub ([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)), que roda `npm test`, `npm run build` e `npx cf deploy` com os segredos do repositório. Acompanhe a execução na aba Actions. Não publique da máquina local: a CLI da Cloudflare pode estar logada em outra conta.
 
 ## Desenvolvimento
 
@@ -27,5 +27,5 @@ Aplicativo pessoal para acompanhar receitas, despesas, faturas, investimentos e 
 
 ## Git
 
-- Commit e push estão liberados após cada alteração, direto na branch principal (`master`), sem abrir PR.
+- Não commite direto na `master`. Trabalhe em uma branch própria (nos agentes, com o prefixo do trilho, como `dev4/`), abra um PR e peça revisão. O merge na `master` publica em produção pelo GitHub Actions: só faça com o ok do Cauê.
 - Inclua no commit somente os arquivos da alteração feita; não misture outras mudanças pendentes do working tree.

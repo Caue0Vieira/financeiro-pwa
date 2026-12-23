@@ -80,7 +80,7 @@ export function InvitePanel({ account, showNotice }: { account: AccountAdmin; sh
 }
 
 /** Perfil → Segurança → Excluir conta: asks for the password and a typed confirmation. */
-export function DeleteAccount({ account, showNotice }: { account: AccountAdmin; showNotice: Notice }) {
+export function DeleteAccount({ account }: { account: AccountAdmin }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

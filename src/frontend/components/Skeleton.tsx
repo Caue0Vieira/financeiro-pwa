@@ -4,7 +4,7 @@ import { Brand } from "./common";
 type BoneProps = { w?: number | string; h?: number | string; r?: number | string; className?: string };
 
 /** One shimmering placeholder block. Sizes accept numbers (px) or any CSS length. */
-export function Bone({ w = "100%", h = 14, r = 8, className }: BoneProps) {
+function Bone({ w = "100%", h = 14, r = 8, className }: BoneProps) {
   const style = { width: w, height: h, borderRadius: r } as CSSProperties;
   return <span className={className ? `bone ${className}` : "bone"} style={style} aria-hidden="true" />;
 }

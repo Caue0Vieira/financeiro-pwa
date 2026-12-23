@@ -3,7 +3,7 @@
  * (JPEG), plus a 320 px thumbnail for the entry screen. PDFs go as they are.
  */
 
-export const receiptLimits = { bytes: 5 * 1024 * 1024, original: 25 * 1024 * 1024, edge: 1600, thumb: 320 };
+const receiptLimits = { bytes: 5 * 1024 * 1024, original: 25 * 1024 * 1024, edge: 1600, thumb: 320 };
 
 /** Size that fits `max` on the longest side, never enlarging. */
 export function fitSize(width: number, height: number, max: number) {

@@ -7,7 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  */
 
 /** Nix answers per user per day (São Paulo date). Workers AI's free allowance is shared by all. */
-export const nixDailyLimit = 40;
+const nixDailyLimit = 40;
 
 /** ADMIN_EMAILS: comma or space separated e-mails allowed to invite people. */
 export function isAdmin(email: string | undefined, adminEmails: string | undefined) {
@@ -81,6 +81,16 @@ export async function deleteAccountData(db: SupabaseClient, userId: string) {
   if (avatar) await db.storage.from("avatars").remove([avatar]);
   const { error } = await db.auth.admin.deleteUser(userId);
   if (error) throw error;
+}
+
+/** Whether the Nix may answer now: the quota is checked, and an unreadable quota closes the chat (no unlimited use). */
+export async function nixQuota(db: SupabaseClient, userId: string, day: string, limit = nixDailyLimit) {
+  try {
+    return (await consumeNixQuota(db, userId, day, limit)) ? "ok" as const : "exceeded" as const;
+  } catch (error) {
+    console.error("nix quota", error instanceof Error ? error.message : error);
+    return "unavailable" as const;
+  }
 }
 
 /** Counts one Nix request; false when the user already used today's quota. */

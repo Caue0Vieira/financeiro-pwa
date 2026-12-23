@@ -1,4 +1,4 @@
-import { dateInMonth, invoiceMonthOf, shiftMonth } from "../date.ts";
+import { dateInMonth, dayInSaoPaulo, invoiceMonthOf, shiftMonth } from "../date.ts";
 
 /** Pure mapping of Pluggy accounts and transactions to app rows. No I/O, so it is unit tested. */
 
@@ -46,16 +46,9 @@ export type TransactionRow = {
   invoice_month: string | null;
 };
 
-const saoPaulo = new Intl.DateTimeFormat("sv-SE", {
-  timeZone: "America/Sao_Paulo",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-});
-
 /** Pluggy dates are UTC instants; the app keeps the calendar day in Brazil. */
 export function saoPauloDate(iso: string) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : saoPaulo.format(new Date(iso));
+  return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : dayInSaoPaulo(iso);
 }
 
 /**

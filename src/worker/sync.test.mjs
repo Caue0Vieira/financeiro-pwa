@@ -5,7 +5,7 @@ import { test } from 'node:test';
 // sync.ts reaches the merchant icons (src/frontend/merchants.ts); outside Vite they load as their path.
 register('data:text/javascript,' + encodeURIComponent(`
   export async function load(url, context, next) {
-    if (/\\.(svg|png|webp)$/.test(url)) return { format: 'module', source: 'export default ' + JSON.stringify(url), shortCircuit: true };
+    if (/\\.(svg|png|webp)(\\?.*)?$/.test(url)) return { format: 'module', source: 'export default ' + JSON.stringify(url), shortCircuit: true };
     return next(url, context);
   }`));
 const { deleteTransactions, skipAlreadyThere, SyncError, syncItem, updateTransactions } = await import('./sync.ts');

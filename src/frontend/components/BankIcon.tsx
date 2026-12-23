@@ -1,16 +1,16 @@
-import bb from "../assets/banks/bb.png";
-import bradesco from "../assets/banks/bradesco.png";
-import btg from "../assets/banks/btg.png";
-import c6 from "../assets/banks/c6.png";
-import caixa from "../assets/banks/caixa.png";
-import inter from "../assets/banks/inter.png";
-import itau from "../assets/banks/itau.png";
-import mercadoPago from "../assets/banks/mercado-pago.png";
-import neon from "../assets/banks/neon.png";
-import nubank from "../assets/banks/nubank.png";
-import santander from "../assets/banks/santander.png";
-import sicoob from "../assets/banks/sicoob.png";
-import sicredi from "../assets/banks/sicredi.png";
+import bb from "../assets/banks/bb.png?no-inline";
+import bradesco from "../assets/banks/bradesco.png?no-inline";
+import btg from "../assets/banks/btg.png?no-inline";
+import c6 from "../assets/banks/c6.png?no-inline";
+import caixa from "../assets/banks/caixa.png?no-inline";
+import inter from "../assets/banks/inter.png?no-inline";
+import itau from "../assets/banks/itau.png?no-inline";
+import mercadoPago from "../assets/banks/mercado-pago.png?no-inline";
+import neon from "../assets/banks/neon.png?no-inline";
+import nubank from "../assets/banks/nubank.png?no-inline";
+import santander from "../assets/banks/santander.png?no-inline";
+import sicoob from "../assets/banks/sicoob.png?no-inline";
+import sicredi from "../assets/banks/sicredi.png?no-inline";
 import { Icon } from "./common";
 
 /**

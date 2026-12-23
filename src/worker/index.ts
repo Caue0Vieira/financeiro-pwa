@@ -14,7 +14,7 @@ import { summaryFrom } from "../summary";
 import { shiftMonth } from "../date";
 import { knownPushService } from "../notices";
 import { sendPush, type VapidKeys } from "./webpush";
-import { AccountError, consumeNixQuota, deleteAccountData, inviteLink, isAdmin, normalEmail, passwordMatches } from "./account";
+import { AccountError, deleteAccountData, inviteLink, isAdmin, normalEmail, nixQuota, passwordMatches } from "./account";
 
 /**
  * Server side of the Pluggy (Open Finance) integration. Runs only for /api/* (see
@@ -137,15 +137,6 @@ async function ownedItem({ db }: Services, userId: string, itemId: unknown) {
 }
 
 const body = async (request: Request) => (await request.json().catch(() => ({}))) as Record<string, unknown>;
-
-async function connectToken(services: Services, request: Request) {
-  const userId = await signedInUser(services, request);
-  const { itemId } = await body(request);
-  const pluggy = itemId !== undefined
-    ? await appFor(services, userId, (await ownedItem(services, userId, itemId)).own)
-    : (await newConnectionApp(services, userId)).pluggy;
-  return json({ connectToken: await pluggy.connectToken(userId, itemId as string | undefined) });
-}
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -734,12 +725,12 @@ async function chat(env: Env, request: Request) {
     });
     const userId = await signedInUser({ db: auth }, request);
     const input = await readChatInput(request);
-    // Fails open: a missing migration or a database hiccup must not silence the Nix.
-    const allowed = await consumeNixQuota(auth, userId, saoPauloClock(new Date()).date).catch((error) => {
-      console.error("nix quota", error instanceof Error ? error.message : error);
-      return true;
-    });
-    if (!allowed) {
+    // Fails closed: without a readable quota one account could spend everyone's Workers AI allowance.
+    const quota = await nixQuota(auth, userId, saoPauloClock(new Date()).date);
+    if (quota === "unavailable") {
+      return json({ error: "Não deu para conferir as perguntas do Nix de hoje. Tente de novo em alguns minutos; a simulação continua funcionando." }, 503);
+    }
+    if (quota === "exceeded") {
       return json({ error: "Você já usou as perguntas do Nix de hoje. Volte amanhã; a simulação continua funcionando." }, 429);
     }
     return await answer(env.AI, input, {
@@ -800,7 +791,6 @@ export default {
         if (request.method === "DELETE") return await removeApp(services, request);
       }
       if (request.method === "POST" && pathname === "/api/pluggy/app/webhook-token") return await newWebhookUrl(services, request);
-      if (request.method === "POST" && pathname === "/api/pluggy/connect-token") return await connectToken(services, request);
       if (request.method === "POST" && pathname === "/api/pluggy/items") return await registerItem(services, request, context);
       if (request.method === "POST" && itemSyncRoute) return await syncOne(services, request, context, decodeURIComponent(itemSyncRoute[1]));
       if (request.method === "POST" && pathname === "/api/pluggy/sync") return await syncStalest(services, request, context);

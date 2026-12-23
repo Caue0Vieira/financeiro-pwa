@@ -199,7 +199,7 @@ export default function Profile({
                   </button>
                 </div>
               </form>
-              {commands.account && !preview && <DeleteAccount account={commands.account} showNotice={showNotice} />}
+              {commands.account && !preview && <DeleteAccount account={commands.account} />}
             </ProfileSection>
             {commands.account && !preview && (
               <ProfileSection title="Convidar pessoas" icon="user">

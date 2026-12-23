@@ -308,7 +308,6 @@
 .target-main > button strong { overflow-wrap: anywhere; }
 .target-main > span { font-size: .77rem; color: var(--muted); }
 .target-progress { display: flex; align-items: center; gap: 9px; margin-top: 6px; color: var(--muted); font-size: .74rem; font-variant-numeric: tabular-nums; }
-.target-add { width: 43px; padding: 0; margin-right: -3px; }
 
 .portfolio-overview { max-width: 850px; margin-bottom: 16px; background: linear-gradient(var(--accent-soft), var(--surface)); }
 .portfolio-chart { margin: 8px 0 11px; }
@@ -431,8 +430,8 @@
   font-size: .83rem !important;
 }
 .profile-menu { padding-block: 2px; }
-.profile-section + .profile-section, .profile-link, .profile-link + .profile-section { border-top: 1px solid var(--line); }
-.profile-section > summary, .profile-link {
+.profile-section + .profile-section { border-top: 1px solid var(--line); }
+.profile-section > summary {
   width: 100%;
   list-style: none;
   cursor: pointer;
@@ -447,7 +446,7 @@
   font-size: .91rem;
 }
 .profile-section > summary::-webkit-details-marker { display: none; }
-.profile-section > summary > svg, .profile-link > svg { color: var(--muted); }
+.profile-section > summary > svg { color: var(--muted); }
 .profile-section[open] > summary > svg:last-child { transform: rotate(90deg); }
 .profile-section-body { padding: 5px 4px 15px; }
 .button.profile-signout { margin: 0; width: 100%; color: var(--accent); background: var(--accent-soft); }
@@ -616,7 +615,6 @@
 .summary-entry > summary:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 10px; }
 
 /* ——— Previsão de saldo (painel) ——— */
-.nowrap { white-space: nowrap; }
 
 /* ——— Assinaturas detectadas ——— */
 .subscription-totals { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; margin-bottom: 16px; }

@@ -1,6 +1,6 @@
 const tickerPattern = /\b[A-Z]{4}\d{1,2}\b/gi;
 
-export function requestedTickers(question: string, recentQuestion?: string) {
+function requestedTickers(question: string, recentQuestion?: string) {
   const current = question.match(tickerPattern) ?? [];
   const followUp = recentQuestion && /^(?:e|por que|pq|quanto|qual)\b/i.test(question.trim());
   return [...new Set((current.length ? current : followUp ? recentQuestion.match(tickerPattern) ?? [] : [])
@@ -62,7 +62,7 @@ async function brapi(path: string, query: Record<string, string>, token: string 
   return await response.json() as Record<string, unknown>;
 }
 
-export async function marketFacts(tickers: readonly string[], token?: string, fetcher = fetch, detailed = false) {
+async function marketFacts(tickers: readonly string[], token?: string, fetcher = fetch, detailed = false) {
   return Promise.all(tickers.map(async (symbol) => {
     const key = symbol + ":" + detailed + ":" + Boolean(token);
     const cached = marketCache.get(key);

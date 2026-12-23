@@ -76,11 +76,6 @@ export function pluggyClient(clientId: string, clientSecret: string) {
       call<{ id: string }>("/webhooks", { method: "POST", body: JSON.stringify({ url, event: "all", headers }) })
         .then(({ id }) => id),
     deleteWebhook: (webhookId: string) => call<unknown>(`/webhooks/${encodeURIComponent(webhookId)}`, { method: "DELETE" }),
-    connectToken: (clientUserId: string, itemId?: string) =>
-      call<{ accessToken: string }>("/connect_token", {
-        method: "POST",
-        body: JSON.stringify({ ...(itemId && { itemId }), options: { clientUserId, avoidDuplicates: true } }),
-      }).then(({ accessToken }) => accessToken),
     item: (itemId: string) => call<PluggyItem>(`/items/${encodeURIComponent(itemId)}`),
     /** Asks Pluggy to fetch fresh data from the bank; new transactions arrive by webhook. */
     refreshItem: (itemId: string) => call<PluggyItem>(`/items/${encodeURIComponent(itemId)}`, { method: "PATCH", body: "{}" }),

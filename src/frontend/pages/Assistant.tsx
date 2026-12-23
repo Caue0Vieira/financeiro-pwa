@@ -16,9 +16,10 @@ import {
 import { describeSimulation, forecastSubscription, simulatePurchase, type PurchaseSimulation } from "../purchase";
 import { allocationRequest, assistantFacts, assistantMonth, assistantTopic, contributionAllocation, contributionForecast, contributionRequest, fixedIncomeComparison, goalChangeRequest, investmentMovementRequest, movementLabel, normalizeRequest, plannedAllocation, portfolioMovementSummary, portfolioStress, riskLabel } from "../assistantContext";
 import type { FinanceCommands } from "../types";
+import { nixHistoryPrefix } from "../signOut";
 import "./assistant.css";
 
-const legacyStorageKey = "financeiro-assistente";
+const legacyStorageKey = nixHistoryPrefix;
 const keptMessages = 30;
 const sentHistory = 4;
 const proposalLifetime = 15 * 60_000;

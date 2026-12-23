@@ -8,6 +8,7 @@ import { AppSkeleton, SessionLock } from './frontend/components/Skeleton';
 import Login, { SetPassword } from './frontend/pages/Login';
 import Welcome from './frontend/pages/Welcome';
 import { lazyScreen } from './frontend/screen';
+import { forgetDevice } from './frontend/signOut';
 import type { FinanceCommands } from './frontend/types';
 
 const ImportView = lazyScreen(() => import('./frontend/pages/ImportView').then((module) => module.default));
@@ -92,6 +93,13 @@ export default function App() {
 
   async function signOut() {
     if (!service) return;
+    // Before the session goes: the push row can only be deleted while signed in (RLS).
+    await forgetDevice({
+      storage: globalThis.localStorage,
+      subscription: demo ? undefined : async () =>
+        (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription(),
+      removeSubscription: demo ? undefined : service.push?.remove,
+    });
     await service.signOut();
     if (demo) setDemo(null);
     else setSession(null);

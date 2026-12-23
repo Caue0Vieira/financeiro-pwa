@@ -115,12 +115,12 @@ export default function Profile({
             )}
           </button>
           <div className="profile-shortcuts">
-            <button className="profile-shortcut-tile" onClick={() => navigate("cards")}>
+            <button className="profile-shortcut-tile" data-opens="cards" onClick={() => navigate("cards")}>
               <Icon name="bank" size={19} />
               <span>Bancos</span>
               <Icon name="chevronRight" size={15} />
             </button>
-            <button className="profile-shortcut-tile" onClick={() => navigate("import")}>
+            <button className="profile-shortcut-tile" data-opens="import" onClick={() => navigate("import")}>
               <Icon name="upload" size={19} />
               <span>Importar</span>
               <Icon name="chevronRight" size={15} />

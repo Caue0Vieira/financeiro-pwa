@@ -61,17 +61,8 @@ const toastVisibleMs = 1500;
 /** Pages of the phone tab bar, in order, for swiping between them. */
 const swipeTabs: Page[] = ["home", "analytics", "goals", "profile"];
 const toastExitMs = 180;
-/** Screens opened by a card of another one that grows into them (`data-opens` marks the card). */
-const grownFrom: Partial<Record<Page, Page>> = { networth: "home" };
-/** How to go from one screen to the other; the pairs left out just switch. */
-function changeBetween(from: Page, to: Page): Change | undefined {
-  if (from === to || prefersReducedMotion()) return undefined;
-  if (grownFrom[to] === from) return { from, to, kind: "grow", direction: 1 };
-  if (grownFrom[from] === to) return { from, to, kind: "grow", direction: -1 };
-  const place = (page: Page) => swipeTabs.indexOf(grownFrom[page] ?? page);
-  if (place(from) < 0 || place(to) < 0) return undefined;
-  return { from, to, kind: "push", direction: place(to) > place(from) ? 1 : -1 };
-}
+/** Where a screen was opened from, to shrink back into it on leaving. */
+type Origin = { from: Page; opener?: number; scroll: number };
 /** Screens a link can open (`/?abrir=commitments`): push notifications and the manifest shortcuts. */
 const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "networth", "connections", "assistant", "profile", "subscriptions"];
 export function pageFromLink(href: string): Page | undefined {
@@ -114,9 +105,38 @@ export default function FinanceApp({
   useSpotlight(shell);
   useEntrance(shell);
   const screens = useScreenChange(page, focusHeading);
-  /** Where the screen with the card was scrolled to, to shrink back into it. */
-  const cardScroll = useRef(0);
-  const scrollOf = (change: Change) => (change.kind === "grow" && change.direction === -1 ? cardScroll.current : 0);
+  const origins = useRef<Partial<Record<Page, Origin>>>({});
+  /** The `data-opens` element of the tap being handled. */
+  const tapped = useRef<{ page: string; index: number }>(undefined);
+  function rememberTap(target: EventTarget) {
+    const opener = (target as Element).closest<HTMLElement>("[data-opens]");
+    const name = opener?.dataset.opens;
+    const siblings = opener?.closest(".screen")?.querySelectorAll(`[data-opens="${name}"]`);
+    tapped.current = opener && name && siblings ? { page: name, index: [...siblings].indexOf(opener) } : undefined;
+    window.setTimeout(() => { tapped.current = undefined; });
+  }
+  /**
+   * How to go from one screen to the other. Tabs slide in the order of the tab bar; a screen opened by a
+   * card grows from it and shrinks back; the chat does so from the Nix bubble; the others slide, forward
+   * when opened and backward on leaving.
+   */
+  function changeBetween(from: Page, to: Page, back: boolean): Change | undefined {
+    if (from === to || prefersReducedMotion()) return undefined;
+    const [start, end] = [swipeTabs.indexOf(from), swipeTabs.indexOf(to)];
+    if (start >= 0 && end >= 0) return { from, to, kind: "push", direction: end > start ? 1 : -1 };
+    const origin = origins.current[from];
+    const returning = origin?.from === to && (back || to === "home");
+    if (returning && origin.opener !== undefined) return { from, to, kind: "grow", direction: -1, opener: origin.opener };
+    if (from === "assistant") return { from, to, kind: "grow", direction: -1 };
+    if (!back && tapped.current?.page === to) return { from, to, kind: "grow", direction: 1, opener: tapped.current.index };
+    if (to === "assistant") return { from, to, kind: "grow", direction: 1 };
+    return { from, to, kind: "push", direction: back || to === "home" ? -1 : 1 };
+  }
+  /** Shrinking back needs the screen where it was; the others open at the top. */
+  const scrollOf = (change: Change) => {
+    const origin = origins.current[change.from];
+    return change.kind === "grow" && change.direction === -1 && origin?.from === change.to ? origin.scroll : 0;
+  };
   const pullIndicator = useRef<HTMLDivElement>(null);
   const swipeIndicator = useRef<HTMLDivElement>(null);
   // Swiping sideways walks the tab bar on its pages and goes back everywhere else.
@@ -137,7 +157,7 @@ export default function FinanceApp({
     },
     onHold: (direction) => {
       const target = swipeTarget(direction);
-      const change = target && changeBetween(page, target === "back" ? trail.current.at(-1) ?? "home" : target);
+      const change = target && changeBetween(page, target === "back" ? trail.current.at(-1) ?? "home" : target, target === "back");
       if (!change) return false;
       screens.hold(change, scrollOf(change));
       return true;
@@ -188,9 +208,9 @@ export default function FinanceApp({
     if (!screens.active() && focusHeading()) window.scrollTo({ top: 0, behavior: "instant" });
   }
 
-  function changeTo(next: Page) {
-    const change = changeBetween(page, next);
-    if (change?.kind === "grow" && change.direction === 1) cardScroll.current = window.scrollY;
+  function changeTo(next: Page, back = false) {
+    const change = changeBetween(page, next, back);
+    if (!back && next !== "home") origins.current[next] = { from: page, opener: change?.direction === 1 ? change.opener : undefined, scroll: window.scrollY };
     screens.start(change, change ? scrollOf(change) : 0);
     setPage(next);
   }
@@ -225,7 +245,7 @@ export default function FinanceApp({
   function goBack() {
     moveFocus.current = true;
     setNotice(undefined);
-    changeTo(trail.current.pop() ?? "home");
+    changeTo(trail.current.pop() ?? "home", true);
   }
 
   function openEditor(next: EditModal) {
@@ -384,7 +404,7 @@ export default function FinanceApp({
   return (
     <MotionConfig reducedMotion="user">
       <LazyMotion features={motionFeatures}>
-      <div className="app-shell" data-page={page} ref={shell}>
+      <div className="app-shell" data-page={page} ref={shell} onClickCapture={(event) => rememberTap(event.target)}>
         <a className="skip-link" href="#conteudo">
           Ir para o conteúdo
         </a>

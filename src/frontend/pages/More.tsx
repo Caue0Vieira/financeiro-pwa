@@ -28,6 +28,7 @@ export default function More({
             <button
               className="more-shortcut"
               key={id}
+              data-opens={id}
               type="button"
               aria-label={label}
               aria-describedby={`more-${id}-detail`}
@@ -45,7 +46,7 @@ export default function More({
       </nav>
       <nav className="more-account" aria-label="Conta e arquivos">
         {account.map(({ id, label, icon }) => (
-          <button key={id} type="button" onClick={() => navigate(id)}>
+          <button key={id} data-opens={id} type="button" onClick={() => navigate(id)}>
             <Icon name={icon} size={18} />
             <span>{label}</span>
             <Icon name="chevronRight" size={16} />

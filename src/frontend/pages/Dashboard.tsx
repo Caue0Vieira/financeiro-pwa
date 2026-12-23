@@ -40,11 +40,11 @@ export default function Dashboard({
   const greeting = hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite";
   const editEntry = (item: DashboardData["recent"][number]) => openEditor({ type: "entry", item });
   // New entries go through the "Novo" button (tab bar / top bar); these are shortcuts to screens.
-  const actions: { icon: IconName; label: string; action: () => void }[] = [
-    { icon: "chart", label: "Investir", action: () => navigate("investments") },
-    { icon: "receipt", label: "Contas", action: () => navigate("commitments") },
-    { icon: "bank", label: "Bancos", action: () => navigate("cards") },
-    { icon: "more", label: "Mais", action: () => navigate("more") },
+  const actions: { icon: IconName; label: string; page: Page }[] = [
+    { icon: "chart", label: "Investir", page: "investments" },
+    { icon: "receipt", label: "Contas", page: "commitments" },
+    { icon: "bank", label: "Bancos", page: "cards" },
+    { icon: "more", label: "Mais", page: "more" },
   ];
   const confirmedBalance = data.received - data.expenses;
   const balanceText = balanceVisible ? money(data.projectedSurplus) : "••••••";
@@ -98,9 +98,9 @@ export default function Dashboard({
             <HomeCardArt data={data} />
           </section>
           <div className="home-quick-actions" aria-label="Ações rápidas">
-            {actions.map(({ icon, label, action }) => (
-              <button key={label} onClick={action}>
-                <span>
+            {actions.map(({ icon, label, page }) => (
+              <button key={label} data-opens={page} onClick={() => navigate(page)}>
+                <span data-grows="">
                   <Icon name={icon} size={22} />
                 </span>
                 {label}

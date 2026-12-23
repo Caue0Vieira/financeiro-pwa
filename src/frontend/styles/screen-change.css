@@ -1,7 +1,7 @@
 /* Animated change between screens (motion/screens.ts moves the layers). */
 .screens { position: relative; }
 .screens[data-moving] { isolation: isolate; overflow-x: clip; }
-.screens[data-moving] > .screen { position: relative; width: 100%; left: 0; will-change: transform, opacity; }
+.screens[data-moving] > .screen { position: relative; width: 100%; left: 0; }
 /* The glass that grows from the card, over the screen being left and under the one arriving. */
 .screen-surface { display: none; }
 .screens[data-moving] > .screen-surface:not(:empty) {
@@ -12,4 +12,3 @@
   pointer-events: none;
   background: linear-gradient(var(--mat-regular), var(--mat-regular)), var(--bg-raised);
 }
-.screens[data-moving] > .screen[data-page="networth"] { z-index: 2; }

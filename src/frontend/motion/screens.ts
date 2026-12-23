@@ -5,11 +5,18 @@ import type { Page } from "../types";
  * Animated change between two screens. While it runs both are on the page, each in its own `.screen`
  * layer: the current one in the flow and the other laid over it.
  * - "push": the new screen comes from the side and pushes the current one out (Smooth UI, Motion Switch "page").
- * - "grow": the card marked with `data-opens` grows into the screen and shrinks back on leaving
+ * - "grow": what was tapped (a card, shortcut or row marked with `data-opens`) grows into the screen and shrinks back on leaving
  *   (Cult UI, Expandable Screen).
  * A finger and the release use the same `paint`, so the screens follow the drag and settle from there.
  */
-export type Change = { from: Page; to: Page; kind: "push" | "grow"; direction: 1 | -1 };
+export type Change = {
+  from: Page;
+  to: Page;
+  kind: "push" | "grow";
+  direction: 1 | -1;
+  /** Which of the `data-opens` elements for that screen it grows from; without it, the Nix bubble. */
+  opener?: number;
+};
 type Move = Change & {
   progress: number;
   goal: 0 | 1;
@@ -20,7 +27,7 @@ type Move = Change & {
   settling: boolean;
   velocity: number;
   frame: number;
-  card?: { top: number; left: number; right: number; bottom: number; ghost: HTMLElement };
+  card?: { top: number; left: number; right: number; bottom: number; radius: number; ghost: HTMLElement };
 };
 
 const growMs = 300;
@@ -31,6 +38,27 @@ const mix = (from: number, to: number, at: number) => from + (to - from) * at;
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 const easeInOut = (at: number) => (at < 0.5 ? 2 * at * at : 1 - (2 - 2 * at) ** 2 / 2);
 export const prefersReducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** What the copy of the card needs to look the same away from the styles of its screen. */
+const copiedStyles = [
+  "display", "position", "inset", "box-sizing", "width", "height", "margin", "padding", "gap", "flex", "flex-direction",
+  "grid-template-columns", "grid-template-rows", "grid-area", "align-items", "align-content", "align-self",
+  "justify-items", "justify-content", "justify-self", "place-items", "color", "background", "border", "border-radius",
+  "box-shadow", "font", "letter-spacing", "text-align", "white-space", "overflow", "opacity", "transform",
+  "fill", "stroke", "stroke-width",
+];
+
+function copyOf(element: HTMLElement) {
+  const copy = element.cloneNode(true) as HTMLElement;
+  const originals = [element, ...element.querySelectorAll<HTMLElement | SVGElement>("*")];
+  const copies = [copy, ...copy.querySelectorAll<HTMLElement | SVGElement>("*")];
+  // A long card (a list) fades too fast for the details to matter: only its first pieces are copied.
+  originals.slice(0, 60).forEach((original, index) => {
+    const style = getComputedStyle(original);
+    for (const name of copiedStyles) copies[index].style.setProperty(name, style.getPropertyValue(name));
+  });
+  return copy;
+}
 
 /** Position of a spring released at `from` towards `to`, `time` seconds later. */
 export function springAt(time: number, from: number, to: number, velocity: number) {
@@ -57,6 +85,9 @@ export function useScreenChange(page: Page, onSettled: () => void) {
     const from = layer(current.from);
     const to = layer(current.to);
     if (!from || !to) return;
+    // The screen on top stays put even if the other one scrolls itself (the chat goes to its last message).
+    const over = current.held ? "to" : "from";
+    (over === "to" ? to : from).style.top = `${window.scrollY - current.scroll[over]}px`;
     const { card } = current;
     if (!card) {
       from.style.transform = `translateX(${-current.direction * progress * 100}%)`;
@@ -72,7 +103,7 @@ export function useScreenChange(page: Page, onSettled: () => void) {
     const bottom = mix(card.bottom, window.innerHeight, grown);
     const left = mix(card.left, box.left, grown);
     const right = mix(card.right, box.right, grown);
-    const radius = mix(24, 0, grown);
+    const radius = mix(card.radius, 0, grown);
     const own = detail.getBoundingClientRect();
     detail.style.clipPath =
       `inset(${top - own.top}px ${own.right - right}px ${own.bottom - bottom}px ${left - own.left}px round ${radius}px)`;
@@ -100,20 +131,36 @@ export function useScreenChange(page: Page, onSettled: () => void) {
     out.style.top = `${window.scrollY - current.scroll[over]}px`;
     out.style.minHeight = flow.style.minHeight = "100dvh";
     if (current.kind === "grow" && !current.card) findCard(current);
+    // Only while sliding: a transformed layer would drag along the fixed bar of the chat.
+    flow.style.willChange = out.style.willChange = current.card ? "opacity" : "transform, opacity";
     paint(current, current.progress);
   }
 
   function findCard(current: Move) {
     const [detail, list] = current.direction > 0 ? [current.to, current.from] : [current.from, current.to];
-    const element = layer(list)?.querySelector<HTMLElement>(`[data-opens="${detail}"]`);
+    const opener = current.opener === undefined
+      ? document.querySelector<HTMLElement>(".assistant-bubble")
+      : layer(list)?.querySelectorAll<HTMLElement>(`[data-opens="${detail}"]`)[current.opener];
+    const element = opener?.querySelector<HTMLElement>("[data-grows]") ?? opener;
     const box = element?.getBoundingClientRect();
-    // No card to come from (hidden, or its value is gone): the screens slide instead.
-    if (!element || !box?.width || !surface.current) return void (current.kind = "push");
-    const ghost = element.cloneNode(true) as HTMLElement;
-    ghost.style.cssText =
-      `position:absolute;margin:0;top:${box.top}px;left:${box.left}px;width:${box.width}px;height:${box.height}px`;
+    // Nothing to come from (closed section, or gone since then): the screens slide instead.
+    if (!element || !box?.width || box.bottom < 0 || box.top > window.innerHeight || !surface.current) {
+      current.kind = "push";
+      return;
+    }
+    const ghost = copyOf(element);
+    Object.assign(ghost.style, {
+      position: "absolute", inset: "auto", margin: "0", visibility: "visible",
+      top: `${box.top}px`, left: `${box.left}px`, width: `${box.width}px`, height: `${box.height}px`,
+    });
     surface.current.replaceChildren(ghost);
-    current.card = { top: box.top, left: box.left, right: box.right, bottom: box.bottom, ghost };
+    const corner = getComputedStyle(element).borderTopLeftRadius;
+    const radius = corner.endsWith("%") ? (parseFloat(corner) / 100) * box.width : parseFloat(corner);
+    current.card = {
+      top: box.top, left: box.left, right: box.right, bottom: box.bottom, ghost,
+      radius: Math.min(radius || 0, box.width / 2, box.height / 2),
+    };
+    layer(detail)!.style.zIndex = "2";
   }
 
   function clear(current: Move) {

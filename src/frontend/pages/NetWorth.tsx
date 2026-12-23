@@ -65,7 +65,7 @@ export default function NetWorth({ data, navigate }: { data: Dashboard; navigate
       <section className="panel screen-list networth-parts">
         <header className="panel-head"><h2>De onde vem</h2></header>
         {parts.map(({ icon, label, detail, value, before, page }) => (
-          <button className="transaction portfolio-row" key={label} onClick={() => navigate(page)}>
+          <button className="transaction portfolio-row" key={label} data-opens={page} onClick={() => navigate(page)}>
             <span className="transaction-icon"><Icon name={icon} /></span>
             <span className="transaction-info"><strong>{label}</strong><span>{detail}</span></span>
             <span className="portfolio-value">

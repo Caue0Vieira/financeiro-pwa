@@ -83,6 +83,16 @@ export async function deleteAccountData(db: SupabaseClient, userId: string) {
   if (error) throw error;
 }
 
+/** Whether the Nix may answer now: the quota is checked, and an unreadable quota closes the chat (no unlimited use). */
+export async function nixQuota(db: SupabaseClient, userId: string, day: string, limit = nixDailyLimit) {
+  try {
+    return (await consumeNixQuota(db, userId, day, limit)) ? "ok" as const : "exceeded" as const;
+  } catch (error) {
+    console.error("nix quota", error instanceof Error ? error.message : error);
+    return "unavailable" as const;
+  }
+}
+
 /** Counts one Nix request; false when the user already used today's quota. */
 export async function consumeNixQuota(db: SupabaseClient, userId: string, day: string, limit = nixDailyLimit) {
   const { data, error } = await db.rpc("consume_ai_quota", { p_user: userId, p_day: day, p_limit: limit });

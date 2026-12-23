@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { consumeNixQuota, inviteLink, isAdmin, normalEmail } from './account.ts';
+import { consumeNixQuota, inviteLink, nixQuota, isAdmin, normalEmail } from './account.ts';
 
 test('only e-mails listed in ADMIN_EMAILS are admins, whatever the case or separator', () => {
   assert.equal(isAdmin('Dono@Exemplo.com', 'dono@exemplo.com, outra@exemplo.com'), true);
@@ -48,4 +48,12 @@ test('the Nix quota follows the database answer and surfaces errors', async () =
   assert.deepEqual(db.last, { name: 'consume_ai_quota', args: { p_user: 'u1', p_day: '2026-12-11', p_limit: 3 } });
   assert.equal(await consumeNixQuota(db(false), 'u1', '2026-12-11'), false);
   await assert.rejects(() => consumeNixQuota(db(null, new Error('missing function')), 'u1', '2026-12-11'));
+});
+
+test('the Nix quota closes when the database cannot be read', async () => {
+  const db = (data, error = null) => ({ rpc: async () => ({ data, error }) });
+  assert.equal(await nixQuota(db(true), 'u1', '2026-12-11'), 'ok');
+  assert.equal(await nixQuota(db(false), 'u1', '2026-12-11'), 'exceeded');
+  assert.equal(await nixQuota(db(null, new Error('database down')), 'u1', '2026-12-11'), 'unavailable');
+  assert.equal(await nixQuota({ rpc: async () => { throw new TypeError('fetch failed'); } }, 'u1', '2026-12-11'), 'unavailable');
 });

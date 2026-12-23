@@ -10,6 +10,7 @@ import { summaryFrom } from "../summary";
 import { buildInvoices, cardDaysOf, loadInvoices, pendingCardCharges, type DateOverride } from "./invoices";
 import { investmentFromRow, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
+import { endSession } from "../frontend/signOut";
 import type {
   Account,
   Assistant,
@@ -381,8 +382,8 @@ export function createSupabaseService(
       fail(error);
     },
     async signOut() {
-      const { error } = await db.auth.signOut();
-      fail(error);
+      // Slow server, offline or error: still forget the session on this device.
+      await endSession(() => db.auth.signOut(), () => db.auth.signOut({ scope: "local" }));
       avatarCache = undefined;
     },
     account: {

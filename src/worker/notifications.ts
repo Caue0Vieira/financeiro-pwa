@@ -86,8 +86,9 @@ export async function loadItems(db: SupabaseClient, devices: Device[], kinds: No
 
   const maturityUsers = kinds.includes("investment_maturity") ? usersWanting("investment_maturity") : [];
   if (maturityUsers.length) {
+    // Redeemed ones stay in the table for their history (closed, or with nothing left): no notice for them.
     const { data: assets } = await db.from("investments").select("id, user_id, matures_on")
-      .in("user_id", maturityUsers).gte("matures_on", today).lte("matures_on", addDays(today, 7))
+      .eq("closed", false).gt("value_cents", 0).in("user_id", maturityUsers).gte("matures_on", today).lte("matures_on", addDays(today, 7))
       .order("matures_on").limit(300);
     for (const [userId, rows] of byUser(assets)) {
       add(userId, rows.map((row) => ({

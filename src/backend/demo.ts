@@ -298,6 +298,12 @@ export function createDemoService(): FinanceService {
     },
     async investmentPlan() { return structuredClone(investmentPlan); },
     async investmentPerformance() { return portfolio.performance(); },
+    async investmentHistory() {
+      return {
+        valuations: [...values].flatMap(([investmentId, points]) => points.map((point) => ({ ...point, investmentId }))),
+        flows: investmentMovements.map(({ investmentId, date, kind, amount }) => ({ investmentId, date, kind, amount })),
+      };
+    },
     async mutate(action) {
       switch (action.type) {
         case 'saveEntry': {

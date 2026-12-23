@@ -7,7 +7,7 @@ import { spendingWindow, summarizeSpending } from "./spending";
 import { autoRecordDate, chargeDate, chargeInvoiceMonth, chargesInInvoice, type CardDays } from "../recurring";
 import { normalizePreferences } from "../notices";
 import { summaryFrom } from "../summary";
-import { investmentFromRow, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
+import { investmentFromRow, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import type {
   Account,
@@ -555,6 +555,7 @@ export function createSupabaseService(
       throw new Error("Há muitas movimentações nesse período. Consulte um intervalo menor.");
     },
     investmentPerformance: () => loadPerformance(db),
+    investmentHistory: () => loadHistory(db),
     async investmentPlan() {
       const { data, error } = await db.from("investment_plans")
         .select("objective,horizon_months,risk,stock_pct,fund_pct,fixed_income_pct,watchlist").maybeSingle();

@@ -161,6 +161,7 @@ export default function App() {
     investmentMovements: service.investmentMovements,
     investmentPlan: service.investmentPlan,
     investmentPerformance: service.investmentPerformance,
+    investmentHistory: service.investmentHistory,
     mutate: service.mutate,
     confirmImport: service.confirmImport,
     saveProfile: service.saveProfile,

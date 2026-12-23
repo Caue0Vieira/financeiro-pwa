@@ -4,7 +4,7 @@ import { businessDaysBetween, interestDays, isBusinessDay, dayNumber } from './c
 import { cdiReturn, curveFactor, incomeTaxRate, isTaxExempt, taxOnRedemption } from './curve.ts';
 import { emptyRates, ratesFromRows } from './rates.ts';
 import { findBond, parseTreasuryCsv, treasuryMarketValue } from './treasury.ts';
-import { analyzeInvestment, monthlyReturns } from './analysis.ts';
+import { analyzeInvestment, monthlyReturns, periodGain } from './analysis.ts';
 
 const near = (actual, expected, tolerance = 1e-9) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} is not near ${expected}`);
 
@@ -226,4 +226,64 @@ test('with several applications each one grows from its own day, so a 100% CDI a
   const withdrawn = analyzeInvestment({ ...input, value: Math.round(input.value - 200_000 * 1.0005 ** interestDays('2026-11-01', '2026-12-21').length), contributed: 1_300_000,
     lots: [...lots, { date: '2026-11-01', amount: -200_000 }] }, { today: '2026-12-21', rates, treasury: [] });
   near(withdrawn.cdiShare, 100, 0.01);
+});
+
+test('the share of the CDI compares before taxes with before taxes: a net balance does not make 100% look like 80%', () => {
+  const rates = flatCdi('2026-03-02', '2026-12-21', 0.05);
+  const gross = Math.round(1_000_000 * 1.0005 ** interestDays('2026-03-02', '2026-12-21').length);
+  const value = Math.round(gross - (gross - 1_000_000) * 0.2);
+  const input = { ...cdb, ratePct: 100, issuedOn: '2026-03-02', updatedOn: '2026-12-21', value };
+  const context = { today: '2026-12-21', rates, treasury: [] };
+  const result = analyzeInvestment({ ...input, grossValue: gross }, context);
+  near(result.cdiShare, 100, 0.01);
+  // What is shown as the balance and the result stay net of taxes.
+  assert.equal(result.value, value);
+  assert.equal(result.profit, value - 1_000_000);
+  near(analyzeInvestment(input, context).cdiShare, 80, 0.01);
+  // The gross balance follows the curve up to today as well.
+  const earlier = Math.round(1_000_000 * 1.0005 ** interestDays('2026-03-02', '2026-12-15').length);
+  near(analyzeInvestment({ ...input, updatedOn: '2026-12-15', value: earlier - 5_000, grossValue: earlier }, context).cdiShare, 100, 0.01);
+});
+
+test('monthly return uses the gross balances when both ends have them, and the net ones around a redemption', () => {
+  const rates = flatCdi('2026-06-01', '2026-08-01', 0.05);
+  const july = 1.0005 ** interestDays('2026-07-01', '2026-07-31').length;
+  const points = [
+    { investmentId: 'a', date: '2026-07-01', value: 1_080_000, gross: 1_100_000 },
+    { investmentId: 'a', date: '2026-07-31', value: 1_080_000 + 0.8 * 1_100_000 * (july - 1), gross: 1_100_000 * july },
+  ];
+  const [month] = monthlyReturns(points, [], rates);
+  near(month.returnPct, month.cdiPct, 1e-9);
+  // An old valuation without the gross balance is never paired with a gross one.
+  const [mixed] = monthlyReturns([{ ...points[0], gross: undefined }, { ...points[1], value: 1_080_000 }], [], rates);
+  near(mixed.returnPct, 0, 1e-9);
+  // Redemptions are recorded net of the tax withheld: the tax is not a loss.
+  const redeemed = [points[0], { investmentId: 'a', date: '2026-07-31', value: 540_000, gross: 550_000 }];
+  near(monthlyReturns(redeemed, [{ investmentId: 'a', date: '2026-07-31', kind: 'withdrawal', amount: 540_000 }], rates)[0].returnPct, 0, 1e-9);
+});
+
+test('gain in the period: applications, redemptions and a bank connected midway are not profit', () => {
+  const valuations = [
+    ...flat('a', [['2026-11-28', 100_000], ['2026-12-10', 201_000], ['2026-12-20', 202_000]]),
+    ...flat('b', [['2026-11-28', 50_000], ['2026-12-20', 20_500]]),
+    // First seen on Dec 15, applied months before.
+    ...flat('new', [['2026-12-15', 900_000], ['2026-12-20', 901_000]]),
+  ];
+  const flows = [
+    { investmentId: 'a', date: '2026-12-10', kind: 'contribution', amount: 100_000 },
+    { investmentId: 'b', date: '2026-12-05', kind: 'withdrawal', amount: 30_000 },
+    { investmentId: 'new', date: '2026-02-01', kind: 'contribution', amount: 800_000 },
+  ];
+  const result = periodGain(valuations, flows, '2026-12-01');
+  assert.equal(result.gain, 2_000 + 500 + 1_000);
+  assert.equal(result.cashIn, 70_000);
+  assert.ok(result.gainPct > 0 && result.gainPct < 0.4);
+  // Only what ends inside the period counts, and everything counts from "".
+  assert.equal(periodGain(valuations, flows, '2026-12-16').gain, 1_000 + 500 + 1_000);
+  assert.equal(periodGain(valuations, flows, '').gain, 3_500);
+  assert.equal(periodGain(flat('a', [['2026-12-01', 100]]), [], ''), null);
+  assert.equal(periodGain(valuations, flows, '2027-01-01'), null);
+  // An asset gone without a movement is a missing record, not a loss; a real loss is one.
+  assert.equal(periodGain(flat('a', [['2026-12-01', 100_000], ['2026-12-10', 0]]), [], ''), null);
+  assert.equal(periodGain(flat('a', [['2026-12-01', 100_000], ['2026-12-10', 70_000]]), [], '').gain, -30_000);
 });

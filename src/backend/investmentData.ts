@@ -61,6 +61,7 @@ export function investmentFromRow(x: any): Investment {
     institution: x.institution ?? "",
     contributed: Number(x.contributed_cents),
     value: Number(x.value_cents),
+    ...(x.gross_cents != null && { grossValue: Number(x.gross_cents) }),
     updatedOn: x.as_of,
     assetClass: x.asset_class ?? undefined,
     assetCode: x.asset_code ?? undefined,
@@ -78,7 +79,7 @@ export function investmentFromRow(x: any): Investment {
 /** The investment with what the app works out by itself; `value` becomes today's estimate. */
 export function withAnalysis(investment: Investment, market: MarketData, today: string, lots?: Lots): Investment {
   const analysis = analyzeInvestment({
-    name: investment.name, assetClass: investment.assetClass, value: investment.value, contributed: investment.contributed,
+    name: investment.name, assetClass: investment.assetClass, value: investment.value, grossValue: investment.grossValue, contributed: investment.contributed,
     updatedOn: investment.updatedOn, source: investment.source, indexer: investment.indexer, ratePct: investment.ratePct,
     issuedOn: investment.issuedOn, quantity: investment.quantity, maturesOn: investment.maturesOn, lots,
   }, { today, rates: market.rates, treasury: market.treasury });
@@ -133,15 +134,32 @@ async function performanceOf(db: SupabaseClient): Promise<MonthlyReturn[]> {
   const ids = ((data ?? []) as { id: string }[]).map(({ id }) => id);
   if (!ids.length) return [];
   const [valuations, movements] = await Promise.all([
-    allRows<{ investment_id: string; snapshot_on: string; value_cents: number | string }>((from, to) => db.from("investment_valuations")
-      .select("investment_id, snapshot_on, value_cents").in("investment_id", ids).order("snapshot_on").range(from, to)),
-    allRows<{ investment_id: string; occurred_on: string; kind: Flow["kind"]; amount_cents: number | string }>((from, to) => db.from("investment_movements")
+    allRows<ValuationRow>((from, to) => db.from("investment_valuations")
+      .select("investment_id, snapshot_on, value_cents, gross_cents").in("investment_id", ids).order("snapshot_on").range(from, to)),
+    allRows<FlowRow>((from, to) => db.from("investment_movements")
       .select("investment_id, occurred_on, kind, amount_cents").in("investment_id", ids).order("occurred_on").range(from, to)),
   ]);
   if (valuations.length < 2) return [];
   const since = valuations.reduce((first, row) => (row.snapshot_on < first ? row.snapshot_on : first), valuations[0].snapshot_on);
   const market = await loadMarketData(db, since);
-  const series: Valuation[] = valuations.map((row) => ({ investmentId: row.investment_id, date: row.snapshot_on, value: Number(row.value_cents) }));
-  const flows: Flow[] = movements.map((row) => ({ investmentId: row.investment_id, date: row.occurred_on, kind: row.kind, amount: Number(row.amount_cents) }));
-  return monthlyReturns(series, flows, market.rates);
+  return monthlyReturns(valuations.map(valuationFromRow), movements.map(flowFromRow), market.rates);
+}
+
+type ValuationRow = { investment_id: string; snapshot_on: string; value_cents: number | string; gross_cents?: number | string | null };
+type FlowRow = { investment_id: string; occurred_on: string; kind: Flow["kind"]; amount_cents: number | string };
+const valuationFromRow = (row: ValuationRow): Valuation => ({
+  investmentId: row.investment_id, date: row.snapshot_on, value: Number(row.value_cents),
+  ...(row.gross_cents != null && { gross: Number(row.gross_cents) }),
+});
+const flowFromRow = (row: FlowRow): Flow => ({ investmentId: row.investment_id, date: row.occurred_on, kind: row.kind, amount: Number(row.amount_cents) });
+
+/** Valuations and movements of every investment, imported or hand-typed (see periodGain). */
+export async function loadHistory(db: SupabaseClient): Promise<{ valuations: Valuation[]; flows: Flow[] }> {
+  const [valuations, movements] = await Promise.all([
+    allRows<ValuationRow>((from, to) => db.from("investment_valuations")
+      .select("investment_id, snapshot_on, value_cents").order("snapshot_on").order("investment_id").range(from, to)),
+    allRows<FlowRow>((from, to) => db.from("investment_movements")
+      .select("investment_id, occurred_on, kind, amount_cents").order("occurred_on").order("id").range(from, to)),
+  ]);
+  return { valuations: valuations.map(valuationFromRow), flows: movements.map(flowFromRow) };
 }

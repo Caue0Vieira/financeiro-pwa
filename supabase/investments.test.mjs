@@ -54,6 +54,13 @@ test('imported investments are keyed by the Pluggy id, isolated per owner, and t
   await assert.rejects(db.query("update public.pluggy_items set investments_status = 'broken'"));
   await db.query("update public.pluggy_items set investments_status = 'reconnect', investments_synced_at = now()");
 
+  // The balance before taxes follows the investment into its valuations; older ones stay without it.
+  await db.query("update public.investments set value_cents = 1052000, gross_cents = 1060000, as_of = '2026-12-20' where id = $1", [first]);
+  await db.query('update public.investments set gross_cents = 1061000 where id = $1', [first]);
+  assert.deepEqual((await db.query('select snapshot_on::text as day, value_cents::int as value, gross_cents::int as gross from public.investment_valuations order by 1')).rows, [
+    { day: '2026-12-18', value: 1045033, gross: null }, { day: '2026-12-19', value: 1051000, gross: null }, { day: '2026-12-20', value: 1052000, gross: 1061000 }]);
+  await assert.rejects(db.query('update public.investments set gross_cents = -1'));
+
   // A manual investment (typed by hand) keeps working as before.
   await db.exec(`select set_config('request.jwt.claim.sub','${ana}',false); set role authenticated;`);
   await db.query("insert into public.investments(name, value_cents, as_of) values ('Poupança', 50000, '2026-12-01')");

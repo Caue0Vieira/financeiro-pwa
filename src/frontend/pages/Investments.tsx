@@ -1,12 +1,12 @@
-import { Fragment, useEffect, useId, useState } from "react";
-import type { BankConnection, Dashboard, InvestmentMovement, InvestmentPlan, Valuation } from "../../contracts";
-import type { MonthlyReturn } from "../../investments/analysis";
+import { Fragment, useEffect, useId, useMemo, useState } from "react";
+import type { BankConnection, Dashboard, FinanceService, InvestmentMovement, InvestmentPlan, Valuation } from "../../contracts";
+import { periodGain, type MonthlyReturn } from "../../investments/analysis";
 import { signedPercent, termsLabel } from "../../investments/labels";
 import { addDays, shiftMonth, todayInSaoPaulo } from "../../date";
 import { Icon, PageHeading } from "../components/common";
 import { dateLabel, money, monthName } from "../format";
 import type { FinanceCommands, OpenEditor } from "../types";
-import { movementLabel, portfolioAllocation, portfolioMovementSummary } from "../assistantContext";
+import { movementLabel, portfolioAllocation } from "../assistantContext";
 
 const ranges = [
   [1, "1M"],
@@ -71,7 +71,7 @@ type View = "portfolio" | "returns" | "movements";
 
 export default function Investments({ data, setModal, commands, onConnections }: {
   data: Dashboard; setModal: OpenEditor; onConnections?: () => void;
-  commands: Pick<FinanceCommands, "investmentMovements" | "investmentPlan" | "investmentPerformance" | "bankConnections" | "mutate">;
+  commands: Pick<FinanceCommands, "investmentMovements" | "investmentPlan" | "investmentPerformance" | "investmentHistory" | "bankConnections" | "mutate">;
 }) {
   const [range, setRange] = useState<(typeof ranges)[number][0]>(1);
   const [view, setView] = useState<View>("portfolio");
@@ -90,12 +90,14 @@ export default function Investments({ data, setModal, commands, onConnections }:
   const [deleting, setDeleting] = useState(false);
   const [revision, setRevision] = useState(0);
   const [performance, setPerformance] = useState<MonthlyReturn[]>([]);
+  /** Undefined while it loads, null when it could not be read. */
+  const [history, setHistory] = useState<Awaited<ReturnType<FinanceService["investmentHistory"]>> | null>();
   const [reconnect, setReconnect] = useState<BankConnection[]>([]);
   const activityFrom = from || "1900-01-01";
   const activityKey = activityFrom + ":" + today;
   const movements = activity?.key === activityKey ? activity.rows : [];
-  const movementSummary = movements.length ? portfolioMovementSummary(series, movements) : null;
-  const upcomingMaturities = data.investments.filter(({ maturesOn }) => maturesOn && maturesOn >= today && maturesOn <= addDays(today, 30))
+  const yielded = useMemo(() => history && periodGain(history.valuations, history.flows, from), [history, from]);
+  const upcomingMaturities = data.investments.filter(({ maturesOn, value }) => value > 0 && maturesOn && maturesOn >= today && maturesOn <= addDays(today, 30))
     .sort((left, right) => left.maturesOn!.localeCompare(right.maturesOn!));
   useEffect(() => {
     let active = true;
@@ -115,6 +117,15 @@ export default function Investments({ data, setModal, commands, onConnections }:
     });
     return () => { active = false; };
   }, [commands.investmentPerformance, data]);
+  useEffect(() => {
+    let active = true;
+    commands.investmentHistory().then((value) => {
+      if (active) setHistory(value);
+    }).catch(() => {
+      if (active) setHistory(null);
+    });
+    return () => { active = false; };
+  }, [commands.investmentHistory, data, revision]);
   // A connection made before investments were read is asked to reconnect once, by the app itself.
   useEffect(() => {
     let active = true;
@@ -146,8 +157,6 @@ export default function Investments({ data, setModal, commands, onConnections }:
       setDeleting(false);
     }
   }
-  const startValue = series[0]?.value ?? 0;
-  const movement = series.length > 1 ? series.at(-1)!.value - startValue : undefined;
   // One list at a time keeps the screen short; a tab only exists when it has something to show.
   const views: [View, string][] = [["portfolio", "Carteira"],
     ...(performance.length ? [["returns", "Rentabilidade"] as [View, string]] : []),
@@ -168,15 +177,13 @@ export default function Investments({ data, setModal, commands, onConnections }:
         <header className="analysis-total">
           <span>Patrimônio investido</span>
           <strong>{money(data.invested)}</strong>
-          {movement !== undefined ? (
-            <p className={movement >= 0 ? "income" : "expense-change"}>
-              <Icon name={movement >= 0 ? "arrowUp" : "arrowDown"} size={15} />
-              {movement > 0 ? "+" : ""}
-              {money(movement)}
-              {startValue > 0
-                ? ` (${(movement / startValue).toLocaleString("pt-BR", { style: "percent", maximumFractionDigits: 1 })})`
-                : ""}{" "}
-              no período
+          {history === undefined ? <p aria-hidden="true">&nbsp;</p> : yielded ? (
+            <p className={yielded.gain >= 0 ? "income" : "expense-change"}>
+              <Icon name={yielded.gain >= 0 ? "arrowUp" : "arrowDown"} size={15} />
+              {yielded.gain > 0 ? "+" : ""}
+              {money(yielded.gain)}
+              {yielded.gainPct !== undefined && ` (${percent(yielded.gainPct / 100)})`}{" "}
+              de rendimento
             </p>
           ) : (
             contributed > 0 && (
@@ -270,7 +277,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
                     {analysis.profit !== undefined && <span>
                       Resultado {money(analysis.profit)}
                       {analysis.profitPct !== undefined && ` (${signedPercent(analysis.profitPct)})`}
-                      {analysis.cdiShare !== undefined && ` · rende ${Math.round(analysis.cdiShare)}% do CDI`}
+                      {analysis.cdiShare !== undefined && ` · rende ${Math.round(analysis.cdiShare)}% do CDI antes do imposto`}
                     </span>}
                     {analysis.curve && <span>Na curva contratada: {money(analysis.curve.gross)} bruto, {money(analysis.curve.net)} líquido de IR</span>}
                     <span>
@@ -325,9 +332,9 @@ export default function Investments({ data, setModal, commands, onConnections }:
           <h2>Movimentações</h2>
           <button className="text-button" onClick={() => setModal({ type: "investment-movement" })}>Registrar</button>
         </header>
-        {movementSummary && (
-          <p className="portfolio-note">Fluxo líquido registrado entre avaliações {money(movementSummary.cashIn)} ·
-            resultado estimado após movimentações {money(movementSummary.result)}. Confira se o histórico está completo.</p>
+        {yielded && movements.length > 0 && (
+          <p className="portfolio-note">Fluxo líquido registrado entre avaliações {money(yielded.cashIn)} ·
+            resultado estimado após movimentações {money(yielded.gain)}. Confira se o histórico está completo.</p>
         )}
         {activity?.key === activityKey && activity.error && <p className="portfolio-note" role="status">{activity.error}</p>}
         {activity?.key === activityKey && !activity.error && !movements.length && <p className="portfolio-note">Nenhuma movimentação nesse período.</p>}

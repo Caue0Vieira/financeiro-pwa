@@ -152,3 +152,19 @@ test("the webhook asks only for one user's large expenses", async () => {
   assert.ok(has(db.calls[0], "eq", "user_id", ana));
   assert.equal(pushes.length, 0);
 });
+
+test("a redeemed investment gets no maturity notice, one still held does", async () => {
+  pushService();
+  const phone = { ...subscriptions[0], preferences: { investmentMaturity: true } };
+  const held = { id: "cdb", user_id: ana, matures_on: "2026-11-25", closed: false, value_cents: 100000 };
+  const assets = [held, { ...held, id: "closed", closed: true, value_cents: 0 }, { ...held, id: "emptied", value_cents: 0 }];
+  const db = fakeDb({
+    push_subscriptions: (op) => (op.action === "select" ? [phone] : []),
+    investments: (op) => assets.filter((row) => op.filters.every(([name, column, value]) =>
+      name === "eq" ? row[column] === value : name === "gt" ? row[column] > value : true)),
+  });
+  await runNotices(db, new SubrequestBudget(45), vapid, { now: noon, kinds: ["investment_maturity"] });
+  const log = db.calls.find((op) => op.table === "notification_log" && op.action === "upsert");
+  assert.deepEqual(log.payload.map(({ ref }) => ref), ["cdb:2026-11-25"]);
+  assert.equal(pushes.length, 1);
+});

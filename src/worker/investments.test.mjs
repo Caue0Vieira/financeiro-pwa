@@ -135,7 +135,7 @@ test('the investment row carries class, maturity, amount applied and terms from 
   const row = mapInvestment(cdb, context);
   assert.deepEqual({ ...row, synced_at: undefined }, {
     user_id: user, source: 'pluggy', external_id: 'inv-cdb', pluggy_item_id: 'item-1', name: 'CDB Banco Fictício 110% CDI', institution: 'Banco Fictício S.A.',
-    value_cents: 1_045_033, contributed_cents: 1_000_000, as_of: '2026-12-18', asset_class: 'fixed_income', asset_code: null, matures_on: '2028-06-01',
+    value_cents: 1_045_033, gross_cents: 1_050_010, contributed_cents: 1_000_000, as_of: '2026-12-18', asset_class: 'fixed_income', asset_code: null, matures_on: '2028-06-01',
     issued_on: '2026-06-01', pluggy_type: 'FIXED_INCOME', pluggy_subtype: 'CDB', indexer: 'cdi', rate_pct: 110, quantity: null, closed: false, synced_at: undefined,
   });
   assert.equal(mapInvestment(stock, context).asset_code, 'PETR4');
@@ -143,6 +143,11 @@ test('the investment row carries class, maturity, amount applied and terms from 
   assert.equal(mapInvestment(stock, { ...context, contributedCents: 250_000 }).contributed_cents, 250_000);
   assert.equal(mapInvestment(stock, context).as_of, '2026-12-18');
   assert.equal(mapInvestment(sold, context).closed, true);
+  // The balance is net and the amount is before taxes; an amount under the balance is not trusted.
+  assert.deepEqual([cdb, { ...cdb, amount: null }, { ...cdb, amount: 10_000 }, { ...cdb, balance: null }, sold].map((investment) => {
+    const { value_cents, gross_cents } = mapInvestment(investment, context);
+    return [value_cents, gross_cents];
+  }), [[1_045_033, 1_050_010], [1_045_033, null], [1_045_033, null], [1_050_010, 1_050_010], [0, 0]]);
   assert.equal(mapInvestment({ ...cdb, balance: null, amount: null }, context), null);
   assert.equal(mapInvestment({ ...cdb, balance: -1 }, context), null);
 });

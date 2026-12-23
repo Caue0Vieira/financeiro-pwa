@@ -5,6 +5,7 @@ import { demoPortfolio } from './demoInvestments.ts';
 import { createDemoService } from './demo.ts';
 import { signedPercent, termsLabel } from '../investments/labels.ts';
 import { assistantFacts } from '../frontend/assistantContext.ts';
+import { periodGain } from '../investments/analysis.ts';
 import { todayInSaoPaulo } from '../date.ts';
 
 test('terms are written in words', () => {
@@ -26,6 +27,8 @@ test('a row of the investments table becomes an investment, hand-typed or import
   assert.equal(imported.ratePct, 110);
   assert.equal(imported.issuedOn, '2026-06-01');
   assert.equal('quantity' in imported, false);
+  assert.equal('grossValue' in imported, false);
+  assert.equal(investmentFromRow({ id: 'b', contributed_cents: 1, value_cents: 1045033, gross_cents: '1050010' }).grossValue, 1050010);
 });
 
 test('without market data nothing is invented: the reported balance and the result over what was applied stay', () => {
@@ -73,6 +76,10 @@ test('the demo shows imported investments that update by themselves and beat the
   assert.equal(data.invested, data.investments.reduce((sum, item) => sum + item.value, 0));
   assert.equal((await demo.investmentPerformance()).length, months.length);
   assert.ok((await demo.investmentMovements('2000-01-01', today)).every((movement) => movement.source === 'pluggy'));
+  const history = await demo.investmentHistory();
+  const gain = periodGain(history.valuations, history.flows, '');
+  const applied = history.flows.reduce((sum, flow) => sum + flow.amount, 0);
+  assert.ok(gain.gain > 0 && gain.gain < applied * 0.3, 'the gain leaves the applications out');
   const facts = assistantFacts(data, ['portfolio']);
   assert.match(facts, /CDB Inter 110% do CDI \(valor registrado .*importado do Open Finance, rende 110% do CDI, resultado R\$\s[\d.,]+, cerca de 1\d\d% do CDI, valor atualizado na curva até hoje/);
   assert.match(facts, /Tesouro IPCA\+ 2035 .*a preço de mercado do Tesouro/);

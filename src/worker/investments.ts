@@ -138,6 +138,8 @@ export function mapInvestment(
   // A rate the column can't hold is a bad record: the asset is still imported, with no terms to work its yield from.
   const { indexer, ratePct } = terms.ratePct !== null && terms.ratePct >= maxRatePct ? { indexer: null, ratePct: null } : terms;
   const original = cents(investment.amountOriginal);
+  // Before taxes, to compare with the CDI (also before taxes). Less than the net balance is a bad record.
+  const gross = cents(investment.amount);
   const code = investment.code?.trim();
   const quantity = typeof investment.quantity === "number" && investment.quantity >= 0 && Number.isFinite(investment.quantity) ? investment.quantity : null;
   return {
@@ -148,6 +150,7 @@ export function mapInvestment(
     name: name.slice(0, 200),
     institution: investment.institution?.name?.trim() || context.bankName,
     value_cents: closed ? 0 : balance,
+    gross_cents: closed ? 0 : gross !== null && gross >= balance && gross <= maxBalanceCents ? gross : null,
     contributed_cents: original && original > 0 && original <= maxBalanceCents ? original : context.contributedCents ?? 0,
     as_of: day(investment.date) ?? context.today,
     asset_class: assetClass,
@@ -264,7 +267,7 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   const healthy = item.status === "UPDATED" && (!item.executionStatus || item.executionStatus === "SUCCESS");
   const gone = healthy ? [...known.values()].filter((row) => !row.closed && !list.some((investment) => investment.id === row.external_id)) : [];
   if (gone.length) {
-    const closed = await db.from("investments").update({ closed: true, value_cents: 0, as_of: today, synced_at: new Date().toISOString() })
+    const closed = await db.from("investments").update({ closed: true, value_cents: 0, gross_cents: 0, as_of: today, synced_at: new Date().toISOString() })
       .eq("user_id", userId).in("id", gone.map((row) => row.id));
     fail(closed.error);
   }

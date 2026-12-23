@@ -141,7 +141,9 @@ O Open Finance envia `amountProfit`, `annualRate` e as rentabilidades como `null
 
 Se uma conexão foi feita sem o produto de investimentos, a sincronização marca `pluggy_items.investments_status = 'reconnect'` e o app mostra, em Investimentos e em Conexões, "Atualize esta conexão no Pluggy Passport e toque em Sincronizar". É um passo único.
 
-Antes de publicar, aplique a migração `20261221120000_investments_pluggy.sql` no Supabase.
+O saldo mostrado é o líquido de IR e IOF (`balance`). O valor bruto (`amount`) fica em `gross_cents` e só entra na comparação com o CDI, que também é bruto. O ganho no período não conta aportes, resgates nem o saldo que já existia quando um banco foi conectado.
+
+Antes de publicar, aplique as migrações `20261221120000_investments_pluggy.sql` e `20261223120000_investment_gross_value.sql` no Supabase. Sem a segunda, a sincronização dos investimentos falha.
 
 ### Nix e investimentos
 

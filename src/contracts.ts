@@ -1,4 +1,4 @@
-import type { Analysis, MonthlyReturn } from './investments/analysis.ts';
+import type { Analysis, Flow, MonthlyReturn, Valuation as InvestmentValuation } from './investments/analysis.ts';
 
 export type EntryKind = 'income' | 'expense' | 'transfer' | 'card_payment' | 'investment' | 'saving' | 'refund' | 'uncategorized';
 export type EntryStatus = 'planned' | 'confirmed';
@@ -54,6 +54,8 @@ export interface Investment {
   name: string;
   contributed: number;
   value: number;
+  /** Before taxes (`value` is what is left after them), when Open Finance reports it. */
+  grossValue?: number;
   updatedOn: string;
   assetClass?: InvestmentClass | null;
   assetCode?: string | null;
@@ -272,6 +274,8 @@ export interface FinanceService {
   investmentPlan(): Promise<InvestmentPlan | null>;
   /** Return of the imported portfolio month by month against the CDI. */
   investmentPerformance(): Promise<MonthlyReturn[]>;
+  /** Every valuation and movement of each investment, to tell what it yielded from what was applied. */
+  investmentHistory(): Promise<{ valuations: InvestmentValuation[]; flows: Flow[] }>;
   mutate(action: Action): Promise<void>;
   confirmImport(payload: ImportPayload): Promise<ImportResult>;
   saveProfile(name: string, avatar?: File | null): Promise<void>;

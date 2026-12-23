@@ -382,7 +382,8 @@ export function createSupabaseService(
     },
     async signOut() {
       const { error } = await db.auth.signOut();
-      fail(error);
+      // Offline or server error: still forget the session on this device.
+      if (error) await db.auth.signOut({ scope: "local" });
       avatarCache = undefined;
     },
     account: {

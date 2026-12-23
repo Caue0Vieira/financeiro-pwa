@@ -14,7 +14,7 @@ import { summaryFrom } from "../summary";
 import { shiftMonth } from "../date";
 import { knownPushService } from "../notices";
 import { sendPush, type VapidKeys } from "./webpush";
-import { AccountError, consumeNixQuota, deleteAccountData, inviteLink, isAdmin, normalEmail, passwordMatches } from "./account";
+import { AccountError, deleteAccountData, inviteLink, isAdmin, normalEmail, nixQuota, passwordMatches } from "./account";
 
 /**
  * Server side of the Pluggy (Open Finance) integration. Runs only for /api/* (see
@@ -734,12 +734,12 @@ async function chat(env: Env, request: Request) {
     });
     const userId = await signedInUser({ db: auth }, request);
     const input = await readChatInput(request);
-    // Fails open: a missing migration or a database hiccup must not silence the Nix.
-    const allowed = await consumeNixQuota(auth, userId, saoPauloClock(new Date()).date).catch((error) => {
-      console.error("nix quota", error instanceof Error ? error.message : error);
-      return true;
-    });
-    if (!allowed) {
+    // Fails closed: without a readable quota one account could spend everyone's Workers AI allowance.
+    const quota = await nixQuota(auth, userId, saoPauloClock(new Date()).date);
+    if (quota === "unavailable") {
+      return json({ error: "Não deu para conferir as perguntas do Nix de hoje. Tente de novo em alguns minutos; a simulação continua funcionando." }, 503);
+    }
+    if (quota === "exceeded") {
       return json({ error: "Você já usou as perguntas do Nix de hoje. Volte amanhã; a simulação continua funcionando." }, 429);
     }
     return await answer(env.AI, input, {

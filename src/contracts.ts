@@ -261,6 +261,8 @@ export interface FinanceService {
   signIn(email: string, password: string): Promise<void>;
   signOut(): Promise<void>;
   dashboard(month: string): Promise<Dashboard>;
+  /** Only the invoices due in `month`, for the reminders that cross the month boundary. */
+  invoices(month: string): Promise<Invoice[]>;
   analysis(date: string, period: AnalysisPeriod): Promise<SpendingAnalysis>;
   history(month: string, offset: number, limit: number): Promise<Entry[]>;
   /** Every recorded entry dated from `from` to `to` (inclusive), for exports. */

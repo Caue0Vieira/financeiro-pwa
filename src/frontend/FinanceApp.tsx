@@ -1,24 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { MotionConfig } from "motion/react";
 import type { Action, Dashboard as DashboardData } from "../contracts";
-import CardPicker from "./components/CardPicker";
-import CommitmentEditor from "./components/CommitmentEditor";
-import Editor from "./components/Editor";
 import InvoiceAlerts, { useInvoiceAlerts } from "./components/InvoiceAlerts";
 import { Avatar, BackNavigation, Icon, MonthControl, PageHeading } from "./components/common";
 import { MobileNav, Sidebar } from "./components/Navigation";
-import OpenFinance from "./pages/OpenFinance";
-import Activity, { type ActivityFilter } from "./pages/Activity";
-import Assistant, { AssistantBubble } from "./pages/Assistant";
+import { AssistantBubble } from "./components/AssistantBubble";
+import { PageSkeleton } from "./components/Skeleton";
+import type { ActivityFilter } from "./pages/Activity";
 import Dashboard from "./pages/Dashboard";
-import Cards from "./pages/Cards";
-import Commitments, { CommitmentDetail } from "./pages/Commitments";
-import Goals from "./pages/Goals";
-import Investments from "./pages/Investments";
-import More from "./pages/More";
-import Planning from "./pages/Planning";
-import Profile from "./pages/Profile";
-import Subscriptions from "./pages/Subscriptions";
+import { lazyScreen, ScreenBoundary, ScreenReady, usePreloadScreens } from "./screen";
 import { ThemeToggle } from "./components/ThemeToggle";
 import type { CommitmentView, EditModal, FinanceCommands, Page } from "./types";
 import { isSubscription } from "./commitments";
@@ -30,6 +20,24 @@ import "./styles/liquid-glass.css";
 import "./styles/tabbar.css";
 import { useEntrance, useSpotlight } from "./motion/liquid";
 import { usePageGestures } from "./motion/gestures";
+
+// Only the home screen comes with the app; the rest is downloaded when opened, or in the background
+// right after the start, in this order.
+const Editor = lazyScreen(() => import("./components/Editor").then((module) => module.default));
+const Planning = lazyScreen(() => import("./pages/Planning").then((module) => module.default));
+const Goals = lazyScreen(() => import("./pages/Goals").then((module) => module.default));
+const Profile = lazyScreen(() => import("./pages/Profile").then((module) => module.default));
+const Activity = lazyScreen(() => import("./pages/Activity").then((module) => module.default));
+const Commitments = lazyScreen(() => import("./pages/Commitments").then((module) => module.default));
+const CommitmentDetail = lazyScreen(() => import("./pages/Commitments").then((module) => module.CommitmentDetail));
+const Cards = lazyScreen(() => import("./pages/Cards").then((module) => module.default));
+const Investments = lazyScreen(() => import("./pages/Investments").then((module) => module.default));
+const Assistant = lazyScreen(() => import("./pages/Assistant").then((module) => module.default));
+const Subscriptions = lazyScreen(() => import("./pages/Subscriptions").then((module) => module.default));
+const CommitmentEditor = lazyScreen(() => import("./components/CommitmentEditor").then((module) => module.default));
+const CardPicker = lazyScreen(() => import("./components/CardPicker").then((module) => module.default));
+const OpenFinance = lazyScreen(() => import("./pages/OpenFinance").then((module) => module.default));
+const More = lazyScreen(() => import("./pages/More").then((module) => module.default));
 
 type Props = {
   data: DashboardData;
@@ -85,7 +93,8 @@ export default function FinanceApp({
   const shell = useRef<HTMLDivElement>(null);
   const moveFocus = useRef(false);
   const month = data.month;
-  const invoiceAlerts = useInvoiceAlerts(data, commands.dashboard);
+  const invoiceAlerts = useInvoiceAlerts(data, commands.invoices);
+  usePreloadScreens();
   useSpotlight(shell);
   useEntrance(shell);
   const pullIndicator = useRef<HTMLDivElement>(null);
@@ -130,12 +139,12 @@ export default function FinanceApp({
     return () => worker.removeEventListener("message", onMessage);
   }, []);
 
-  useEffect(() => {
+  function screenReady() {
     if (!moveFocus.current) return;
     moveFocus.current = false;
     main.current?.querySelector("h1")?.focus({ preventScroll: true });
     window.scrollTo({ top: 0, behavior: "instant" });
-  }, [page]);
+  }
 
   useEffect(() => {
     if (notice?.kind !== "success") return;
@@ -388,7 +397,20 @@ export default function FinanceApp({
             </div>
           )}
           <BackNavigation.Provider value={page === "home" ? null : goBack}>
-            {pages[page]}
+            <ScreenBoundary
+              key={page}
+              fallback={(
+                <div className="notice" data-kind="error">
+                  <span role="alert">Não foi possível abrir esta tela. Confira a conexão e recarregue o app.</span>
+                  <button className="button secondary" onClick={() => window.location.reload()}>Recarregar</button>
+                </div>
+              )}
+            >
+              <Suspense fallback={<PageSkeleton />}>
+                {pages[page]}
+                <ScreenReady onReady={screenReady} />
+              </Suspense>
+            </ScreenBoundary>
           </BackNavigation.Provider>
         </main>
         <AssistantBubble page={page} onOpen={() => navigate("assistant")} />
@@ -399,47 +421,57 @@ export default function FinanceApp({
         <div className="swipe-indicator" ref={swipeIndicator} aria-hidden="true">
           <Icon name="chevronLeft" size={22} />
         </div>
-        {modal?.type === "card-picker" ? (
-          <CardPicker
-            accounts={data.accounts}
-            busy={busy}
-            error={editorError}
-            close={() => { if (!busy) setModal(undefined); }}
-            openEditor={openEditor}
-            save={mutate}
-          />
-        ) : modal?.type === "commitment" ? (
-          <CommitmentEditor
-            cards={activeCards}
-            month={month}
-            initialMode={modal.mode}
-            busy={busy}
-            error={editorError}
-            close={() => { if (!busy) setModal(undefined); }}
-            openCards={() => {
-              setModal(undefined);
-              navigate("cards");
-            }}
-            save={mutate}
-          />
-        ) : modal && (
-          <Editor
-            key={modal.type}
-            modal={modal}
-            data={data}
-            month={page === "activity" ? activityMonth : month}
-            busy={busy}
-            error={editorError}
-            loadHistory={commands.history}
-            receipts={commands.receipts}
-            loadTags={commands.tags}
-            close={() => {
-              if (!busy) setModal(undefined);
-            }}
-            mutate={mutate}
-            changeModal={openEditor}
-          />
-        )}
+        <ScreenBoundary
+          key={modal?.type}
+          onError={() => {
+            setModal(undefined);
+            showNotice("Não foi possível abrir esta janela. Confira a conexão e recarregue o app.", "error");
+          }}
+        >
+          <Suspense>
+            {modal?.type === "card-picker" ? (
+              <CardPicker
+                accounts={data.accounts}
+                busy={busy}
+                error={editorError}
+                close={() => { if (!busy) setModal(undefined); }}
+                openEditor={openEditor}
+                save={mutate}
+              />
+            ) : modal?.type === "commitment" ? (
+              <CommitmentEditor
+                cards={activeCards}
+                month={month}
+                initialMode={modal.mode}
+                busy={busy}
+                error={editorError}
+                close={() => { if (!busy) setModal(undefined); }}
+                openCards={() => {
+                  setModal(undefined);
+                  navigate("cards");
+                }}
+                save={mutate}
+              />
+            ) : modal && (
+              <Editor
+                key={modal.type}
+                modal={modal}
+                data={data}
+                month={page === "activity" ? activityMonth : month}
+                busy={busy}
+                error={editorError}
+                loadHistory={commands.history}
+                receipts={commands.receipts}
+                loadTags={commands.tags}
+                close={() => {
+                  if (!busy) setModal(undefined);
+                }}
+                mutate={mutate}
+                changeModal={openEditor}
+              />
+            )}
+          </Suspense>
+        </ScreenBoundary>
       </div>
     </MotionConfig>
   );

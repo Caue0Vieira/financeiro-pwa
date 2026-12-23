@@ -1,15 +1,16 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dashboard, FinanceService, Session } from './contracts';
 import { currentMonth } from './date';
 import { configuredBackend, createDemoService } from './backend';
 import FinanceApp from './frontend/FinanceApp';
 import { Brand } from './frontend/components/common';
-import { AppSkeleton, PageSkeleton, SessionLock } from './frontend/components/Skeleton';
+import { AppSkeleton, SessionLock } from './frontend/components/Skeleton';
 import Login, { SetPassword } from './frontend/pages/Login';
 import Welcome from './frontend/pages/Welcome';
+import { lazyScreen } from './frontend/screen';
 import type { FinanceCommands } from './frontend/types';
 
-const ImportView = lazy(() => import('./frontend/pages/ImportView'));
+const ImportView = lazyScreen(() => import('./frontend/pages/ImportView').then((module) => module.default));
 const backend = configuredBackend();
 const previewAllowed = import.meta.env.DEV || import.meta.env.MODE === 'demo';
 
@@ -167,6 +168,7 @@ export default function App() {
     saveProfile: service.saveProfile,
     changePassword: service.changePassword,
     dashboard: service.dashboard,
+    invoices: service.invoices,
     analysis: service.analysis,
     bankConnections: service.bankConnections,
     assistant: service.assistant,
@@ -193,9 +195,7 @@ export default function App() {
           catch { setError('Não foi possível encerrar a sessão. Tente novamente.'); }
         }}
         importView={(
-          <Suspense fallback={<PageSkeleton label="Abrindo importação…" rows={4} />}>
-            <ImportView data={data} month={data.month} loadHistoryPage={commands.history} confirmImport={commands.confirmImport} refresh={refresh} />
-          </Suspense>
+          <ImportView data={data} month={data.month} loadHistoryPage={commands.history} confirmImport={commands.confirmImport} refresh={refresh} />
         )}
       />
     </>

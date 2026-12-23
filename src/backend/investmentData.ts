@@ -13,7 +13,8 @@ const fail = (error: { message: string } | null) => {
 };
 const pageSize = 1000;
 
-async function allRows<T>(read: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) {
+/** Reads every row past the API's limit of 1000 per request; the query needs a stable order. */
+export async function allRows<T>(read: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>) {
   const rows: T[] = [];
   for (let page = 0; page < 20; page++) {
     const { data, error } = await read(page * pageSize, page * pageSize + pageSize - 1);

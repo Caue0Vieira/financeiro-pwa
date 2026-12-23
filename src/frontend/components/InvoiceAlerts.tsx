@@ -5,7 +5,7 @@ import { dateLabel, money } from "../format";
 import { invoiceAlertMonths, selectInvoiceAlerts, type InvoiceAlert } from "../invoiceAlerts";
 import { BankIcon } from "./BankIcon";
 
-export function useInvoiceAlerts(data: Dashboard, loadMonth: FinanceService["dashboard"]) {
+export function useInvoiceAlerts(data: Dashboard, loadInvoices: FinanceService["invoices"]) {
   const [today, setToday] = useState(todayInSaoPaulo);
   const [extra, setExtra] = useState<{ data: Dashboard; today: string; invoices: Invoice[] }>();
 
@@ -24,13 +24,13 @@ export function useInvoiceAlerts(data: Dashboard, loadMonth: FinanceService["das
     const months = invoiceAlertMonths(today).filter((month) => month !== data.month);
     if (!months.length) return;
     let active = true;
-    void Promise.allSettled(months.map(loadMonth)).then((results) => {
+    void Promise.allSettled(months.map((month) => loadInvoices(month))).then((results) => {
       if (!active) return;
-      const invoices = results.flatMap((result) => result.status === "fulfilled" ? result.value.invoices : []);
+      const invoices = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
       setExtra({ data, today, invoices });
     });
     return () => { active = false; };
-  }, [data, loadMonth, today]);
+  }, [data, loadInvoices, today]);
 
   const extras = extra?.data === data && extra.today === today ? extra.invoices : [];
   return selectInvoiceAlerts([...data.invoices, ...extras], today);

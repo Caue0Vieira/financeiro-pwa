@@ -215,6 +215,7 @@ export function createDemoService(): FinanceService {
     async signOut() {
       if (profile.avatarUrl) URL.revokeObjectURL(profile.avatarUrl);
     },
+    async invoices(period) { return invoices(period); },
     async dashboard(period): Promise<Dashboard> {
       recordDue(period);
       const { all, confirmed, income, expenses } = monthly(period);

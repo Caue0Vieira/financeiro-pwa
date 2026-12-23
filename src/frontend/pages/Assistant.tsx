@@ -15,7 +15,7 @@ import {
 } from "../assistantActions";
 import { describeSimulation, forecastSubscription, simulatePurchase, type PurchaseSimulation } from "../purchase";
 import { allocationRequest, assistantFacts, assistantMonth, assistantTopic, contributionAllocation, contributionForecast, contributionRequest, fixedIncomeComparison, goalChangeRequest, investmentMovementRequest, movementLabel, normalizeRequest, plannedAllocation, portfolioMovementSummary, portfolioStress, riskLabel } from "../assistantContext";
-import type { FinanceCommands, Page } from "../types";
+import type { FinanceCommands } from "../types";
 import "./assistant.css";
 
 const legacyStorageKey = "financeiro-assistente";
@@ -863,15 +863,5 @@ function ProposalCard({
         <button type="submit" className="button" disabled={saving || Boolean(problem)}>{saving ? "Cadastrando…" : "Cadastrar"}</button>
       </div>
     </form>
-  );
-}
-
-/** Floating bubble that opens the assistant from any screen. */
-export function AssistantBubble({ page, onOpen }: { page: Page; onOpen: () => void }) {
-  if (page === "assistant") return null;
-  return (
-    <button type="button" className="assistant-bubble" onClick={onOpen} aria-label="Falar com o Nix">
-      <Nix />
-    </button>
   );
 }

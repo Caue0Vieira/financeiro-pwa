@@ -19,6 +19,7 @@ Sem credenciais do Supabase, o servidor de desenvolvimento abre uma demonstraç�
 - [src/frontend](src/frontend) reúne as telas, os componentes, os gráficos e os estilos da interface.
 - [src/backend](src/backend) reúne o adaptador do Supabase e a demonstração em memória. O esquema, as regras de acesso e as funções do banco ficam em [supabase/migrations](supabase/migrations).
 - [src/App.tsx](src/App.tsx) carrega a sessão e conecta os adaptadores à interface pelos tipos definidos em [src/contracts.ts](src/contracts.ts). A leitura de CSV e OFX fica em [src/imports](src/imports) e roda no navegador.
+- Só a tela inicial vem no primeiro carregamento. As outras são declaradas com `lazyScreen` ([src/frontend/screen.tsx](src/frontend/screen.tsx)) em [src/frontend/FinanceApp.tsx](src/frontend/FinanceApp.tsx): baixam ao abrir ou em segundo plano, logo depois do início. Importe telas novas do mesmo jeito.
 
 ## Configurar e publicar
 

@@ -2,11 +2,12 @@ import { createClient } from "@supabase/supabase-js";
 import { encodeAvatar } from "./avatar";
 import { prepareReceipt } from "./receiptFile";
 import { filterText, normalizeTags, tagTotals } from "../search";
-import { addDays, currentMonth, invoiceDates, shiftMonth, todayInSaoPaulo } from "../date";
+import { addDays, currentMonth, shiftMonth, todayInSaoPaulo } from "../date";
 import { spendingWindow, summarizeSpending } from "./spending";
-import { autoRecordDate, chargeDate, chargeInvoiceMonth, chargesInInvoice, type CardDays } from "../recurring";
+import { autoRecordDate, chargeDate, chargeInvoiceMonth } from "../recurring";
 import { normalizePreferences } from "../notices";
 import { summaryFrom } from "../summary";
+import { buildInvoices, cardDaysOf, loadInvoices, pendingCardCharges, type DateOverride } from "./invoices";
 import { investmentFromRow, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import type {
@@ -865,6 +866,7 @@ export function createSupabaseService(
         tags: tagged.error ? [] : tagTotals((tagged.data ?? []).map((row) => ({ kind: row.kind, amount: Number(row.amount_cents), tags: row.tags }))),
       };
     },
+    invoices: (month) => loadInvoices(db, month),
     async dashboard(month): Promise<Dashboard> {
       const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances] = await Promise.all([
         db.rpc("monthly_dashboard", { p_month: first(month) }),
@@ -879,9 +881,7 @@ export function createSupabaseService(
       fail(error);
       fail(planning.error);
       // Until the card_invoice_dates migration is applied, fall back to the cards' usual days.
-      const dateOverrides = (adjustedDates.error ? [] : adjustedDates.data) as {
-        card_id: string; closing_on: string | null; due_on: string | null;
-      }[];
+      const dateOverrides = (adjustedDates.error ? [] : adjustedDates.data) as DateOverride[];
       const { budget, targets, valuations } = planning.data as {
         budget: number; targets: SavingsTarget[]; valuations: Valuation[];
       };
@@ -917,9 +917,7 @@ export function createSupabaseService(
       >;
       const entries: Entry[] = rows.map(entry);
       const period = month.slice(0, 7);
-      const cardDays = new Map<string, CardDays>(
-        cards.map((c: any) => [c.id, { closingDay: c.closing_day ?? null, dueDay: c.due_day ?? null }]),
-      );
+      const cardDays = cardDaysOf(cards);
       // Charges already recorded as transactions, by rule and month; the RPC adds the two months before.
       const recorded = new Set([
         ...entries.filter((e) => e.recurrenceId).map((e) => `${e.recurrenceId}:${e.date.slice(0, 7)}`),
@@ -961,18 +959,10 @@ export function createSupabaseService(
         recorded.add(`${row.recurring_rule_id}:${period}`);
       }
       if (autoRows.some(Boolean)) entries.sort((a, b) => b.date.localeCompare(a.date));
-      // Card charges from earlier months (after their closing day) that are billed in this month's invoice.
-      const earlierCardCharges: Entry[] = [];
       for (const r of rules) {
         const rule = { startMonth: r.starts_on, endMonth: r.ends_on ?? undefined, day: r.day_of_month };
         const date = chargeDate(rule, period);
         if (date && !recorded.has(`${r.id}:${period}`)) entries.push(ruleCharge(r, date));
-        if (!r.card_id) continue;
-        for (const earlier of chargesInInvoice(rule, cardDays.get(r.card_id), period)) {
-          if (earlier.slice(0, 7) < period && !recorded.has(`${r.id}:${earlier.slice(0, 7)}`)) {
-            earlierCardCharges.push(ruleCharge(r, earlier));
-          }
-        }
       }
       const sum = (items: Entry[]) => items.reduce((a, e) => a + e.amount, 0);
       const confirmed = entries.filter((e) => e.status === "confirmed");
@@ -1009,35 +999,16 @@ export function createSupabaseService(
           e.category,
           (categoryMap.get(e.category) ?? 0) - e.amount,
         );
-      // Card charges of recurring rules not recorded yet still count in the invoice they are billed in.
+      // Card charges of recurring rules not recorded yet still count in the invoice they are billed in,
+      // including those from earlier months (after their closing day).
       const invoiceEntries: Entry[] = [
         ...invoice_rows.map(entry),
-        ...entries.filter((e) => e.cardId && e.id.startsWith("recurrence:") && e.invoiceMonth === period),
-        ...earlierCardCharges,
+        ...pendingCardCharges(rules, recorded, cardDays, period).map(({ rule, date }) => ruleCharge(rule, date)),
       ];
-      const invoiceList = cards.flatMap((c: any) => {
-        const i = invoices.find((x: any) => x.card_id === c.id);
-        const charges = invoiceEntries.filter(
-          (e) => e.cardId === c.id && ["expense", "refund"].includes(e.kind),
-        );
-        const paid = i
-          ? payments
-              .filter((p: any) => p.invoice_id === i.id)
-              .reduce((a: number, p: any) => a + Number(p.amount_cents), 0)
-          : 0;
-        if (c.archived === true && charges.length === 0 && paid === 0) return [];
-        const override = dateOverrides.find((x) => x.card_id === c.id);
-        return [{
-          cardId: c.id,
-          month,
-          ...invoiceDates(month, c.closing_day ?? null, c.due_day ?? null, {
-            closingDate: override?.closing_on,
-            dueDate: override?.due_on,
-          }),
-          total: -sum(charges),
-          paid,
-        }];
-      });
+      const paid = new Map<string, number>(invoices.map((i: any) => [i.card_id, payments
+        .filter((p: any) => p.invoice_id === i.id)
+        .reduce((total: number, p: any) => total + Number(p.amount_cents), 0)]));
+      const invoiceList = buildInvoices({ month, cards: cards as any[], charges: invoiceEntries, paid, overrides: dateOverrides });
       const received = sum(income.filter((e) => e.status === "confirmed")),
         expectedIncome = sum(income),
         expenseTotal = -sum(expenses),

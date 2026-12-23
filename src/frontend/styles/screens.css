@@ -483,8 +483,28 @@
 }
 
 /* Open Finance (Pluggy) panel on the Cartões screen. */
-.open-finance-tabs { display: flex; margin: 0 0 14px; }
-.open-finance-tabs button { flex: 1; }
+/* Tabs with sliding panels (SwipeTabs): same look as .segmented, with a pill that slides to the active tab. */
+.swipe-tabs { display: flex; gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 13px; background: var(--bg); margin: 0 0 14px; }
+.swipe-tabs button { position: relative; flex: 1; min-height: 44px; padding-inline: 12px; border-radius: 10px; background: transparent; color: var(--muted); font-size: .84rem; font-weight: 680; transition: color 200ms ease; }
+.swipe-tabs [aria-selected="true"] { color: var(--on-primary); }
+.swipe-tab-label { position: relative; }
+.swipe-tab-pill { position: absolute; inset: 0; border-radius: 10px; background: var(--primary); }
+:root[data-theme] .swipe-tabs { background-color: var(--mat-thin); border: 0; border-radius: 16px; }
+:root[data-theme] .swipe-tabs button, :root[data-theme] .swipe-tab-pill { border-radius: 12px; }
+:root[data-theme] .swipe-tab-pill { background: var(--primary-gradient); box-shadow: inset 0 1px 0 #ffffff4d, inset 0 -1px 0 #00000033, 0 10px 24px -12px var(--lg-primary-glow); }
+/* The panels sit side by side in a track that follows the finger (transform only). The area has the
+   height of the active panel and animates it, so the page does not jump; nothing spills sideways. */
+.swipe-panels {
+  --panel-bleed: 12px;
+  touch-action: pan-y pinch-zoom;
+  overflow: clip;
+  margin-inline: calc(-1 * var(--panel-bleed));
+  transition: height 280ms cubic-bezier(.32, .72, 0, 1);
+}
+.swipe-track { display: flex; align-items: flex-start; gap: 0; will-change: transform; }
+.swipe-panel { flex: 0 0 100%; min-width: 0; padding-inline: var(--panel-bleed); outline-offset: -2px; }
+.swipe-panels:not([data-moving]) .swipe-panel:not([data-active]) { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) { .swipe-panels { transition: none; } .swipe-tabs button { transition: none; } }
 .bank-connections { margin-top: 0; }
 .bank-connections .pluggy-app:first-of-type { margin-top: 4px; padding-top: 0; border-top: 0; }
 .bank-connections > .subtle { margin: 4px 0 12px; }
@@ -494,7 +514,7 @@
 .bank-connections .text-button { display: inline-flex; align-items: center; gap: 5px; }
 .bank-connections .danger-text { color: var(--danger); }
 .bank-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 14px; margin-top: 10px; }
-.bank-link .field input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem; }
+.bank-link .field input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .bank-link-help { display: flex; align-items: center; gap: 5px; margin-top: 18px; font-size: .8rem; text-align: start; }
 
 /* Open Finance guide in Perfil → Ajuda e suporte. */
@@ -512,12 +532,12 @@
 .pluggy-webhook { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .pluggy-webhook h3 { margin: 0 0 4px; font-size: .9rem; }
 .pluggy-webhook-url { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
-.pluggy-webhook-url input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .74rem; }
+.pluggy-webhook-url input { flex: 1; min-width: 0; min-height: 46px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .pluggy-app { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .pluggy-app h3 { margin: 0 0 4px; font-size: .9rem; }
 .pluggy-app .form-details { border-top: 0; }
 .pluggy-app-form { display: grid; gap: 12px; margin-top: 10px; }
-.pluggy-app-form .field input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .82rem; }
+.pluggy-app-form .field input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .pluggy-app-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 
 /* ——— Push notifications (Perfil → Notificações) ——— */

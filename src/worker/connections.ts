@@ -39,3 +39,21 @@ export const appOwnsItem = (
   source: { own: false } | { own: true; userId: string },
   owner: { user_id: string; own_app: boolean | null } | null,
 ) => Boolean(owner) && (source.own ? owner!.own_app === true && owner!.user_id === source.userId : owner!.own_app !== true);
+
+/**
+ * What to tell the user when Pluggy refuses `GET /items/{id}` (400, 401, 403 or 404): with a Passport
+ * application the usual cause is a connection that is not marked in "Conexões na API". Other statuses
+ * (rate limit, Pluggy down) are not a refusal of this item and keep their own message.
+ */
+export const itemRefusalMessage = (status: number) =>
+  [400, 401, 403, 404].includes(status)
+    ? "Essa conexão não está liberada para esta aplicação no Passport. Em Acesso via API, marque-a em Conexões na API e tente de novo."
+    : null;
+
+/**
+ * A short, one-line piece of an unexpected error to show next to the generic message, so the owner can
+ * read it back (the Worker's logs are not reachable from the app). Cut at 120 characters; secrets never
+ * travel in these messages (they come from Supabase, the runtime and our own code).
+ */
+export const errorDetail = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim().slice(0, 120);

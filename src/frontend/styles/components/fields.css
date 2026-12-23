@@ -1,4 +1,11 @@
 input, select { accent-color: var(--primary); }
+/* iOS Safari zooms the page when a field with text under 16px gets focus. Text fields, selects and
+   textareas are never smaller than that (without blocking the user's own zoom in the viewport). */
+input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="hidden"], [type="button"], [type="submit"], [type="reset"], [type="image"]),
+select,
+textarea {
+  font-size: max(1rem, 16px) !important;
+}
 input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
 input[type="number"]::-webkit-inner-spin-button,
 input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }

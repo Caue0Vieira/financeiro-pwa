@@ -5,7 +5,7 @@ import { categorizeEveryone, categorizePending, type Ai } from "./categorize";
 import { manifestFor } from "./manifest";
 import { PluggyError, pluggyClient, tokenHeader, validSignature, validToken, type Pluggy } from "./pluggy";
 import { deleteTransactions, syncItem, updateTransactions } from "./sync";
-import { appOwnsItem, canReachPluggy, staleConnections, usableWebhookToken, webhookTokenOf } from "./connections";
+import { appOwnsItem, canReachPluggy, errorDetail, itemRefusalMessage, staleConnections, usableWebhookToken, webhookTokenOf } from "./connections";
 import { marketRefreshDue, refreshMarketData } from "./marketData";
 import { hashToken, newToken, open as openSecret, seal as sealSecret, validKey } from "./credentials";
 import { pruneLog, runNotices, saoPauloClock, SubrequestBudget } from "./notifications";
@@ -168,9 +168,8 @@ async function registerItem(services: Services, request: Request, context: Conte
     ? { pluggy: await appFor(services, userId, Boolean(existing.own_app)), own: Boolean(existing.own_app) }
     : await newConnectionApp(services, userId);
   const item = await pluggy.item(id).catch((failure) => {
-    if (failure instanceof PluggyError && (failure.status === 404 || failure.status === 400)) {
-      throw new HttpError(404, "Conexão não encontrada na sua aplicação da Pluggy.");
-    }
+    const refusal = failure instanceof PluggyError ? itemRefusalMessage(failure.status) : null;
+    if (refusal) throw new HttpError(404, refusal);
     throw failure;
   });
   if (item.clientUserId && item.clientUserId !== userId) throw new HttpError(403, "Esta conexão não pertence à sua conta.");
@@ -811,7 +810,7 @@ export default {
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message }, error.status);
       console.error(pathname, error);
-      const message = error instanceof PluggyError ? error.message : "Não foi possível concluir. Tente de novo.";
+      const message = error instanceof PluggyError ? error.message : `Não foi possível concluir. Tente de novo. (Detalhe: ${errorDetail(error)})`;
       return json({ error: message }, 502);
     }
   },

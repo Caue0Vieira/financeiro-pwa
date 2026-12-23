@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { appOwnsItem, canReachPluggy, staleConnections, usableWebhookToken, webhookTokenOf } from './connections.ts';
+import { appOwnsItem, canReachPluggy, errorDetail, itemRefusalMessage, staleConnections, usableWebhookToken, webhookTokenOf } from './connections.ts';
 
 /** Minimal stand-in for `from("pluggy_items").select().eq().order().limit()`. */
 function itemsDb(rows) {
@@ -85,4 +85,18 @@ test('webhook: a user token only moves the connections of that same user, and th
   assert.equal(appOwnsItem({ own: true, userId: 'me' }, null), false, 'unknown item');
   assert.equal(appOwnsItem({ own: false }, server), true);
   assert.equal(appOwnsItem({ own: false }, mine), false, 'the server app cannot speak for a user app connection');
+});
+
+test('link: when Pluggy refuses the item (400, 401, 403, 404) the message says to release it in the Passport', () => {
+  for (const status of [400, 401, 403, 404]) {
+    assert.match(itemRefusalMessage(status), /não está liberada para esta aplicação no Passport.*Conexões na API/, String(status));
+  }
+  for (const status of [200, 429, 500, 502, 503]) assert.equal(itemRefusalMessage(status), null, String(status));
+});
+
+test('errors: an unexpected error shows a short one-line detail', () => {
+  assert.equal(errorDetail(new Error('duplicate key value violates unique constraint "x"')), 'duplicate key value violates unique constraint "x"');
+  assert.equal(errorDetail(new Error('linha 1\n  linha 2')), 'linha 1 linha 2');
+  assert.equal(errorDetail('texto solto'), 'texto solto');
+  assert.equal(errorDetail(new Error('x'.repeat(500))).length, 120);
 });

@@ -5,6 +5,12 @@ import { BankIcon } from "./BankIcon";
 import { Icon } from "./common";
 import { PanelSkeleton } from "./Skeleton";
 import { PluggyAppForm } from "./PluggyAppForm";
+import { SwipeTabs } from "./SwipeTabs";
+
+const tabs = [
+  { id: "connections", label: "Conexões" },
+  { id: "config", label: "Configuração" },
+] as const;
 
 const relative = new Intl.RelativeTimeFormat("pt-BR", { numeric: "auto" });
 function syncedLabel(iso: string | null) {
@@ -29,22 +35,19 @@ export function BankConnectionsPanel({
   onImported,
   showNotice,
   onOpenHelp,
-  view = "connections",
-  onOpenConfig,
 }: {
   connections?: BankConnections;
   onImported: () => Promise<void>;
   showNotice: (message: string, kind?: "success" | "error") => void;
   onOpenHelp: () => void;
-  /** "connections": the banks and their buttons. "config": the Pluggy application and linking an item by id. */
-  view?: "connections" | "config";
-  onOpenConfig?: () => void;
 }) {
   const { resolvedTheme } = useTheme();
   const [items, setItems] = useState<BankConnection[]>();
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [itemId, setItemId] = useState("");
+  /** "connections": the banks and their buttons. "config": the Pluggy application and linking an item by id. */
+  const [tab, setTab] = useState<"connections" | "config">("connections");
 
   const load = useCallback(async () => {
     if (connections) setItems(await connections.list());
@@ -61,6 +64,8 @@ export function BankConnectionsPanel({
       await Promise.all([load(), onImported()]);
       if (message) showNotice(message);
     } catch (error) {
+      // A failed link or sync can still have created or changed a connection: show what is there now.
+      await load().catch(() => undefined);
       showNotice(error instanceof Error ? error.message : "Não foi possível concluir.", "error");
     } finally {
       setBusy(null);
@@ -105,8 +110,7 @@ export function BankConnectionsPanel({
   if (!items && !loadFailed) return <PanelSkeleton rows={3} label="Carregando conexões…" />;
   const list = items ?? [];
 
-  if (view === "config") {
-    return (
+  const configSection = (
       <section className="panel screen-list bank-connections" aria-busy={busy !== null}>
         {list.some(({ ownApp }) => !ownApp) && (
           <p className="subtle pluggy-order">
@@ -151,10 +155,9 @@ export function BankConnectionsPanel({
           <Icon name="help" size={15} /> Como achar o ID? Ver passo a passo em Ajuda e suporte
         </button>
       </section>
-    );
-  }
+  );
 
-  return (
+  const connectionsSection = (
     <section className="panel screen-list bank-connections" aria-busy={busy !== null}>
       <header className="panel-head">
         <h2>Conexões</h2>
@@ -175,8 +178,8 @@ export function BankConnectionsPanel({
           fatura certa do cartão.
         </p>
       )}
-      {list.length === 0 && !loadFailed && onOpenConfig && (
-        <button type="button" className="text-button bank-link-help" onClick={onOpenConfig}>
+      {list.length === 0 && !loadFailed && (
+        <button type="button" className="text-button bank-link-help" onClick={() => setTab("config")}>
           <Icon name="bank" size={15} /> Configurar a Pluggy e vincular uma conexão
         </button>
       )}
@@ -222,5 +225,15 @@ export function BankConnectionsPanel({
         </div>
       ))}
     </section>
+  );
+
+  return (
+    <SwipeTabs
+      tabs={tabs}
+      selected={tab}
+      onSelect={setTab}
+      ariaLabel="Open Finance"
+      renderPanel={(id) => (id === "connections" ? connectionsSection : configSection)}
+    />
   );
 }

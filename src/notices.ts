@@ -80,7 +80,7 @@ export interface NoticeItem {
 }
 
 /** What the service worker shows. `url` opens the right screen (see FinanceApp). */
-export interface PushMessage { title: string; body: string; url: string; tag: string }
+interface PushMessage { title: string; body: string; url: string; tag: string }
 export interface Notice extends PushMessage { kind: NoticeKind; refs: string[] }
 
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -89,7 +89,7 @@ const dayMonth = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
 const list = (items: string[]) => new Intl.ListFormat('pt-BR').format(items);
 const fold = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
 
-export const screenUrl = (page: string) => `/?abrir=${page}`;
+const screenUrl = (page: string) => `/?abrir=${page}`;
 
 /** Bills (planned, not on a card) and recurring bills due tomorrow that were not recorded yet. */
 export function billsDueTomorrow(

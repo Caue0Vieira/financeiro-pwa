@@ -29,7 +29,7 @@ export type Ai = { run(model: string, input: Record<string, unknown>): Promise<u
 export const aiModel = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 /** Expense categories the app already uses (src/worker/mapping.ts and src/frontend/merchants.ts). */
-export const expenseCategories = [
+const expenseCategories = [
   "Mercado",
   "Alimentação",
   "Transporte",

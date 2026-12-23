@@ -23,7 +23,7 @@ export interface PurchaseInput {
   today?: string;
 }
 
-export interface MonthProjection {
+interface MonthProjection {
   month: string;
   income: number;
   fixed: number;

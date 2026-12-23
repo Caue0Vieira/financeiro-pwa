@@ -7,7 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  */
 
 /** Nix answers per user per day (São Paulo date). Workers AI's free allowance is shared by all. */
-export const nixDailyLimit = 40;
+const nixDailyLimit = 40;
 
 /** ADMIN_EMAILS: comma or space separated e-mails allowed to invite people. */
 export function isAdmin(email: string | undefined, adminEmails: string | undefined) {

@@ -9,9 +9,9 @@ import type { PaymentMode, PurchaseInput, PurchaseSimulation } from "./purchase.
  * user taps "Cadastrar", and then it goes through the same mutate() the screens use.
  */
 
-export type Flow = "income" | "expense";
+type Flow = "income" | "expense";
 
-export type CancellationAction =
+type CancellationAction =
   | { type: "endRecurrence"; ruleId: string; description: string; amount: number; startMonth: string; endMonth?: string; effectiveMonth?: string }
   | { type: "cancelDetected"; key: string; description: string; amount: number; cadence: DetectedSubscription["cadence"] }
   | { type: "removePlanned"; entryId: string; description: string; amount: number; date: string };
@@ -197,7 +197,7 @@ export function parseMoney(value: unknown): number | undefined {
 }
 
 /** Card mentioned by name ("no Nubank", "cartão inter"). */
-export function findCard(text: string, cards: readonly Card[]) {
+function findCard(text: string, cards: readonly Card[]) {
   const folded = fold(text);
   return cards.find((card) =>
     fold(card.name)
@@ -284,12 +284,12 @@ const flowOf = (value: unknown): Flow | undefined => {
 };
 
 /** First invoice a card purchase made today falls into (next month when the card has no dates). */
-export function firstCardMonth(card: Card | undefined, today: string) {
+function firstCardMonth(card: Card | undefined, today: string) {
   return invoiceMonthOf(today, card?.closingDay ?? null, card?.dueDay ?? null) ?? shiftMonth(today.slice(0, 7), 1);
 }
 
 /** Validates one action the AI proposed; null when it can't be used. */
-export function toProposed(raw: unknown, { cards, today, accounts }: Context): ProposedAction | null {
+function toProposed(raw: unknown, { cards, today, accounts }: Context): ProposedAction | null {
   if (!raw || typeof raw !== "object") return null;
   const item = raw as Record<string, unknown>;
   const kind = fold(text(item.tipo));
@@ -486,7 +486,7 @@ export function actionsGuide(today: string, cards: readonly Card[]) {
 }
 
 /** "card:<id>" or "account:<id>" for the card or account named in the text; "" when none. */
-export function paymentFor(text: string, cards: readonly Card[], accounts: readonly Account[]) {
+function paymentFor(text: string, cards: readonly Card[], accounts: readonly Account[]) {
   const active = cards.filter((item) => !item.archived);
   const card = findCard(text, active);
   if (card) return `card:${card.id}`;
@@ -506,7 +506,7 @@ const accented = (word: string) =>
   word.replace(/a/g, "[aáàâã]").replace(/e/g, "[eéê]").replace(/i/g, "[ií]").replace(/o/g, "[oóôõ]").replace(/u/g, "[uú]").replace(/c/g, "[cç]");
 
 /** Date said in the message ("ontem", "dia 12", "12/11", "na segunda") and how to cut it out; null when none. */
-export function spokenDate(text: string, today: string): { date: string; match: RegExp } | null {
+function spokenDate(text: string, today: string): { date: string; match: RegExp } | null {
   const folded = fold(text);
   const relative = folded.match(/\b(anteontem|ontem|hoje)\b/);
   if (relative) {

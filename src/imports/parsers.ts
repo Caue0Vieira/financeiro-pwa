@@ -1,5 +1,5 @@
 /** Local-only parsers for bank statements and card invoices. Values are cents. */
-export type ImportKind = 'income' | 'expense' | 'transfer' | 'invoice_payment' | 'review';
+type ImportKind = 'income' | 'expense' | 'transfer' | 'invoice_payment' | 'review';
 export interface ImportedTransaction {
   date: string;
   description: string;
@@ -72,7 +72,7 @@ export function parseDelimited(text: string, delimiter: string): string[][] {
   return rows;
 }
 
-export function classify(description: string, amount: number): Pick<ImportedTransaction, 'kind' | 'category'> {
+function classify(description: string, amount: number): Pick<ImportedTransaction, 'kind' | 'category'> {
   const normalized = description.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   if (/\b(pagamento|pagto|pgto|debito)\b.*\bfatura\b|\bfatura\b.*\b(pagamento|pagto|pgto|debito)\b/.test(normalized)) return { kind: 'invoice_payment', category: 'Pagamento de fatura' };
   if (/\b(pix|transferencia|ted|doc)\b/.test(normalized)) return { kind: 'review', category: 'Revisar' };

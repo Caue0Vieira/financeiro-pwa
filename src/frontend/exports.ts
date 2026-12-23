@@ -16,7 +16,7 @@ const money = (cents: number) => currency.format(cents / 100).replace(/ /g, " "
 const brDate = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)}`;
 
 type Names = { accounts: readonly Account[]; cards: readonly Card[] };
-export const sourceName = (entry: Entry, { accounts, cards }: Names) =>
+const sourceName = (entry: Entry, { accounts, cards }: Names) =>
   (entry.cardId && cards.find(({ id }) => id === entry.cardId)?.name)
   || (entry.accountId && accounts.find(({ id }) => id === entry.accountId)?.name)
   || "";

@@ -73,7 +73,7 @@ import { brandName } from "../brand";
 import { dateLabel, kindLabel, money, monthName } from "../format";
 import { findMerchant, isShopping } from "../merchants";
 
-export function PixGlyph({
+function PixGlyph({
   size = 19,
   strokeWidth: _strokeWidth,
   className,

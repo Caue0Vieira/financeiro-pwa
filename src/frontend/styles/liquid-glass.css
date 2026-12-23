@@ -40,7 +40,6 @@
   --chart-income: var(--a-600);
   --chart-income-active: var(--a-900);
   --chart-expenses: var(--a-200);
-  --chart-expenses-active: var(--a-300);
   --home-accent: var(--a-700);
   --home-greeting: var(--a-600);
   --home-action: var(--a-100);
@@ -118,7 +117,6 @@
   --chart-income: var(--a-500);
   --chart-income-active: var(--a-200);
   --chart-expenses: color-mix(in srgb, var(--a-700) 45%, #2a2f45);
-  --chart-expenses-active: color-mix(in srgb, var(--a-500) 60%, #6d86e6);
   --chart-category-1: var(--a-500);
   --picker-option-hover: color-mix(in srgb, var(--a-500) 15%, transparent);
   --feature-start: color-mix(in srgb, var(--a-900) 60%, #0d0d15);
@@ -505,7 +503,7 @@
 /* Lists, rows, tiles */
 :root[data-theme] .income,
 :root[data-theme] .home-entry-row .income { color: var(--positive); }
-:root[data-theme] :is(.metric-icon, .tile-icon, .transaction-icon) {
+:root[data-theme] :is(.tile-icon, .transaction-icon) {
   background: var(--lg-chip);
   color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--lg-chip-edge), inset 0 1px 0 #ffffff1f;
@@ -518,7 +516,6 @@
   color: var(--accent);
 }
 :root[data-theme] .invoice-alerts { border: 0; border-radius: 20px; }
-:root[data-theme] .institution-heading { background: var(--accent-soft); }
 :root[data-theme] .donut > div { background: var(--bg-raised); }
 :root[data-theme] progress { background: var(--lg-track); }
 :root[data-theme] progress::-webkit-progress-bar { background: var(--lg-track); }
@@ -549,7 +546,6 @@
 :root[data-theme] .feature-button,
 :root[data-theme] .budget-card .feature-button { background: #ffffff1f; box-shadow: inset 0 1px 0 #ffffff40; }
 :root[data-theme="dark"] .profile-budget-ring > strong { background: var(--bg-raised); }
-:root[data-theme] .reference-investment-cta { background: var(--primary-gradient); color: #fff; }
 :root[data-theme] .spend-pop { background: var(--mat-thick); color: var(--text); box-shadow: var(--specular), var(--shadow); }
 :root[data-theme] .spend-pop::after { border-top-color: var(--lg-pop-tail); }
 

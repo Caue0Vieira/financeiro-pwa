@@ -176,14 +176,17 @@ export function createSupabaseService(
       }));
     },
     connectToken: (itemId) => api<{ connectToken: string }>("connect-token", "POST", { itemId }).then((r) => r.connectToken),
-    register: (itemId) => api("items", "POST", { itemId }),
+    register: (itemId) => api<{ inserted: number; warning?: string }>("items", "POST", { itemId }),
     /** One request per connection: a single Worker invocation can't import several banks at once. */
     async sync() {
       let inserted = 0;
+      const warnings: string[] = [];
       const failed: string[] = [];
       for (const { itemId, bank } of await bankConnections.list()) {
         try {
-          inserted += (await api<{ inserted: number }>(`items/${encodeURIComponent(itemId)}/sync`)).inserted;
+          const result = await api<{ inserted: number; warning?: string }>(`items/${encodeURIComponent(itemId)}/sync`);
+          inserted += result.inserted;
+          if (result.warning) warnings.push(`${bank}: ${result.warning}`);
         } catch (error) {
           failed.push(`${bank}: ${error instanceof Error ? error.message : "erro"}`);
         }
@@ -191,7 +194,7 @@ export function createSupabaseService(
       if (failed.length) {
         throw new Error(`${inserted} lançamento(s) novo(s). Não foi possível sincronizar ${failed.join("; ")}`);
       }
-      return { inserted };
+      return { inserted, ...(warnings.length && { warning: warnings.join(" ") }) };
     },
     remove: (itemId) => api<void>(`items/${encodeURIComponent(itemId)}`, "DELETE"),
   };

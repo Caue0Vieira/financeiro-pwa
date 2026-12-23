@@ -4,12 +4,32 @@ import { inferCategory } from "../frontend/merchants.ts";
 import { descriptionKey, loadRules } from "./categorize.ts";
 import type { Pluggy, PluggyItem } from "./pluggy.ts";
 import { syncInvestments } from "./investments.ts";
+import { errorDetail } from "./connections.ts";
 
 type Link = { pluggy_account_id: string; account_id: string | null; card_id: string | null };
 
 const fail = (error: { message: string } | null) => {
   if (error) throw new Error(error.message);
 };
+/**
+ * A failure of one named step of the sync, so the app can say what failed ("Falhou ao importar
+ * lançamentos de Conta: …") instead of a generic message. `cause` keeps the original error.
+ */
+export class SyncError extends Error {
+  readonly stage: string;
+  constructor(stage: string, cause: unknown) {
+    super(`Falhou ao ${stage}: ${errorDetail(cause)}`, { cause });
+    this.stage = stage;
+  }
+}
+async function step<T>(stage: string, task: () => Promise<T>): Promise<T> {
+  try {
+    return await task();
+  } catch (failure) {
+    throw failure instanceof SyncError ? failure : new SyncError(stage, failure);
+  }
+}
+
 /** Unique violation: another sync of the same item (webhook, cron, "Sincronizar") got there first. */
 const duplicate = (error: { code?: string } | null) => error?.code === "23505";
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
@@ -133,96 +153,100 @@ export async function syncItem(
   itemId: string,
   options: { dateFrom?: string; maxMovementReads?: number } = {},
 ) {
-  const [item, accounts, stored, rules] = await Promise.all([
+  const [item, accounts, stored, rules] = await step("ler a conexão e as contas na Pluggy", () => Promise.all([
     pluggy.item(itemId),
     pluggy.accounts(itemId),
     db.from("pluggy_items").select("last_synced_at, history_synced_at").eq("item_id", itemId).eq("user_id", userId).single(),
     loadRules(db, userId),
-  ]);
+  ]));
   const learned = (description: string) => rules.get(descriptionKey(description));
   const categorize = (description: string) => learned(description) ?? inferCategory(description);
-  fail(stored.error);
+  await step("ler a conexão e as contas na Pluggy", async () => fail(stored.error));
   const lastSync = stored.data?.last_synced_at as string | null;
   const fullHistory = !stored.data?.history_synced_at;
   const dateFrom = options.dateFrom ?? (fullHistory || !lastSync
     ? daysAgo(historyDays)
     : daysAgo(Math.ceil((Date.now() - Date.parse(lastSync)) / 86_400_000) + 10));
-  const links = await linkAccounts(db, userId, item, accounts);
+  const links = await step("vincular as contas e os cartões", () => linkAccounts(db, userId, item, accounts));
   const today = saoPauloDate(new Date().toISOString());
 
   let inserted = 0;
   for (const account of accounts) {
-    const link = links.get(account.id)!;
-    const target = link.card_id ? { column: "card_id", id: link.card_id } : { column: "account_id", id: link.account_id! };
-    // Few round trips per account: the Workers free plan allows 50 subrequests per invocation.
-    let closingDay: number | null = null;
-    let dueDay: number | null = null;
-    if (link.card_id) {
-      const card = await db.from("cards").update({
-        bill_balance_cents: cents(account.balance),
-        credit_limit_cents: cents(account.creditData?.creditLimit),
-        available_limit_cents: cents(account.creditData?.availableCreditLimit),
-        limits_synced_at: new Date().toISOString(),
-      }).eq("id", link.card_id).eq("user_id", userId).select("closing_day, due_day").single();
-      fail(card.error);
-      closingDay = card.data!.closing_day;
-      dueDay = card.data!.due_day;
-    } else {
-      // Bank balance today, shown on the Bancos screen next to the bank.
-      const saved = await db.from("pluggy_accounts")
-        .update({ balance_cents: cents(account.balance), balance_synced_at: new Date().toISOString() })
-        .eq("pluggy_account_id", account.id).eq("user_id", userId);
-      if (saved.error) console.error("bank balance", account.id, saved.error.message);
-    }
-    const transactions = await pluggy.transactions(account.id, { dateFrom });
-    if (!transactions.length) continue;
+    try {
+      const link = links.get(account.id)!;
+      const target = link.card_id ? { column: "card_id", id: link.card_id } : { column: "account_id", id: link.account_id! };
+      // Few round trips per account: the Workers free plan allows 50 subrequests per invocation.
+      let closingDay: number | null = null;
+      let dueDay: number | null = null;
+      if (link.card_id) {
+        const card = await db.from("cards").update({
+          bill_balance_cents: cents(account.balance),
+          credit_limit_cents: cents(account.creditData?.creditLimit),
+          available_limit_cents: cents(account.creditData?.availableCreditLimit),
+          limits_synced_at: new Date().toISOString(),
+        }).eq("id", link.card_id).eq("user_id", userId).select("closing_day, due_day").single();
+        fail(card.error);
+        closingDay = card.data!.closing_day;
+        dueDay = card.data!.due_day;
+      } else {
+        // Bank balance today, shown on the Bancos screen next to the bank.
+        const saved = await db.from("pluggy_accounts")
+          .update({ balance_cents: cents(account.balance), balance_synced_at: new Date().toISOString() })
+          .eq("pluggy_account_id", account.id).eq("user_id", userId);
+        if (saved.error) console.error("bank balance", account.id, saved.error.message);
+      }
+      const transactions = await pluggy.transactions(account.id, { dateFrom });
+      if (!transactions.length) continue;
 
-    const purchasesNegative = account.type === "CREDIT" && purchasesAreNegative(transactions);
-    const rows = spreadInstallments(transactions
-      .map((tx) => mapTransaction(tx, account, { closingDay, dueDay, purchasesNegative, categorize, today }))
-      .filter((row) => row !== null));
+      const purchasesNegative = account.type === "CREDIT" && purchasesAreNegative(transactions);
+      const rows = spreadInstallments(transactions
+        .map((tx) => mapTransaction(tx, account, { closingDay, dueDay, purchasesNegative, categorize, today }))
+        .filter((row) => row !== null));
 
-    // Everything this account already imported in the window (dates in São Paulo can be a day
-    // before Pluggy's UTC date, hence the margin).
-    const known = new Map<string, { kind: string; category: string }>();
-    const since = new Date(Date.parse(dateFrom) - 3 * 86_400_000).toISOString().slice(0, 10);
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await db.from("transactions").select("external_id, kind, category")
-        .eq("user_id", userId).eq(target.column, target.id).eq("source", "pluggy").gte("occurred_on", since)
-        .order("id").range(from, from + 999);
-      fail(error);
-      for (const { external_id, kind, category } of data ?? []) known.set(external_id, { kind, category });
-      if ((data?.length ?? 0) < 1000) break;
-    }
+      // Everything this account already imported in the window (dates in São Paulo can be a day
+      // before Pluggy's UTC date, hence the margin).
+      const known = new Map<string, { kind: string; category: string }>();
+      const since = new Date(Date.parse(dateFrom) - 3 * 86_400_000).toISOString().slice(0, 10);
+      for (let from = 0; ; from += 1000) {
+        const { data, error } = await db.from("transactions").select("external_id, kind, category")
+          .eq("user_id", userId).eq(target.column, target.id).eq("source", "pluggy").gte("occurred_on", since)
+          .order("id").range(from, from + 999);
+        fail(error);
+        for (const { external_id, kind, category } of data ?? []) known.set(external_id, { kind, category });
+        if ((data?.length ?? 0) < 1000) break;
+      }
 
-    const corrections = new Map<string, string[]>();
-    for (const row of rows) {
-      const old = known.get(row.external_id);
-      if (!old || !(row.kind === "transfer" || row.category === "Rendimentos")) continue;
-      if ((old.kind === row.kind && old.category === row.category) || !automaticCategories.has(old.category)) continue;
-      const key = `${row.kind}\u0000${row.category}`;
-      corrections.set(key, [...(corrections.get(key) ?? []), row.external_id]);
-    }
-    for (const [key, ids] of corrections) {
-      const [kind, category] = key.split("\u0000");
-      const { error } = await db.from("transactions").update({ kind, category })
-        .eq("user_id", userId).eq(target.column, target.id).eq("source", "pluggy").in("external_id", ids);
-      fail(error);
-    }
+      const corrections = new Map<string, string[]>();
+      for (const row of rows) {
+        const old = known.get(row.external_id);
+        if (!old || !(row.kind === "transfer" || row.category === "Rendimentos")) continue;
+        if ((old.kind === row.kind && old.category === row.category) || !automaticCategories.has(old.category)) continue;
+        const key = `${row.kind}\u0000${row.category}`;
+        corrections.set(key, [...(corrections.get(key) ?? []), row.external_id]);
+      }
+      for (const [key, ids] of corrections) {
+        const [kind, category] = key.split("\u0000");
+        const { error } = await db.from("transactions").update({ kind, category })
+          .eq("user_id", userId).eq(target.column, target.id).eq("source", "pluggy").in("external_id", ids);
+        fail(error);
+      }
 
-    let fresh = rows.filter((row) => !known.has(row.external_id));
-    if (fullHistory && fresh.length) {
-      fresh = skipAlreadyThere(fresh, await heldBy(db, userId, target, since, new Set(rows.map((row) => row.external_id))));
-    }
-    const toInsert = fresh
-      .map((row) => ({
-        ...row,
-        user_id: userId,
-        [target.column]: target.id,
-        category_source: learned(row.description) === row.category ? "rule" : null,
-      }));
-    for (let i = 0; i < toInsert.length; i += 500) {
-      inserted += await insertNew(db, userId, target, toInsert.slice(i, i + 500));
+      let fresh = rows.filter((row) => !known.has(row.external_id));
+      if (fullHistory && fresh.length) {
+        fresh = skipAlreadyThere(fresh, await heldBy(db, userId, target, since, new Set(rows.map((row) => row.external_id))));
+      }
+      const toInsert = fresh
+        .map((row) => ({
+          ...row,
+          user_id: userId,
+          [target.column]: target.id,
+          category_source: learned(row.description) === row.category ? "rule" : null,
+        }));
+      for (let i = 0; i < toInsert.length; i += 500) {
+        inserted += await insertNew(db, userId, target, toInsert.slice(i, i + 500));
+      }
+    } catch (failure) {
+      throw failure instanceof SyncError ? failure : new SyncError(`importar os lançamentos de ${account.marketingName || account.name}`, failure);
     }
   }
 
@@ -234,9 +258,18 @@ export async function syncItem(
       connector_name: bankNameFor(item.connector.name, accounts),
     })
     .eq("item_id", itemId).eq("user_id", userId);
-  fail(updated.error);
+  // The transactions are in. A failure to save the connection's status or to read its investments is
+  // reported next to the result, but does not undo or fail the import (the next sync picks it up).
+  const warnings: string[] = [];
+  if (updated.error) {
+    console.error("pluggy item status", itemId, updated.error.message);
+    warnings.push(`Lançamentos importados, mas falhou ao gravar o status da conexão: ${errorDetail(updated.error)}`);
+  }
   const investments = await syncInvestments(db, pluggy, userId, item, { maxMovementReads: options.maxMovementReads });
-  return { inserted, investments };
+  if (investments.status === "error") {
+    warnings.push(`Lançamentos importados, mas falhou ao ler os investimentos${investments.error ? `: ${investments.error}` : ""}`);
+  }
+  return { inserted, investments, ...(warnings.length && { warning: warnings.join(" ") }) };
 }
 
 type Target = { column: string; id: string };

@@ -254,12 +254,12 @@ test('a connection made without the investments product is flagged for one recon
   assert.equal((await syncInvestments(memoryDb({ pluggy_items: seedItem() }), pluggyFake({ investments: [], failInvestments: new PluggyError(404, 'sem produto') }), user, without)).status, 'reconnect');
 });
 
-test('a Pluggy failure is reported as an error without writing or throwing, so the transactions sync is not affected', async () => {
+test('a Pluggy failure is reported as an error, marks the connection and does not throw, so the transactions sync is not affected', async () => {
   const db = memoryDb({ pluggy_items: seedItem() });
   const result = await syncInvestments(db, pluggyFake({ failInvestments: new PluggyError(500, 'fora do ar') }), user, item);
-  assert.deepEqual(result, { status: 'error', imported: 0 });
+  assert.deepEqual(result, { status: 'error', imported: 0, error: 'fora do ar' });
   assert.deepEqual(db.tables().investments, []);
-  assert.equal(db.tables().pluggy_items[0].investments_status, undefined);
+  assert.equal(db.tables().pluggy_items[0].investments_status, 'error');
 });
 
 const now = new Date('2026-12-21T12:00:00Z');

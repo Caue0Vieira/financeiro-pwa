@@ -98,5 +98,6 @@ test('errors: an unexpected error shows a short one-line detail', () => {
   assert.equal(errorDetail(new Error('duplicate key value violates unique constraint "x"')), 'duplicate key value violates unique constraint "x"');
   assert.equal(errorDetail(new Error('linha 1\n  linha 2')), 'linha 1 linha 2');
   assert.equal(errorDetail('texto solto'), 'texto solto');
+  assert.equal(errorDetail({ message: 'connection reset', code: '08006' }), 'connection reset', 'a Supabase error is a plain object with a message');
   assert.equal(errorDetail(new Error('x'.repeat(500))).length, 120);
 });

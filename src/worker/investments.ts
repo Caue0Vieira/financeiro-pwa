@@ -1,3 +1,4 @@
+import { errorDetail } from "./connections.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { saoPauloDate } from "./mapping.ts";
 import { PluggyError, type Pluggy, type PluggyItem } from "./pluggy.ts";
@@ -179,12 +180,19 @@ export async function syncInvestments(
   userId: string,
   item: PluggyItem,
   options: { maxMovementReads?: number } = {},
-): Promise<{ status: InvestmentsStatus; imported: number }> {
+): Promise<{ status: InvestmentsStatus; imported: number; error?: string }> {
   try {
     return await run(db, pluggy, userId, item, options.maxMovementReads ?? 6);
   } catch (failure) {
     console.error("pluggy investments", item.id, failure);
-    return { status: "error", imported: 0 };
+    // Best effort: the connection says it had an error reading investments (the status the app already knows).
+    try {
+      await db.from("pluggy_items").update({ investments_status: "error", investments_synced_at: new Date().toISOString() })
+        .eq("item_id", item.id).eq("user_id", userId);
+    } catch (marking) {
+      console.error("pluggy investments status", item.id, marking);
+    }
+    return { status: "error", imported: 0, error: errorDetail(failure) };
   }
 }
 

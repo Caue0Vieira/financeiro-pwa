@@ -426,7 +426,7 @@ export interface BankConnections {
   /** Short-lived token for the Pluggy Connect widget (new connection, or `itemId` to reconnect). */
   connectToken(itemId?: string): Promise<string>;
   /** Stores a connection created in the widget and imports its transactions. */
-  register(itemId: string): Promise<{ inserted: number }>;
-  sync(): Promise<{ inserted: number }>;
+  register(itemId: string): Promise<{ inserted: number; warning?: string }>;
+  sync(): Promise<{ inserted: number; warning?: string }>;
   remove(itemId: string): Promise<void>;
 }

@@ -8,7 +8,7 @@ register('data:text/javascript,' + encodeURIComponent(`
     if (/\\.(svg|png|webp)$/.test(url)) return { format: 'module', source: 'export default ' + JSON.stringify(url), shortCircuit: true };
     return next(url, context);
   }`));
-const { deleteTransactions, skipAlreadyThere, syncItem, updateTransactions } = await import('./sync.ts');
+const { deleteTransactions, skipAlreadyThere, SyncError, syncItem, updateTransactions } = await import('./sync.ts');
 
 /**
  * In-memory stand-in for the Supabase client with the unique keys that matter here. Every query
@@ -220,4 +220,58 @@ test('re-running the first sync of an item after a partial import does not drop 
   const result = await syncItem(db, bank, user, 'item-1');
   assert.equal(result.inserted, 1, 'the missing CAFE comes back: the row already saved from this item is not counted against it');
   assert.equal(db.tables().transactions.length, 2);
+});
+
+/** A db whose update of the connection's sync status fails, like a database that goes away right after the import. */
+const failingStatusUpdate = (db) => ({
+  ...db,
+  from(table) {
+    const chain = db.from(table);
+    if (table !== 'pluggy_items') return chain;
+    const update = chain.update;
+    chain.update = (payload) => {
+      const next = update(payload);
+      if ('last_synced_at' in payload) next.then = (resolve) => resolve({ data: null, error: { message: 'connection reset' } });
+      return next;
+    };
+    return chain;
+  },
+});
+
+test('a failure reading the investments keeps the connection and the import, marks the connection and says so', async () => {
+  const db = memoryDb();
+  link(db, 'item-1');
+  const bank = { ...pluggyItem('item-1', { 'pa-bank': [tx('t1', 'PADARIA', -12)] }), investments: async () => { throw new Error('boom na leitura'); } };
+  const result = await syncItem(db, bank, user, 'item-1');
+  assert.equal(result.inserted, 1, 'the transactions came in');
+  assert.equal(result.investments.status, 'error');
+  assert.match(result.warning, /Lançamentos importados, mas falhou ao ler os investimentos: boom na leitura/);
+  const row = db.tables().pluggy_items.find((item) => item.item_id === 'item-1');
+  assert.equal(row.investments_status, 'error', 'the connection records the error state it already had');
+  assert.ok(row.last_synced_at && row.history_synced_at, 'the connection is saved as synced');
+});
+
+test('a failure saving the status after the import does not fail the sync: the transactions stay and a warning says what happened', async () => {
+  const db = memoryDb();
+  link(db, 'item-1');
+  const result = await syncItem(failingStatusUpdate(db), pluggyItem('item-1', { 'pa-bank': [tx('t1', 'PADARIA', -12)] }), user, 'item-1');
+  assert.equal(result.inserted, 1);
+  assert.match(result.warning, /Lançamentos importados, mas falhou ao gravar o status da conexão: connection reset/);
+  assert.equal(db.tables().transactions.length, 1);
+});
+
+test('a failure in a step stops the sync and names the step', async () => {
+  const noAccounts = { ...pluggyItem('item-1', {}), accounts: async () => { throw new Error('Pluggy respondeu 503 em /accounts.'); } };
+  let db = memoryDb();
+  link(db, 'item-1');
+  await assert.rejects(syncItem(db, noAccounts, user, 'item-1'), (error) => {
+    assert.ok(error instanceof SyncError);
+    assert.equal(error.message, 'Falhou ao ler a conexão e as contas na Pluggy: Pluggy respondeu 503 em /accounts.');
+    return true;
+  });
+  db = memoryDb();
+  link(db, 'item-1');
+  const badTransactions = { ...pluggyItem('item-1', {}), transactions: async () => { throw new Error('Pluggy respondeu 500 em /transactions.'); } };
+  await assert.rejects(syncItem(db, badTransactions, user, 'item-1'), /Falhou ao importar os lançamentos de Conta: Pluggy respondeu 500 em \/transactions\./);
+  assert.ok(db.tables().pluggy_items.some((item) => item.item_id === 'item-1'), 'the connection row is still there');
 });

@@ -130,9 +130,9 @@ export function BankConnectionsPanel({
             event.preventDefault();
             const id = itemId.trim();
             void run("link", async () => {
-              const { inserted } = await connections.register(id);
+              const { inserted, warning } = await connections.register(id);
               setItemId("");
-              return `Conexão vinculada. ${imported(inserted)}`;
+              return `Conexão vinculada. ${imported(inserted)}${warning ? ` ${warning}` : ""}`;
             });
           }}
         >
@@ -165,7 +165,10 @@ export function BankConnectionsPanel({
           <button
             className="text-button"
             disabled={busy !== null}
-            onClick={() => void run("sync", async () => imported((await connections.sync()).inserted))}
+            onClick={() => void run("sync", async () => {
+              const { inserted, warning } = await connections.sync();
+              return `${imported(inserted)}${warning ? ` ${warning}` : ""}`;
+            })}
           >
             <Icon name="repeat" size={15} /> {busy === "sync" ? "Sincronizando…" : "Sincronizar"}
           </button>

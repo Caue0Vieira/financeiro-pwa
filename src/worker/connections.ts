@@ -56,4 +56,6 @@ export const itemRefusalMessage = (status: number) =>
  * travel in these messages (they come from Supabase, the runtime and our own code).
  */
 export const errorDetail = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim().slice(0, 120);
+  (error instanceof Error ? error.message
+    : typeof error === "object" && error !== null && typeof (error as { message?: unknown }).message === "string" ? (error as { message: string }).message
+      : String(error)).replace(/\s+/g, " ").trim().slice(0, 120);

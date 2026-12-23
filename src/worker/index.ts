@@ -4,7 +4,7 @@ import { answer, ChatBodyTooLarge, ChatInputError, quotaExceeded, readChatInput 
 import { categorizeEveryone, categorizePending, type Ai } from "./categorize";
 import { manifestFor } from "./manifest";
 import { PluggyError, pluggyClient, tokenHeader, validSignature, validToken, type Pluggy } from "./pluggy";
-import { deleteTransactions, syncItem, updateTransactions } from "./sync";
+import { deleteTransactions, SyncError, syncItem, updateTransactions } from "./sync";
 import { appOwnsItem, canReachPluggy, errorDetail, itemRefusalMessage, staleConnections, usableWebhookToken, webhookTokenOf } from "./connections";
 import { marketRefreshDue, refreshMarketData } from "./marketData";
 import { hashToken, newToken, open as openSecret, seal as sealSecret, validKey } from "./credentials";
@@ -810,7 +810,9 @@ export default {
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message }, error.status);
       console.error(pathname, error);
-      const message = error instanceof PluggyError ? error.message : `Não foi possível concluir. Tente de novo. (Detalhe: ${errorDetail(error)})`;
+      const message = error instanceof SyncError || error instanceof PluggyError
+        ? error.message
+        : `Não foi possível concluir. Tente de novo. (Detalhe: ${errorDetail(error)})`;
       return json({ error: message }, 502);
     }
   },

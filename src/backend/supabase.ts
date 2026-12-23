@@ -177,7 +177,6 @@ export function createSupabaseService(
         investments: x.investments_status ?? null,
       }));
     },
-    connectToken: (itemId) => api<{ connectToken: string }>("connect-token", "POST", { itemId }).then((r) => r.connectToken),
     register: (itemId) => api<{ inserted: number; warning?: string }>("items", "POST", { itemId }),
     /** One request per connection: a single Worker invocation can't import several banks at once. */
     async sync() {

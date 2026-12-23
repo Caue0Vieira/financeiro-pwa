@@ -8,7 +8,7 @@ export const isSubscription = (category: string) =>
 
 const isOutflow = (entry: Entry) => entry.kind === "expense" || entry.kind === "refund";
 
-export type RecurringGroup = "fixed" | "subscriptions" | "income";
+type RecurringGroup = "fixed" | "subscriptions" | "income";
 
 export interface RecurringItem {
   rule: Recurrence;

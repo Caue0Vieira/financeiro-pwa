@@ -437,9 +437,7 @@ export interface BankConnections {
   /** A new secret URL for a webhook created in the Pluggy Passport; shown once, the previous one stops working. */
   webhookUrl(): Promise<string>;
   list(): Promise<BankConnection[]>;
-  /** Short-lived token for the Pluggy Connect widget (new connection, or `itemId` to reconnect). */
-  connectToken(itemId?: string): Promise<string>;
-  /** Stores a connection created in the widget and imports its transactions. */
+  /** Stores a connection created in the Pluggy Passport and imports its transactions. */
   register(itemId: string): Promise<{ inserted: number; warning?: string }>;
   sync(): Promise<{ inserted: number; warning?: string }>;
   remove(itemId: string): Promise<void>;

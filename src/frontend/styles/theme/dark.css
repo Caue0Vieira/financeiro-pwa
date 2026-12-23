@@ -46,7 +46,6 @@
   --chart-income: #a78bfa;
   --chart-income-active: #ddd2ff;
   --chart-expenses: #3c4f9c;
-  --chart-expenses-active: #6d86e6;
   --shadow: 0 18px 40px -18px #03020ab3;
   --overlay-backdrop: #07061199;
   --overlay-shadow: 0 30px 80px -20px #000000b3, var(--specular);
@@ -85,10 +84,6 @@
   --login-haze: #0b0a18e8;
   --login-text: #ffffff;
   --login-muted: #9490b5;
-  --login-glass: linear-gradient(142deg, #ffffff12, #ffffff06);
-  --login-edge: #ffffff2e;
-  --login-depth: #03020a99;
-  --login-refract: #ffffff33;
   --login-focus: #c2b2ff;
   --login-error-bg: #ff6b8f24;
   --login-error-text: #ffd5df;

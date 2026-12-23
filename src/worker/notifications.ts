@@ -16,7 +16,7 @@ import { detectSubscriptions, lookbackDays, type ChargeGroup } from "../subscrip
  * pushes that don't fit wait for the next run because only what was delivered is logged.
  */
 
-export class BudgetExceeded extends Error {}
+class BudgetExceeded extends Error {}
 
 /** Counts subrequests (Supabase and push services) and refuses past the limit. */
 export class SubrequestBudget {
@@ -45,7 +45,7 @@ export function saoPauloClock(now: Date) {
   return { date: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
 }
 
-export type SubscriptionRow = {
+type SubscriptionRow = {
   id: string; user_id: string; endpoint: string; p256dh: string; auth: string; preferences: unknown;
 };
 type Device = SubscriptionRow & { prefs: PushPreferences };
@@ -54,7 +54,7 @@ export type Delivery = { device: Device; notice: Notice };
 const sentKey = (userId: string, kind: string, ref: string) => `${userId}\u0000${kind}\u0000${ref}`;
 
 /** Which notifications each device gets: its user's items not sent yet that it wants. */
-export function planDeliveries(devices: Device[], items: Map<string, NoticeItem[]>, sent: Set<string>): Delivery[] {
+function planDeliveries(devices: Device[], items: Map<string, NoticeItem[]>, sent: Set<string>): Delivery[] {
   return devices.flatMap((device) => {
     const pending = (items.get(device.user_id) ?? [])
       .filter((item) => !sent.has(sentKey(device.user_id, item.kind, item.ref)) && wants(device.prefs, item));
@@ -68,8 +68,7 @@ const fail = (error: { message: string } | null) => {
 const first = (month: string) => `${month}-01`;
 
 /** The items of each kind for these users (only the kinds asked for). */
-export async function loadItems(db: SupabaseClient, devices: Device[], kinds: NoticeKind[], now: Date) {
-  const users = [...new Set(devices.map(({ user_id }) => user_id))];
+async function loadItems(db: SupabaseClient, devices: Device[], kinds: NoticeKind[], now: Date) {
   const today = saoPauloClock(now).date;
   const month = today.slice(0, 7);
   const items = new Map<string, NoticeItem[]>();

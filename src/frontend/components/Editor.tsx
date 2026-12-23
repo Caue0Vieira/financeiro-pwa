@@ -5,12 +5,10 @@ import type {
   Entry,
   EntryKind,
   FinanceService,
-  Investment,
   InvestmentClass,
   InvestmentMovement,
   InvestmentPlan,
   Receipts,
-  Recurrence,
 } from "../../contracts";
 import { addDays, invoiceDates, todayInSaoPaulo } from "../../date";
 import { Icon } from "./common";
@@ -25,7 +23,7 @@ import { Select } from "./Select";
 import MoneyField from "./MoneyField";
 import { parseBrazilianAmount } from "../../imports/parsers";
 import { dateLabel, kindLabel, money, monthName } from "../format";
-import { findMerchant, inferCategory, isShopping, merchants } from "../merchants";
+import { inferCategory, merchants } from "../merchants";
 import type { EditModal } from "../types";
 
 const commonCategories = ["Alimentação", "Mercado", "Transporte", "Moradia", "Assinaturas", "Compras", "Lazer", "Saúde", "Educação"];

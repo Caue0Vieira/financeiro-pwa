@@ -100,7 +100,7 @@ function importedDetail(item: Dashboard["investments"][number]) {
     (analysis?.basis === "market" ? ", a preço de mercado do Tesouro" : analysis?.estimated ? ", valor atualizado na curva até hoje" : "");
 }
 
-export const investmentClassLabel: Record<InvestmentClass, string> = {
+const investmentClassLabel: Record<InvestmentClass, string> = {
   stock: "Ações", fund: "Fundos e ETFs", fixed_income: "Renda fixa", other: "Outros",
 };
 export const riskLabel: Record<InvestmentPlan["risk"], string> = { low: "baixa", medium: "média", high: "alta" };

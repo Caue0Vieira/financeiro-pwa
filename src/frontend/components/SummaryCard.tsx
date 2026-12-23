@@ -6,7 +6,7 @@ import { dateLabel, money } from "../format";
 import { Icon } from "./common";
 
 /** The numbers of a monthly summary (computed by the app) and the comment. */
-export function SummaryDetails({ summary, onSetGoal }: { summary: MonthlySummary; onSetGoal?: () => void }) {
+function SummaryDetails({ summary, onSetGoal }: { summary: MonthlySummary; onSetGoal?: () => void }) {
   return (
     <>
       <p className="summary-text">{summary.text}</p>

@@ -122,8 +122,6 @@ export function appliedFrom(movements: readonly MappedMovement[]) {
   return applied > 0 ? Math.max(0, applied - withdrawn) : null;
 }
 
-export type InvestmentRow = ReturnType<typeof mapInvestment>;
-
 /** The `investments` row for a Pluggy investment; null when it has no usable balance. */
 export function mapInvestment(
   investment: PluggyInvestment,

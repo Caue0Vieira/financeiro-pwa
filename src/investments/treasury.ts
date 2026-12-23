@@ -101,7 +101,7 @@ export function findBond(prices: readonly TreasuryPrice[], name: string, indexer
 }
 
 /** Latest sell price (what the Treasury pays on an early redemption) of a bond on or before `day`. */
-export function latestSellPrice(prices: readonly TreasuryPrice[], bond: { bond: string; matures_on: string }, day: string) {
+function latestSellPrice(prices: readonly TreasuryPrice[], bond: { bond: string; matures_on: string }, day: string) {
   let best: TreasuryPrice | null = null;
   for (const price of prices) {
     if (price.bond !== bond.bond || price.matures_on !== bond.matures_on || !price.sell_pu || price.sell_pu <= 0) continue;

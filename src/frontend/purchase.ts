@@ -1,6 +1,7 @@
 import type { Dashboard, Recurrence } from "../contracts.ts";
 import { invoiceMonthOf, shiftMonth, todayInSaoPaulo } from "../date.ts";
 import { installmentPlans } from "./commitments.ts";
+import { money as brl } from "./format.ts";
 
 /**
  * Purchase simulation and account summary for the assistant. Every number the assistant shows
@@ -23,7 +24,7 @@ export interface PurchaseInput {
   today?: string;
 }
 
-export interface MonthProjection {
+interface MonthProjection {
   month: string;
   income: number;
   fixed: number;
@@ -196,8 +197,6 @@ export function forecastSubscription(data: Dashboard, amount: number, cadence: "
   };
 }
 
-const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-const brl = (cents: number) => currency.format((cents || 0) / 100);
 const percent = (share: number) => `${Math.round(share * 1000) / 10}%`.replace(".", ",");
 
 const modeLabel: Record<PaymentMode, string> = {

@@ -138,15 +138,6 @@ async function ownedItem({ db }: Services, userId: string, itemId: unknown) {
 
 const body = async (request: Request) => (await request.json().catch(() => ({}))) as Record<string, unknown>;
 
-async function connectToken(services: Services, request: Request) {
-  const userId = await signedInUser(services, request);
-  const { itemId } = await body(request);
-  const pluggy = itemId !== undefined
-    ? await appFor(services, userId, (await ownedItem(services, userId, itemId)).own)
-    : (await newConnectionApp(services, userId)).pluggy;
-  return json({ connectToken: await pluggy.connectToken(userId, itemId as string | undefined) });
-}
-
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -800,7 +791,6 @@ export default {
         if (request.method === "DELETE") return await removeApp(services, request);
       }
       if (request.method === "POST" && pathname === "/api/pluggy/app/webhook-token") return await newWebhookUrl(services, request);
-      if (request.method === "POST" && pathname === "/api/pluggy/connect-token") return await connectToken(services, request);
       if (request.method === "POST" && pathname === "/api/pluggy/items") return await registerItem(services, request, context);
       if (request.method === "POST" && itemSyncRoute) return await syncOne(services, request, context, decodeURIComponent(itemSyncRoute[1]));
       if (request.method === "POST" && pathname === "/api/pluggy/sync") return await syncStalest(services, request, context);

@@ -11,7 +11,7 @@ import { aiModel, type Ai } from "./categorize.ts";
 type Inputs = Omit<SummaryInputs, "month"> & { user_id: string };
 
 /** Asks the AI for the comment; the app's own text when it fails or brings numbers. */
-export async function summaryComment(ai: Ai | undefined, numbers: ReturnType<typeof buildSummary>, month: string) {
+async function summaryComment(ai: Ai | undefined, numbers: ReturnType<typeof buildSummary>, month: string) {
   if (!ai) return fallbackText(numbers, month);
   try {
     const result = await ai.run(aiModel, { messages: summaryPrompt(numbers, month), max_tokens: 220, temperature: 0.4 });

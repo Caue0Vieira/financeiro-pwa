@@ -12,7 +12,8 @@ export function OpenFinanceGuide({ onOpenConnections }: { onOpenConnections: () 
       <ol>
         <li>
           Em <strong>passport.pluggy.ai</strong>, entre e conecte os seus bancos na <strong>Carteira</strong>. Cada banco
-          precisa ficar conectado; se aparecer "Reconexão necessária", toque em <strong>Reconectar</strong>.
+          precisa ficar conectado; se aparecer "Reconexão necessária", atualize a conexão no Passport e depois toque em{" "}
+          <strong>Sincronizar</strong> aqui.
         </li>
         <li>
           Abra <strong>Acesso via API</strong> e ative o acesso. Escolha os bancos em <strong>Conexões na API</strong>:

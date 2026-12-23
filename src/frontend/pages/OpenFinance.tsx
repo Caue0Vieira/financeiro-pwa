@@ -12,7 +12,7 @@ export default function OpenFinance({
 }: {
   connections?: BankConnections;
   onImported: () => Promise<void>;
-  showNotice: (message: string, kind?: "success" | "error") => void;
+  showNotice: (message: string, kind?: "success" | "error" | "warning") => void;
   navigate: (page: Page) => void;
 }) {
   return (

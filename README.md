@@ -139,7 +139,7 @@ Nada precisa ser cadastrado. A cada sincronização (cron de hora em hora, webho
 
 O Open Finance envia `amountProfit`, `annualRate` e as rentabilidades como `null`, então o app calcula ([src/investments/](src/investments/), regras portadas do Carteirada, veja [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)): renda fixa na curva (CDI, Selic, IPCA+ e prefixado, dias úteis ANBIMA) com o IR regressivo, Tesouro a preço de mercado e a rentabilidade mês a mês contra o CDI. CDI, Selic e IPCA vêm da API pública do Banco Central e os preços do Tesouro do Tesouro Transparente; o Worker os guarda em `market_rates` e `treasury_prices` (sem chave nem segredo).
 
-Se uma conexão foi feita sem o produto de investimentos, a sincronização marca `pluggy_items.investments_status = 'reconnect'` e o app mostra **Reconectar** em Investimentos e em Conexões. É um passo único.
+Se uma conexão foi feita sem o produto de investimentos, a sincronização marca `pluggy_items.investments_status = 'reconnect'` e o app mostra, em Investimentos e em Conexões, "Atualize esta conexão no Pluggy Passport e toque em Sincronizar". É um passo único.
 
 Antes de publicar, aplique a migração `20261221120000_investments_pluggy.sql` no Supabase.
 

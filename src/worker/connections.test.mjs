@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { appOwnsItem, canReachPluggy, errorDetail, itemRefusalMessage, staleConnections, usableWebhookToken, webhookTokenOf } from './connections.ts';
+import { appOwnsItem, canReachPluggy, DatabaseError, errorDetail, isDatabaseError, itemRefusalMessage, staleConnections, usableWebhookToken, webhookTokenOf } from './connections.ts';
 
 /** Minimal stand-in for `from("pluggy_items").select().eq().order().limit()`. */
 function itemsDb(rows) {
@@ -100,4 +100,15 @@ test('errors: an unexpected error shows a short one-line detail', () => {
   assert.equal(errorDetail('texto solto'), 'texto solto');
   assert.equal(errorDetail({ message: 'connection reset', code: '08006' }), 'connection reset', 'a Supabase error is a plain object with a message');
   assert.equal(errorDetail(new Error('x'.repeat(500))).length, 120);
+});
+
+test('errors: only Supabase errors are recognised as database errors (the others get the generic message)', () => {
+  assert.equal(isDatabaseError(new DatabaseError('duplicate key')), true);
+  assert.equal(isDatabaseError({ code: '23505', message: 'duplicate key', details: 'Key (x)=(1) already exists.', hint: null }), true, 'the PostgREST error object the routes throw as it is');
+  assert.equal(isDatabaseError(Object.assign(new Error('x'), { name: 'PostgrestError' })), true);
+  assert.equal(isDatabaseError(new Error('Cannot read properties of undefined')), false);
+  assert.equal(isDatabaseError(new TypeError('fetch failed')), false);
+  assert.equal(isDatabaseError({ message: 'solto' }), false);
+  assert.equal(isDatabaseError('texto'), false);
+  assert.equal(isDatabaseError(null), false);
 });

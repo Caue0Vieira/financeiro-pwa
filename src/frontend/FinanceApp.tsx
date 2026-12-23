@@ -43,7 +43,7 @@ type Props = {
   onSignOut: () => Promise<void>;
 };
 
-type Notice = { message: string; kind: "success" | "error"; exiting?: boolean };
+type Notice = { message: string; kind: "success" | "error" | "warning"; exiting?: boolean };
 const toastVisibleMs = 1500;
 /** Pages of the phone tab bar, in order, for swiping between them. */
 const swipeTabs: Page[] = ["home", "analytics", "goals", "profile"];
@@ -379,8 +379,8 @@ export default function FinanceApp({
               </div>
             )}
           </div>
-          {notice?.kind === "error" && (
-            <div className="notice">
+          {(notice?.kind === "error" || notice?.kind === "warning") && (
+            <div className="notice" data-kind={notice.kind}>
               <span role="alert">{notice.message}</span>
               <button className="icon-button" onClick={() => setNotice(undefined)} aria-label="Dispensar aviso">
                 <Icon name="close" size={17} />

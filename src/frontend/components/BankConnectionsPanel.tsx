@@ -22,6 +22,10 @@ function syncedLabel(iso: string | null) {
 }
 const needsAttention = (status: string | null) =>
   Boolean(status && /error|waiting|login|outdated/i.test(status));
+/** What a finished task says: the message, and whether it is good news or a warning (it worked, with a problem). */
+type Outcome = { message: string; kind: "success" | "warning" };
+const outcome = (message: string, warning?: string): Outcome =>
+  warning ? { message: `${message} ${warning}`.trim(), kind: "warning" } : { message, kind: "success" };
 const imported = (count: number) =>
   count === 0 ? "Nenhuma compra nova." : count === 1 ? "1 lançamento importado." : `${count} lançamentos importados.`;
 
@@ -37,7 +41,7 @@ export function BankConnectionsPanel({
 }: {
   connections?: BankConnections;
   onImported: () => Promise<void>;
-  showNotice: (message: string, kind?: "success" | "error") => void;
+  showNotice: (message: string, kind?: "success" | "error" | "warning") => void;
   onOpenHelp: () => void;
 }) {
   const [items, setItems] = useState<BankConnection[]>();
@@ -55,12 +59,12 @@ export function BankConnectionsPanel({
     void load().catch(() => setLoadFailed(true));
   }, [load]);
 
-  async function run(key: string, task: () => Promise<string | void>) {
+  async function run(key: string, task: () => Promise<Outcome | void>) {
     setBusy(key);
     try {
-      const message = await task();
+      const outcome = await task();
       await Promise.all([load(), onImported()]);
-      if (message) showNotice(message);
+      if (outcome) showNotice(outcome.message, outcome.kind);
     } catch (error) {
       // A failed link or sync can still have created or changed a connection: show what is there now.
       await load().catch(() => undefined);
@@ -104,7 +108,8 @@ export function BankConnectionsPanel({
             void run("link", async () => {
               const { inserted, warning } = await connections.register(id);
               setItemId("");
-              return `Conexão vinculada. ${imported(inserted)}${warning ? ` ${warning}` : ""}`;
+              // The warning already says that the transactions came in, so the count is not repeated next to it.
+              return outcome(warning ? "Conexão vinculada." : `Conexão vinculada. ${imported(inserted)}`, warning);
             });
           }}
         >
@@ -139,7 +144,7 @@ export function BankConnectionsPanel({
             disabled={busy !== null}
             onClick={() => void run("sync", async () => {
               const { inserted, warning } = await connections.sync();
-              return `${imported(inserted)}${warning ? ` ${warning}` : ""}`;
+              return outcome(warning ? "" : imported(inserted), warning);
             })}
           >
             <Icon name="repeat" size={15} /> {busy === "sync" ? "Sincronizando…" : "Sincronizar"}
@@ -182,7 +187,7 @@ export function BankConnectionsPanel({
                   onClick={() => void run(item.itemId, async () => {
                     await connections.remove(item.itemId);
                     setConfirmRemove(null);
-                    return `${item.bank} desconectado.`;
+                    return outcome(`${item.bank} desconectado.`);
                   })}
                 >
                   Confirmar

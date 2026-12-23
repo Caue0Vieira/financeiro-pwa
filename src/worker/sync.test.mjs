@@ -275,3 +275,13 @@ test('a failure in a step stops the sync and names the step', async () => {
   await assert.rejects(syncItem(db, badTransactions, user, 'item-1'), /Falhou ao importar os lançamentos de Conta: Pluggy respondeu 500 em \/transactions\./);
   assert.ok(db.tables().pluggy_items.some((item) => item.item_id === 'item-1'), 'the connection row is still there');
 });
+
+test('a database failure while reading the connection is not blamed on Pluggy', async () => {
+  const db = memoryDb(); // no row for the item: the read of its sync state fails
+  await assert.rejects(syncItem(db, pluggyItem('item-1', {}), user, 'item-1'), (error) => {
+    assert.ok(error instanceof SyncError);
+    assert.match(error.message, /^Falhou ao ler os dados da conexão no banco: /);
+    assert.doesNotMatch(error.message, /na Pluggy/);
+    return true;
+  });
+});

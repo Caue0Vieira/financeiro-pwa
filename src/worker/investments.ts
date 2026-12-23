@@ -1,4 +1,4 @@
-import { errorDetail } from "./connections.ts";
+import { DatabaseError, errorDetail } from "./connections.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { saoPauloDate } from "./mapping.ts";
 import { PluggyError, type Pluggy, type PluggyItem } from "./pluggy.ts";
@@ -49,7 +49,7 @@ type Indexer = "cdi" | "selic" | "ipca" | "prefixed" | "other";
 type MovementKind = "contribution" | "withdrawal" | "distribution";
 
 const fail = (error: { message: string } | null) => {
-  if (error) throw new Error(error.message);
+  if (error) throw new DatabaseError(error.message);
 };
 /** Limits of the columns' checks (investment_movements.amount_cents, investments.rate_pct, external_id). */
 const maxMovementCents = 10_000_000_000;

@@ -4,12 +4,12 @@ import { inferCategory } from "../frontend/merchants.ts";
 import { descriptionKey, loadRules } from "./categorize.ts";
 import type { Pluggy, PluggyItem } from "./pluggy.ts";
 import { syncInvestments } from "./investments.ts";
-import { errorDetail } from "./connections.ts";
+import { DatabaseError, errorDetail } from "./connections.ts";
 
 type Link = { pluggy_account_id: string; account_id: string | null; card_id: string | null };
 
 const fail = (error: { message: string } | null) => {
-  if (error) throw new Error(error.message);
+  if (error) throw new DatabaseError(error.message);
 };
 /**
  * A failure of one named step of the sync, so the app can say what failed ("Falhou ao importar
@@ -153,15 +153,20 @@ export async function syncItem(
   itemId: string,
   options: { dateFrom?: string; maxMovementReads?: number } = {},
 ) {
-  const [item, accounts, stored, rules] = await step("ler a conexão e as contas na Pluggy", () => Promise.all([
+  const [item, accounts] = await step("ler a conexão e as contas na Pluggy", () => Promise.all([
     pluggy.item(itemId),
     pluggy.accounts(itemId),
-    db.from("pluggy_items").select("last_synced_at, history_synced_at").eq("item_id", itemId).eq("user_id", userId).single(),
-    loadRules(db, userId),
   ]));
+  const [stored, rules] = await step("ler os dados da conexão no banco", async () => {
+    const [row, learnedRules] = await Promise.all([
+      db.from("pluggy_items").select("last_synced_at, history_synced_at").eq("item_id", itemId).eq("user_id", userId).single(),
+      loadRules(db, userId),
+    ]);
+    fail(row.error);
+    return [row, learnedRules] as const;
+  });
   const learned = (description: string) => rules.get(descriptionKey(description));
   const categorize = (description: string) => learned(description) ?? inferCategory(description);
-  await step("ler a conexão e as contas na Pluggy", async () => fail(stored.error));
   const lastSync = stored.data?.last_synced_at as string | null;
   const fullHistory = !stored.data?.history_synced_at;
   const dateFrom = options.dateFrom ?? (fullHistory || !lastSync

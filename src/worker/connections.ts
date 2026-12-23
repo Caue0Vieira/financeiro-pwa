@@ -50,10 +50,26 @@ export const itemRefusalMessage = (status: number) =>
     ? "Essa conexão não está liberada para esta aplicação no Passport. Em Acesso via API, marque-a em Conexões na API e tente de novo."
     : null;
 
+/** A failure reported by Supabase (a query that came back with an error), kept apart from other exceptions. */
+export class DatabaseError extends Error {
+  override readonly name = "DatabaseError";
+}
+
 /**
- * A short, one-line piece of an unexpected error to show next to the generic message, so the owner can
- * read it back (the Worker's logs are not reachable from the app). Cut at 120 characters; secrets never
- * travel in these messages (they come from Supabase, the runtime and our own code).
+ * Whether an error came from Supabase: our `DatabaseError` or the PostgREST error object itself
+ * (`code`, `message`, `details`, `hint`), which the routes throw as it is.
+ */
+export const isDatabaseError = (error: unknown) =>
+  error instanceof DatabaseError
+  || (typeof error === "object" && error !== null && ((error as { name?: unknown }).name === "PostgrestError"
+    || (typeof (error as { code?: unknown }).code === "string" && typeof (error as { message?: unknown }).message === "string"
+      && ("details" in error || "hint" in error))));
+
+/**
+ * A short, one-line piece of an error's message, cut at 120 characters. Only `SyncError` messages and
+ * database errors are shown to the user with it (see the Worker's error handler); any other unexpected
+ * error gets the generic message. This does not filter secrets: it relies on those two kinds of message
+ * not containing any (our own step names and Supabase's text about the query).
  */
 export const errorDetail = (error: unknown) =>
   (error instanceof Error ? error.message

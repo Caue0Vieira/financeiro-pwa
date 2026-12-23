@@ -1,4 +1,5 @@
 import type { MonthlySummary, MonthlySummaryNumbers } from './contracts.ts';
+import { fold } from './search.ts';
 
 /**
  * Monthly summary: every number is computed here, from the month's totals (the SQL function
@@ -19,7 +20,6 @@ export interface SummaryInputs {
   largest: { description: string; amount: number; date: string } | null;
 }
 
-const fold = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
 
 export function buildSummary(input: SummaryInputs): MonthlySummaryNumbers {
   const totals = (rows: SummaryInputs['categories']) => {

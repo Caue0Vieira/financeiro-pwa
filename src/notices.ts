@@ -1,6 +1,7 @@
 import type { DetectedSubscription, PushPreferences } from './contracts.ts';
 import { addDays, dayInSaoPaulo, invoiceDates, shiftMonth } from './date.ts';
 import { chargeDate } from './recurring.ts';
+import { fold } from './search.ts';
 
 /**
  * Push notices: what each kind means, when it is due and the text it shows. Pure functions
@@ -87,7 +88,6 @@ const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: '
 const money = (cents: number) => currency.format(cents / 100);
 const dayMonth = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
 const list = (items: string[]) => new Intl.ListFormat('pt-BR').format(items);
-const fold = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
 
 const screenUrl = (page: string) => `/?abrir=${page}`;
 

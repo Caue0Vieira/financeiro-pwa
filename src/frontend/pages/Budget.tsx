@@ -2,6 +2,7 @@ import type { Dashboard } from "../../contracts";
 import { Spending } from "../components/charts";
 import { money } from "../format";
 import { Icon } from "../components/common";
+import { fold } from "../../search";
 import type { OpenEditor } from "../types";
 
 export default function Budget({
@@ -44,8 +45,6 @@ export default function Budget({
     </div>
   );
 }
-
-const fold = (text: string) => text.normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
 
 /** Limits per category (the same every month); the push notice comes at 80% and 100%. */
 function CategoryLimits({ data, openEditor }: { data: Dashboard; openEditor: OpenEditor }) {

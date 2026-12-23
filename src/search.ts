@@ -6,7 +6,8 @@ import type { Entry, EntrySearch } from './contracts.ts';
  */
 
 export const maxTags = 10;
-const fold = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
+/** Lower case, trimmed and without accents, to compare texts ("Açaí " → "acai"). */
+export const fold = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
 
 /** "Viagem Rio, #reforma, viagem rio" → ["viagem rio", "reforma"]. */
 export function normalizeTags(input: readonly string[] | string): string[] {

@@ -18,8 +18,10 @@ import "./styles/dashboard.css";
 import "./styles/reference.css";
 import "./styles/liquid-glass.css";
 import "./styles/tabbar.css";
+import "./styles/screen-change.css";
 import { useEntrance, useSpotlight } from "./motion/liquid";
 import { usePageGestures } from "./motion/gestures";
+import { prefersReducedMotion, useScreenChange, type Change } from "./motion/screens";
 
 const motionFeatures = () => import("./motion/features").then((module) => module.default);
 
@@ -59,6 +61,17 @@ const toastVisibleMs = 1500;
 /** Pages of the phone tab bar, in order, for swiping between them. */
 const swipeTabs: Page[] = ["home", "analytics", "goals", "profile"];
 const toastExitMs = 180;
+/** Screens opened by a card of another one that grows into them (`data-opens` marks the card). */
+const grownFrom: Partial<Record<Page, Page>> = { networth: "home" };
+/** How to go from one screen to the other; the pairs left out just switch. */
+function changeBetween(from: Page, to: Page): Change | undefined {
+  if (from === to || prefersReducedMotion()) return undefined;
+  if (grownFrom[to] === from) return { from, to, kind: "grow", direction: 1 };
+  if (grownFrom[from] === to) return { from, to, kind: "grow", direction: -1 };
+  const place = (page: Page) => swipeTabs.indexOf(grownFrom[page] ?? page);
+  if (place(from) < 0 || place(to) < 0) return undefined;
+  return { from, to, kind: "push", direction: place(to) > place(from) ? 1 : -1 };
+}
 /** Screens a link can open (`/?abrir=commitments`): push notifications and the manifest shortcuts. */
 const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "networth", "connections", "assistant", "profile", "subscriptions"];
 export function pageFromLink(href: string): Page | undefined {
@@ -100,6 +113,10 @@ export default function FinanceApp({
   usePreloadScreens();
   useSpotlight(shell);
   useEntrance(shell);
+  const screens = useScreenChange(page, focusHeading);
+  /** Where the screen with the card was scrolled to, to shrink back into it. */
+  const cardScroll = useRef(0);
+  const scrollOf = (change: Change) => (change.kind === "grow" && change.direction === -1 ? cardScroll.current : 0);
   const pullIndicator = useRef<HTMLDivElement>(null);
   const swipeIndicator = useRef<HTMLDivElement>(null);
   // Swiping sideways walks the tab bar on its pages and goes back everywhere else.
@@ -117,6 +134,20 @@ export default function FinanceApp({
       if (target === "back") goBack();
       else navigate(target);
       return true;
+    },
+    onHold: (direction) => {
+      const target = swipeTarget(direction);
+      const change = target && changeBetween(page, target === "back" ? trail.current.at(-1) ?? "home" : target);
+      if (!change) return false;
+      screens.hold(change, scrollOf(change));
+      return true;
+    },
+    onDrag: screens.drag,
+    onRelease: (complete, velocity) => {
+      const target = screens.other;
+      if (!screens.release(complete, velocity) || !complete || !target) return;
+      if (tabIndex >= 0) navigate(target);
+      else goBack();
     },
   });
 
@@ -142,11 +173,26 @@ export default function FinanceApp({
     return () => worker.removeEventListener("message", onMessage);
   }, []);
 
-  function screenReady() {
-    if (!moveFocus.current) return;
+  /** Moves the focus to the title of the screen that was opened, once it is on the page. */
+  function focusHeading() {
+    if (!moveFocus.current) return false;
+    const heading = main.current?.querySelector<HTMLElement>(`.screen[data-page="${page}"] h1`);
+    if (!heading) return false;
     moveFocus.current = false;
-    main.current?.querySelector("h1")?.focus({ preventScroll: true });
-    window.scrollTo({ top: 0, behavior: "instant" });
+    heading.focus({ preventScroll: true });
+    return true;
+  }
+
+  function screenReady() {
+    // An animated change sets the scroll and the focus by itself.
+    if (!screens.active() && focusHeading()) window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function changeTo(next: Page) {
+    const change = changeBetween(page, next);
+    if (change?.kind === "grow" && change.direction === 1) cardScroll.current = window.scrollY;
+    screens.start(change, change ? scrollOf(change) : 0);
+    setPage(next);
   }
 
   useEffect(() => {
@@ -173,13 +219,13 @@ export default function FinanceApp({
       setActivityFilter(filter);
       setActivityMonth(month);
     }
-    setPage(next);
+    changeTo(next);
   }
 
   function goBack() {
     moveFocus.current = true;
     setNotice(undefined);
-    setPage(trail.current.pop() ?? "home");
+    changeTo(trail.current.pop() ?? "home");
   }
 
   function openEditor(next: EditModal) {
@@ -402,20 +448,26 @@ export default function FinanceApp({
             </div>
           )}
           <BackNavigation.Provider value={page === "home" ? null : goBack}>
-            <ScreenBoundary
-              key={page}
-              fallback={(
-                <div className="notice" data-kind="error">
-                  <span role="alert">Não foi possível abrir esta tela. Confira a conexão e recarregue o app.</span>
-                  <button className="button secondary" onClick={() => window.location.reload()}>Recarregar</button>
+            <div className="screens" ref={screens.stage} data-moving={screens.other ? "" : undefined}>
+              <div className="screen-surface" ref={screens.surface} aria-hidden="true" inert />
+              {(screens.other && screens.other !== page ? [page, screens.other] : [page]).map((name) => (
+                <div className="screen" data-page={name} key={name} inert={name !== page}>
+                  <ScreenBoundary
+                    fallback={(
+                      <div className="notice" data-kind="error">
+                        <span role="alert">Não foi possível abrir esta tela. Confira a conexão e recarregue o app.</span>
+                        <button className="button secondary" onClick={() => window.location.reload()}>Recarregar</button>
+                      </div>
+                    )}
+                  >
+                    <Suspense fallback={<PageSkeleton />}>
+                      {pages[name]}
+                      <ScreenReady onReady={screenReady} />
+                    </Suspense>
+                  </ScreenBoundary>
                 </div>
-              )}
-            >
-              <Suspense fallback={<PageSkeleton />}>
-                {pages[page]}
-                <ScreenReady onReady={screenReady} />
-              </Suspense>
-            </ScreenBoundary>
+              ))}
+            </div>
           </BackNavigation.Provider>
         </main>
         <AssistantBubble page={page} onOpen={() => navigate("assistant")} />

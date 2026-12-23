@@ -9,7 +9,7 @@ export function playEntrance(root: HTMLElement) {
   mm.add("(prefers-reduced-motion: no-preference)", () => {
     const q = gsap.utils.selector(root);
     const content = q(
-      ".main > :not(.topbar, [role='status'], .home-layout), .home-layout > :not(.home-aside), .home-aside > *",
+      ".screen > :not(.home-layout), .home-layout > :not(.home-aside), .home-aside > *",
     );
     const tl = gsap.timeline({ defaults: { ease: "expo.out", duration: 0.9, clearProps: "transform,opacity,visibility" } });
     tl.from(q(".sidebar"), { autoAlpha: 0, x: -24 })

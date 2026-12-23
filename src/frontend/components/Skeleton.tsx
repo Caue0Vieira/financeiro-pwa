@@ -96,6 +96,8 @@ export function AppSkeleton() {
           <Bone w={150} h={38} r={999} />
           <Bone w={38} h={38} r={999} />
         </div>
+        <div className="screens">
+        <div className="screen" data-page="home">
         <header className="home-heading" aria-hidden="true">
           <div className="skeleton-lines">
             <Bone w={90} h={14} />
@@ -134,6 +136,8 @@ export function AppSkeleton() {
             </section>
             <PanelSkeleton rows={3} />
           </aside>
+        </div>
+        </div>
         </div>
       </main>
       <div className="tabbar skeleton-tabbar" aria-hidden="true">

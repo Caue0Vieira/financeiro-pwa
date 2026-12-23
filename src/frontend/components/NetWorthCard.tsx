@@ -14,7 +14,7 @@ export function NetWorthCard({ data, visible, onOpen }: { data: Dashboard; visib
   const change = now.total - pointTotal(series[0]);
   const line = series.length > 1 && linePoints(series.map((point) => ({ date: point.date, value: pointTotal(point) })), 96, 4, 36);
   return (
-    <button className="panel networth-card" onClick={onOpen}>
+    <button className="panel networth-card" data-opens="networth" onClick={onOpen}>
       <span className="networth-card-text">
         <span className="networth-card-label">Patrimônio total</span>
         <strong>{visible ? money(now.total) : "••••••"}</strong>

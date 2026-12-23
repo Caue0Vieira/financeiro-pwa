@@ -23,6 +23,12 @@ type Options = {
   onSwipe: (direction: 1 | -1) => boolean;
   /** Whether a swipe in that direction would do anything (to show the arrow). */
   canSwipe: (direction: 1 | -1) => boolean;
+  /** Puts the screen of that direction beside the current one; false shows the arrow instead. */
+  onHold: (direction: 1 | -1) => boolean;
+  /** Finger travel (px) in the direction of the swipe while a screen is held. */
+  onDrag: (distance: number) => void;
+  /** Finger up with a screen held; `velocity` in px/s towards the new screen. */
+  onRelease: (complete: boolean, velocity: number) => void;
 };
 
 function scrollsSideways(target: Element | null) {
@@ -37,7 +43,7 @@ function scrollsSideways(target: Element | null) {
 
 /**
  * Touch gestures for the phone layout: pull down at the top to refresh, swipe
- * sideways to go back or switch tabs. Mouse and pen input are left alone.
+ * sideways to go back or switch tabs, with the screens following the finger where they can. Mouse and pen input are left alone.
  */
 export function usePageGestures(options: Options) {
   const latest = useRef(options);
@@ -48,6 +54,9 @@ export function usePageGestures(options: Options) {
     let axis: "x" | "y" | undefined;
     let pulled = 0;
     let swiped = 0;
+    /** Direction of the screen being held by the finger. */
+    let held: 1 | -1 | undefined;
+    let last = { x: 0, time: 0, speed: 0 };
     let refreshing = false;
 
     const showPull = (distance: number, settle = false) => {
@@ -73,6 +82,7 @@ export function usePageGestures(options: Options) {
     };
 
     const onStart = (event: TouchEvent) => {
+      if (held) onCancel();
       start = undefined;
       axis = undefined;
       pulled = 0;
@@ -100,6 +110,8 @@ export function usePageGestures(options: Options) {
         axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? "x" : "y";
         const direction = dx < 0 ? 1 : -1;
         if (axis === "x" && (!start.sideways || !latest.current.canSwipe(direction))) return void (start = undefined);
+        if (axis === "x" && latest.current.onHold(direction)) held = direction;
+        last = { x: touch.clientX, time: event.timeStamp, speed: 0 };
         if (axis === "y" && (!start.atTop || dy < 0)) return void (start = undefined);
       }
       if (event.cancelable) event.preventDefault();
@@ -108,7 +120,12 @@ export function usePageGestures(options: Options) {
         showPull(pulled);
       } else {
         swiped = dx;
-        showSwipe(dx);
+        const elapsed = event.timeStamp - last.time;
+        if (elapsed > 0) {
+          last = { x: touch.clientX, time: event.timeStamp, speed: last.speed * 0.3 + ((touch.clientX - last.x) / elapsed) * 0.7 };
+        }
+        if (held) latest.current.onDrag(-dx * held);
+        else showSwipe(dx);
       }
     };
 
@@ -132,6 +149,14 @@ export function usePageGestures(options: Options) {
         }
         return;
       }
+      if (held) {
+        const travel = -swiped * held;
+        // A finger that stopped before lifting carries no flick.
+        const flick = event.timeStamp - last.time > 100 ? 0 : -last.speed * held;
+        held = undefined;
+        latest.current.onRelease(flick > swipeSpeed || (travel >= swipeTrigger && flick > -swipeSpeed), flick * 1000);
+        return;
+      }
       const speed = Math.abs(swiped) / Math.max(event.timeStamp - began.time, 1);
       showSwipe(0, true);
       if (Math.abs(swiped) >= swipeTrigger || (Math.abs(swiped) > 30 && speed > swipeSpeed)) {
@@ -141,6 +166,10 @@ export function usePageGestures(options: Options) {
 
     const onCancel = () => {
       start = undefined;
+      if (held) {
+        held = undefined;
+        latest.current.onRelease(false, 0);
+      }
       if (!refreshing) showPull(0, true);
       showSwipe(0, true);
     };

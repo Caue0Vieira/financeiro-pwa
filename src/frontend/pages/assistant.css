@@ -166,7 +166,7 @@
   /* The chat has its own bottom bar: the composer takes the tab bar's place, so the page
      drops the padding kept for the tab bar and the composer is pinned to the screen edge. */
   .app-shell[data-page="assistant"] .tabbar { display: none; }
-  .app-shell[data-page="assistant"] .main { padding-bottom: 0; }
+  .screen[data-page="assistant"] { padding-bottom: 0; }
   .assistant-page { min-height: calc(100svh - 60px); }
   .assistant-thread { padding-bottom: calc(76px + max(6px, env(safe-area-inset-bottom) - 14px)); }
   .assistant-composer {

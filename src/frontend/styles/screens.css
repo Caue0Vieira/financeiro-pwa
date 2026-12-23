@@ -456,9 +456,12 @@
   /* Bleed stays inside the page padding (≥ 11px) so the clip never widens the page. */
   .planning-panels { min-block-size: 56svh; --panel-bleed: 10px; }
   .app-shell { background: linear-gradient(var(--mobile-top), var(--mobile-surface) 230px); }
-  .main { padding: max(12px, env(safe-area-inset-top)) 16px calc(80px + var(--nix-space) + max(14px, env(safe-area-inset-bottom))); }
+  /* The side padding belongs to each screen, so it slides edge to edge. */
+  .main { padding: max(12px, env(safe-area-inset-top)) 0 0; }
+  .main > :not(.screens) { margin-inline: 19px; }
+  .screen { padding: 0 16px calc(80px + var(--nix-space) + max(14px, env(safe-area-inset-bottom))); color: var(--text); }
   .topbar { display: none; }
-  .topbar:has(.demo-label) { display: flex; min-height: 0; margin: 0 0 6px; }
+  .topbar:has(.demo-label) { display: flex; min-height: 0; margin-bottom: 6px; }
   .topbar .top-actions { display: none; }
   .demo-label { font-size: .69rem; }
   .demo-label i { width: 6px; height: 6px; }
@@ -490,7 +493,8 @@
   .budget-layout .category-list li { font-size: .74rem; }
 }
 @media (max-width: 355px) {
-  .main { padding-inline: 12px; }
+  .main { padding-inline: 0; }
+  .screen { padding-inline: 12px; }
   .spend-plot button { font-size: .655rem; }
 }
 

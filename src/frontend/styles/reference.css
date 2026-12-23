@@ -150,26 +150,28 @@
     background: linear-gradient(var(--page-paper) 37%, var(--page-paper-end));
     color: var(--page-ink);
   }
-  .app-shell:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) .main {
+  .screen:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) {
     padding-inline: 19px;
+    color: var(--page-ink);
   }
-  .app-shell:is([data-page="activity"],[data-page="investments"]) .main {
+  .screen:is([data-page="activity"],[data-page="investments"]) {
     padding-bottom: calc(16px + var(--nix-space) + max(14px, env(safe-area-inset-bottom)));
   }
-  .app-shell:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) .page-heading {
+  .screen:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) .page-heading {
     min-height: 46px;
     margin-bottom: 12px;
   }
-  .app-shell:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) .page-heading h1 {
+  .screen:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) .page-heading h1 {
     line-height: 1.15;
     font-family: inherit;
     font-size: 1.23rem;
     font-weight: 780;
   }
-  .app-shell:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) .page-heading .icon-button {
+  .screen:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) .page-heading .icon-button {
     color: var(--page-ink);
   }
-  .app-shell:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) h2 {
+  .screen:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) h2,
+  .app-shell:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) dialog h2 {
     font-family: inherit;
     font-size: 1rem;
     font-weight: 780;
@@ -242,11 +244,10 @@
   [data-page="investments"] .portfolio-row { border-color: var(--ref-line); min-height: 68px; }
   [data-page="investments"] .portfolio-row .income { color: var(--ref-positive); }
 
-  .app-shell[data-page="profile"] .main {
-    padding-top: max(10px, env(safe-area-inset-top));
+  .screen[data-page="profile"] {
     padding-bottom: calc(80px + var(--nix-space) + max(14px, env(safe-area-inset-bottom)));
   }
-  .app-shell[data-page="profile"] .page-heading {
+  .screen[data-page="profile"] .page-heading {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -274,7 +275,7 @@
   [data-page="profile"] .profile-signout { min-height: 45px; border: 0; border-radius: 999px; margin-top: 2px; background: var(--ref-action-soft); color: var(--ref-green); }
 }
 @media (max-width: 355px) {
-  .app-shell:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) .main { padding-inline: 12px; }
+  .screen:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) { padding-inline: 12px; }
   [data-page="analytics"] .spend-pop { font-size: .63rem; }
   .budget-layout .category-list li { font-size: .72rem; }
 }

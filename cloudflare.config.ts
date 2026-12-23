@@ -15,7 +15,7 @@ export default defineConfig({
     // of the free plan's subrequest limit per invocation (src/worker/index.ts → scheduledWork).
     triggers: [triggers.scheduled({ schedule: '0 * * * *' })],
     // Logs of each invocation (cron included) in the Cloudflare dashboard; the market refresh also keeps its last outcome in market_refresh_log.
-    observability: { enabled: true },
+    observability: { enabled: true, redactQueryString: true }, // keeps ?t= of the Passport webhook URL out of the logs
     // Values are set in Cloudflare, never committed: see README → "Open Finance (Pluggy)".
     env: {
       SUPABASE_URL: bindings.secret(),

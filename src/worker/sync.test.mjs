@@ -8,7 +8,7 @@ register('data:text/javascript,' + encodeURIComponent(`
     if (/\\.(svg|png|webp)$/.test(url)) return { format: 'module', source: 'export default ' + JSON.stringify(url), shortCircuit: true };
     return next(url, context);
   }`));
-const { deleteTransactions, syncItem, updateTransactions } = await import('./sync.ts');
+const { deleteTransactions, skipAlreadyThere, syncItem, updateTransactions } = await import('./sync.ts');
 
 /**
  * In-memory stand-in for the Supabase client with the unique keys that matter here. Every query
@@ -140,4 +140,82 @@ test('a deleted transaction already allocated to an invoice is kept, the others 
   });
   assert.deepEqual(await deleteTransactions(db, user, ['p1', 'p2', 'p3']), { deleted: 1, kept: 1 });
   assert.deepEqual(db.tables().transactions.map((row) => row.id), ['pay', 'manual']);
+});
+
+/** The same bank seen through another Pluggy item: new item, new account ids, new transaction ids. */
+const pluggyItem = (itemId, transactions) => ({
+  ...pluggy(transactions),
+  item: async () => ({ id: itemId, status: 'UPDATED', connector: { id: 1, name: 'Nubank' } }),
+});
+const tx = (id, description, amount) => ({ id, date: today, description, amount });
+const link = (db, itemId) => db.tables().pluggy_items.push({ item_id: itemId, user_id: user, last_synced_at: null, history_synced_at: null });
+/** What "Desconectar" leaves: the item and its links go, the account, the card and every purchase stay. */
+const disconnect = (db, itemId) => {
+  const tables = db.tables();
+  tables.pluggy_items = tables.pluggy_items.filter((row) => row.item_id !== itemId);
+  tables.pluggy_accounts = tables.pluggy_accounts.filter((row) => row.item_id !== itemId);
+};
+
+test('duplicates: counts rows per date, amount and description, so repeated purchases still come in when only some were there', () => {
+  const row = (description, amount_cents = 500, occurred_on = '2026-12-01') => ({ occurred_on, amount_cents, description });
+  const fresh = [row('CAFE'), row('CAFE'), row(' café  Bar '), row('CAFE', 700), row('PADARIA')];
+  assert.deepEqual(skipAlreadyThere(fresh, [row('cafe')]), [row('CAFE'), row(' café  Bar '), row('CAFE', 700), row('PADARIA')], 'one CAFE was there: one is skipped, the other comes in');
+  assert.deepEqual(skipAlreadyThere(fresh, [row('CAFE'), row('CAFE')]), [row(' café  Bar '), row('CAFE', 700), row('PADARIA')]);
+  assert.equal(skipAlreadyThere(fresh, []).length, 5);
+  assert.equal(skipAlreadyThere(fresh, [row('CAFE', 500, '2026-12-02')]).length, 5, 'another date is another purchase');
+});
+
+test('a new item for a bank already imported reuses the account and the card and does not import the same purchases again', async () => {
+  const db = memoryDb();
+  link(db, 'item-old');
+  const history = { 'pa-bank': [tx('o1', 'PADARIA', -12), tx('o2', 'CAFE', -5)], 'pa-card': [tx('o3', 'LOJA', 30)] };
+  assert.equal((await syncItem(db, pluggyItem('item-old', history), user, 'item-old')).inserted, 3);
+  disconnect(db, 'item-old');
+
+  link(db, 'item-new');
+  const again = { 'pa-bank': [tx('n1', 'Padaria', -12), tx('n2', 'CAFE', -5), tx('n3', 'MERCADO', -40)], 'pa-card': [tx('n4', 'LOJA', 30), tx('n5', 'POSTO', 80)] };
+  const result = await syncItem(db, pluggyItem('item-new', again), user, 'item-new');
+  const tables = db.tables();
+  assert.equal(tables.accounts.length, 1, 'the bank account is the same');
+  assert.equal(tables.cards.length, 1, 'the card is the same, not an empty twin');
+  assert.equal(tables.pluggy_accounts.find((row) => row.card_id).card_id, tables.cards[0].id);
+  assert.equal(result.inserted, 2, 'only MERCADO and POSTO are new');
+  assert.deepEqual(tables.transactions.map((row) => row.description).sort(), ['CAFE', 'LOJA', 'MERCADO', 'PADARIA', 'POSTO']);
+});
+
+test('two identical purchases of one day come in twice when the old item only had one', async () => {
+  const db = memoryDb();
+  link(db, 'item-old');
+  await syncItem(db, pluggyItem('item-old', { 'pa-bank': [tx('o1', 'CAFE', -5)] }), user, 'item-old');
+  disconnect(db, 'item-old');
+  link(db, 'item-new');
+  const result = await syncItem(db, pluggyItem('item-new', { 'pa-bank': [tx('n1', 'CAFE', -5), tx('n2', 'CAFE', -5)] }), user, 'item-new');
+  assert.equal(result.inserted, 1);
+  assert.equal(db.tables().transactions.filter((row) => row.description === 'CAFE').length, 2);
+});
+
+test('a card still linked to a live connection is not taken over by another item', async () => {
+  const db = memoryDb();
+  link(db, 'item-old');
+  await syncItem(db, pluggyItem('item-old', { 'pa-card': [tx('o1', 'LOJA', 30)] }), user, 'item-old');
+  link(db, 'item-new');
+  const other = { ...pluggyItem('item-new', { 'pa-card': [tx('n1', 'LOJA', 30)] }), accounts: async () => [
+    { id: 'pb-card', type: 'CREDIT', name: 'Cartão', balance: 50, creditData: { balanceCloseDate: '2026-11-03', balanceDueDate: '2026-11-10' } },
+  ] };
+  other.transactions = async () => [tx('n1', 'LOJA', 30)];
+  await syncItem(db, other, user, 'item-new');
+  assert.equal(db.tables().cards.length, 2, 'the old item is still connected: its card stays its own');
+});
+
+test('re-running the first sync of an item after a partial import does not drop its own rows', async () => {
+  const db = memoryDb();
+  link(db, 'item-1');
+  const bank = pluggyItem('item-1', { 'pa-bank': [tx('t1', 'CAFE', -5), tx('t2', 'CAFE', -5)] });
+  await syncItem(db, bank, user, 'item-1');
+  // A failed run: the second purchase never got saved and the item was not marked as fully imported.
+  db.tables().transactions = db.tables().transactions.filter((row) => row.external_id !== 't2');
+  db.tables().pluggy_items[0].history_synced_at = null;
+  const result = await syncItem(db, bank, user, 'item-1');
+  assert.equal(result.inserted, 1, 'the missing CAFE comes back: the row already saved from this item is not counted against it');
+  assert.equal(db.tables().transactions.length, 2);
 });

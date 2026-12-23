@@ -108,6 +108,12 @@ export function BankConnectionsPanel({
   if (view === "config") {
     return (
       <section className="panel screen-list bank-connections" aria-busy={busy !== null}>
+        {list.some(({ ownApp }) => !ownApp) && (
+          <p className="subtle pluggy-order">
+            Para trocar de conexões: primeiro desconecte as antigas na aba Conexões, depois salve a aplicação do Passport e só
+            então vincule as novas.
+          </p>
+        )}
         <PluggyAppForm
           connections={connections}
           hasConnections={list.some(({ ownApp }) => ownApp)}

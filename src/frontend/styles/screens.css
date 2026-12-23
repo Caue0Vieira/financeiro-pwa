@@ -507,6 +507,8 @@
 .open-finance-guide ol, .open-finance-guide ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: .86rem; line-height: 1.45; }
 .open-finance-guide .text-button { justify-self: start; display: inline-flex; align-items: center; gap: 5px; }
 @media (max-width: 480px) { .bank-link { grid-template-columns: 1fr; } }
+
+.pluggy-order { margin: 0 0 12px; font-size: .84rem; }
 .pluggy-webhook { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .pluggy-webhook h3 { margin: 0 0 4px; font-size: .9rem; }
 .pluggy-webhook-url { display: flex; gap: 8px; align-items: center; margin: 8px 0; }

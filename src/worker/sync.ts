@@ -40,6 +40,28 @@ async function bankAccount(db: SupabaseClient, userId: string, bankName: string)
   return winner;
 }
 
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * A card of this bank with this name that no Pluggy account is linked to: the one an earlier
+ * connection left behind (disconnecting only removes the link, the card and its purchases stay).
+ * A new connection to the same bank takes it over instead of opening an empty twin, so the purchases
+ * already there are seen when the new item's history is imported. The oldest one wins.
+ */
+async function orphanCard(db: SupabaseClient, userId: string, bankId: string, name: string) {
+  const [cards, linked] = await Promise.all([
+    db.from("cards").select("id, name, created_at").eq("user_id", userId).eq("account_id", bankId),
+    db.from("pluggy_accounts").select("card_id").eq("user_id", userId),
+  ]);
+  fail(cards.error);
+  fail(linked.error);
+  const taken = new Set(((linked.data ?? []) as { card_id: string | null }[]).map(({ card_id }) => card_id));
+  const free = ((cards.data ?? []) as { id: string; name: string; created_at: string }[])
+    .filter((card) => !taken.has(card.id) && sameName(card.name, name))
+    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  return free[0]?.id ?? null;
+}
+
 /** Links each Pluggy account to an app account (BANK) or card (CREDIT), creating them once. */
 async function linkAccounts(db: SupabaseClient, userId: string, item: PluggyItem, accounts: PluggyAccount[]) {
   const { data, error } = await db.from("pluggy_accounts").select("pluggy_account_id, account_id, card_id").eq("item_id", item.id);
@@ -49,23 +71,31 @@ async function linkAccounts(db: SupabaseClient, userId: string, item: PluggyItem
     if (links.has(account.id)) continue;
     const bankId = await bankAccount(db, userId, bankNameFor(item.connector.name, accounts));
     let link: Link;
+    let madeCard = false;
     if (account.type === "CREDIT") {
-      const card = await db.from("cards").insert({
-        user_id: userId,
-        name: account.marketingName || account.name,
-        account_id: bankId,
-        closing_day: dayOf(account.creditData?.balanceCloseDate),
-        due_day: dayOf(account.creditData?.balanceDueDate),
-      }).select("id").single();
-      fail(card.error);
-      link = { pluggy_account_id: account.id, account_id: null, card_id: card.data!.id };
+      const name = account.marketingName || account.name;
+      let cardId = await orphanCard(db, userId, bankId, name);
+      if (!cardId) {
+        const card = await db.from("cards").insert({
+          user_id: userId,
+          name,
+          account_id: bankId,
+          closing_day: dayOf(account.creditData?.balanceCloseDate),
+          due_day: dayOf(account.creditData?.balanceDueDate),
+        }).select("id").single();
+        fail(card.error);
+        cardId = card.data!.id as string;
+        madeCard = true;
+      }
+      link = { pluggy_account_id: account.id, account_id: null, card_id: cardId };
     } else {
       link = { pluggy_account_id: account.id, account_id: bankId, card_id: null };
     }
     const saved = await db.from("pluggy_accounts").insert({ ...link, user_id: userId, item_id: item.id });
     if (duplicate(saved.error)) {
-      // A concurrent sync linked this account first: use its link and drop the card made here.
-      if (link.card_id) {
+      // A concurrent sync linked this account first: use its link and drop the card made here
+      // (never one taken over from an earlier connection: it has the user's history).
+      if (link.card_id && madeCard) {
         const removed = await db.from("cards").delete().eq("id", link.card_id).eq("user_id", userId);
         if (removed.error) console.error("duplicate card", link.card_id, removed.error.message);
       }
@@ -180,15 +210,19 @@ export async function syncItem(
       fail(error);
     }
 
-    const fresh = rows.filter((row) => !known.has(row.external_id))
+    let fresh = rows.filter((row) => !known.has(row.external_id));
+    if (fullHistory && fresh.length) {
+      fresh = skipAlreadyThere(fresh, await heldBy(db, userId, target, since, new Set(rows.map((row) => row.external_id))));
+    }
+    const toInsert = fresh
       .map((row) => ({
         ...row,
         user_id: userId,
         [target.column]: target.id,
         category_source: learned(row.description) === row.category ? "rule" : null,
       }));
-    for (let i = 0; i < fresh.length; i += 500) {
-      inserted += await insertNew(db, userId, target, fresh.slice(i, i + 500));
+    for (let i = 0; i < toInsert.length; i += 500) {
+      inserted += await insertNew(db, userId, target, toInsert.slice(i, i + 500));
     }
   }
 
@@ -206,6 +240,47 @@ export async function syncItem(
 }
 
 type Target = { column: string; id: string };
+
+const fingerprint = (row: { occurred_on: string; amount_cents: number; description: string }) =>
+  `${row.occurred_on} ${row.amount_cents} ${row.description.trim().replace(/s+/g, " ").toLowerCase()}`;
+
+/**
+ * First import of a connection that lands on an account or card that already has history (the
+ * bank was connected before through another item, or its statement was imported): Pluggy gives the
+ * new item new transaction ids, so the external id can't tell what is already there. Skips as many
+ * rows per (date, amount, description) as the target already holds, so two identical purchases of
+ * one day still come in twice when only one was there. `existing` must not include rows that came
+ * from this very item (same external ids), or a half-finished earlier run would eat its own rows.
+ */
+type Fingerprinted = { occurred_on: string; amount_cents: number; description: string };
+export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: Fingerprinted[]) {
+  const held = new Map<string, number>();
+  for (const row of existing) held.set(fingerprint(row), (held.get(fingerprint(row)) ?? 0) + 1);
+  return fresh.filter((row) => {
+    const key = fingerprint(row);
+    const left = held.get(key) ?? 0;
+    if (left > 0) {
+      held.set(key, left - 1);
+      return false;
+    }
+    return true;
+  });
+}
+
+/** What the target holds in the import window, from any source, except the item's own rows. */
+async function heldBy(db: SupabaseClient, userId: string, target: Target, since: string, ownIds: Set<string>) {
+  const held: { occurred_on: string; amount_cents: number; description: string }[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from("transactions").select("external_id, occurred_on, amount_cents, description")
+      .eq("user_id", userId).eq(target.column, target.id).gte("occurred_on", since).order("id").range(from, from + 999);
+    fail(error);
+    for (const row of (data ?? []) as { external_id: string | null; occurred_on: string; amount_cents: number; description: string }[]) {
+      if (!row.external_id || !ownIds.has(row.external_id)) held.push(row);
+    }
+    if ((data?.length ?? 0) < 1000) break;
+  }
+  return held;
+}
 
 /**
  * Inserts rows not imported yet. When a concurrent sync of the same item inserted some of them

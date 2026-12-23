@@ -1,4 +1,4 @@
-import { motion } from "motion/react";
+import * as m from "motion/react-m";
 import type { Profile } from "../../contracts";
 import { brandName } from "../brand";
 import type { Page } from "../types";
@@ -32,12 +32,12 @@ export function Sidebar({
   profile,
   preview,
 }: NavigationProps & { profile: Profile; preview: boolean }) {
-  // A commitment's own screen still belongs to "Contas a pagar".
-  const current = page === "commitment-detail" ? "commitments" : page;
+  // Screens opened from another one still belong to it.
+  const current = page === "commitment-detail" ? "commitments" : page === "networth" ? "home" : page;
   const render = ({ id, label, icon }: { id: Page; label: string; icon: IconName }) => (
     <button key={id} aria-current={current === id ? "page" : undefined} onClick={() => navigate(id)}>
       {current === id && (
-        <motion.span className="nav-active-pill" layoutId="sidebar-active" transition={iosSpring} aria-hidden="true" />
+        <m.span className="nav-active-pill" layoutId="sidebar-active" transition={iosSpring} aria-hidden="true" />
       )}
       <Icon name={icon} />
       <span>{label}</span>

@@ -6,6 +6,8 @@ const saoPaulo = new Intl.DateTimeFormat('sv-SE', {
 });
 
 export const todayInSaoPaulo = () => saoPaulo.format(new Date());
+/** Day in São Paulo (YYYY-MM-DD) of an instant. */
+export const dayInSaoPaulo = (instant: string | Date) => saoPaulo.format(new Date(instant));
 export const currentMonth = () => todayInSaoPaulo().slice(0, 7);
 
 export function addDays(date: string, days: number) {

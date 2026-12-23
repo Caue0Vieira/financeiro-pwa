@@ -1,5 +1,5 @@
 import type { DetectedSubscription, PushPreferences } from './contracts.ts';
-import { addDays, invoiceDates, shiftMonth } from './date.ts';
+import { addDays, dayInSaoPaulo, invoiceDates, shiftMonth } from './date.ts';
 import { chargeDate } from './recurring.ts';
 
 /**
@@ -7,7 +7,7 @@ import { chargeDate } from './recurring.ts';
  * shared by the Worker (which sends them from the cron) and the tests; no I/O here.
  */
 
-export type NoticeKind = 'bill_due' | 'invoice_closing' | 'large_expense' | 'budget' | 'monthly_summary' | 'subscription' | 'investment_maturity';
+export type NoticeKind = 'bill_due' | 'invoice_closing' | 'large_expense' | 'budget' | 'monthly_summary' | 'subscription' | 'investment_maturity' | 'bank_stopped';
 
 export const defaultPreferences: PushPreferences = {
   billDue: true,
@@ -17,6 +17,7 @@ export const defaultPreferences: PushPreferences = {
   budget: true,
   monthlySummary: true,
   subscriptions: true,
+  bankStopped: true,
   investmentMaturity: false,
 };
 
@@ -34,6 +35,7 @@ export function normalizePreferences(value: unknown): PushPreferences {
     budget: flag('budget'),
     monthlySummary: flag('monthlySummary'),
     subscriptions: flag('subscriptions'),
+    bankStopped: flag('bankStopped'),
     investmentMaturity: flag('investmentMaturity'),
   };
 }
@@ -47,6 +49,7 @@ export const preferenceOf: Record<NoticeKind, keyof PushPreferences> = {
   monthly_summary: 'monthlySummary',
   subscription: 'subscriptions',
   investment_maturity: 'investmentMaturity',
+  bank_stopped: 'bankStopped',
 };
 
 /** Hours (São Paulo) each kind may be sent; outside them it waits for the next run. */
@@ -58,6 +61,7 @@ const sendingHours: Record<NoticeKind, [number, number]> = {
   monthly_summary: [9, 21],
   subscription: [9, 21],
   investment_maturity: [9, 21],
+  bank_stopped: [9, 21],
 };
 export const dueKinds = (hour: number) =>
   (Object.keys(sendingHours) as NoticeKind[]).filter((kind) => hour >= sendingHours[kind][0] && hour <= sendingHours[kind][1]);
@@ -165,6 +169,33 @@ export function budgetAlerts(
   return items;
 }
 
+const hours = 3_600_000;
+/** Statuses only the user can solve: the bank waits for a new authorization, password or code. */
+const waitsForUser = new Set(['LOGIN_ERROR', 'WAITING_USER_INPUT', 'WAITING_USER_ACTION']);
+
+/**
+ * Bank connections that stopped: told at once when they wait for the user, after a day when the bank
+ * fails on its own (Pluggy retries those), and after two days without a sync whatever the status says.
+ * `ref` carries when it began, so each occurrence is told once.
+ */
+export function stoppedBanks(
+  connections: { itemId: string; bank: string; status: string | null; problemSince: string | null; lastSyncedAt: string | null }[],
+  now: Date,
+): NoticeItem[] {
+  const olderThan = (instant: string | null, limit: number) => instant !== null && now.getTime() - Date.parse(instant) >= limit;
+  const items: NoticeItem[] = [];
+  for (const { itemId, bank, status, problemSince, lastSyncedAt } of connections) {
+    const item = { kind: 'bank_stopped' as const, label: bank, amount: 0 };
+    if (problemSince && waitsForUser.has(status ?? '')) items.push({ ...item, ref: `acesso:${itemId}:${problemSince}` });
+    else if (status === 'OUTDATED' && olderThan(problemSince, 24 * hours)) {
+      items.push({ ...item, ref: `parado:${itemId}:${problemSince}`, date: dayInSaoPaulo(problemSince!) });
+    } else if (olderThan(lastSyncedAt, 48 * hours)) {
+      items.push({ ...item, ref: `parado:${itemId}:${lastSyncedAt}`, date: dayInSaoPaulo(lastSyncedAt!) });
+    }
+  }
+  return items;
+}
+
 /** Whether a device with these preferences wants the item. */
 export function wants(preferences: PushPreferences, item: NoticeItem) {
   if (!preferences[preferenceOf[item.kind]]) return false;
@@ -188,6 +219,21 @@ export function composeNotices(items: NoticeItem[]): Notice[] {
       body: bills.length === 1
         ? `${bills[0].label}: ${money(total)}.`
         : `${list(bills.slice(0, 3).map(({ label }) => label))}${bills.length > 3 ? ' e outras' : ''}: ${money(total)} no total.`,
+    });
+  }
+
+  const banks = byKind('bank_stopped');
+  if (banks.length) {
+    const [first] = banks;
+    const names = list([...new Set(banks.map(({ label }) => label))]);
+    const access = first.ref.startsWith('acesso:');
+    notices.push({
+      kind: 'bank_stopped', refs: banks.map(({ ref }) => ref), tag: 'banco-parado', url: screenUrl('connections'),
+      title: banks.length > 1 ? `${banks.length} bancos pararam de atualizar`
+        : access ? `${first.label} precisa de nova autorização` : `${first.label} parou de atualizar`,
+      body: banks.length > 1 ? `${names}. Veja o que fazer em Open Finance.`
+        : access ? 'Atualize a conexão no Pluggy Passport e toque em Sincronizar.'
+          : `Sem dados novos desde ${dayMonth(first.date!)}. Veja o que fazer em Open Finance.`,
     });
   }
 

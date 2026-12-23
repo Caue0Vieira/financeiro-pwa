@@ -165,6 +165,13 @@
 .home-summary dd { margin: 0; font-weight: 730; font-variant-numeric: tabular-nums; }
 .home-summary .text-button { margin-top: auto; align-self: flex-start; margin-left: -9px; }
 .home-aside .upcoming-panel { margin-bottom: 0; }
+.networth-card { display: flex; align-items: center; gap: 12px; width: 100%; color: var(--text); text-align: start; }
+.networth-card-text { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.networth-card-label { color: var(--muted); font-size: .84rem; font-weight: 650; }
+.networth-card strong { font: 730 1.4rem/1.15 var(--display); font-variant-numeric: tabular-nums; letter-spacing: -.024em; overflow-wrap: anywhere; }
+.networth-card small { color: var(--muted); font-size: .76rem; font-variant-numeric: tabular-nums; }
+.networth-card > svg:first-of-type:not(:last-child) { flex: none; width: 84px; height: 36px; overflow: visible; }
+.networth-card > svg:last-child { flex: none; color: var(--muted); }
 .invoice-alerts {
   padding: 14px 16px;
   border: 1px solid var(--line);
@@ -184,7 +191,9 @@
   .home-heading { margin-bottom: 14px; }
   .home-heading h1 { font-family: inherit; font-size: 1.37rem; font-weight: 800; letter-spacing: -.028em; }
   .home-heading p { font-size: .86rem; margin-bottom: 2px; }
-  .home-period, .home-summary, .home-aside { display: none; }
+  .home-period, .home-summary, .home-aside .upcoming-panel, .home-aside:not(:has(.networth-card)) { display: none; }
+  .home-main-stack { order: 1; }
+  .networth-card { padding: 13px 15px; margin: 0; }
   .home-avatar { display: grid; width: 46px; height: 46px; padding: 0; background: transparent; }
   .home-avatar .avatar { width: 44px; height: 44px; background: var(--home-action); color: var(--home-accent); }
   .home-layout { grid-template-columns: minmax(0, 1fr); gap: 13px; }

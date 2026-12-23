@@ -8,6 +8,7 @@ export type Page =
   | "commitments"
   | "commitment-detail"
   | "investments"
+  | "networth"
   | "goals"
   | "import"
   | "connections"

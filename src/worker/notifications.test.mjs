@@ -168,3 +168,20 @@ test("a redeemed investment gets no maturity notice, one still held does", async
   assert.deepEqual(log.payload.map(({ ref }) => ref), ["cdb:2026-11-25"]);
   assert.equal(pushes.length, 1);
 });
+
+test("a bank that asks for a new authorization is told to its owner, once", async () => {
+  pushService();
+  const since = "2026-11-21T14:00:00Z";
+  const run = async (logged) => {
+    const db = fakeDb({
+      push_subscriptions: (op) => (op.action === "select" ? [{ ...subscriptions[0], preferences: {} }] : []),
+      notification_log: (op) => (op.action === "select" ? logged : []),
+      pluggy_items: [{ user_id: ana, item_id: "item", connector_name: "Nubank", status: "LOGIN_ERROR", problem_since: since, last_synced_at: since }],
+    });
+    await runNotices(db, new SubrequestBudget(45), vapid, { now: noon, kinds: ["bank_stopped"] });
+  };
+  await run([]);
+  assert.equal(pushes.length, 1);
+  await run([{ user_id: ana, kind: "bank_stopped", ref: `acesso:item:${since}` }]);
+  assert.equal(pushes.length, 1);
+});

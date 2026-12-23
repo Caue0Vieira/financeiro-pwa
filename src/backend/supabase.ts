@@ -868,15 +868,16 @@ export function createSupabaseService(
     },
     invoices: (month) => loadInvoices(db, month),
     async dashboard(month): Promise<Dashboard> {
-      const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances] = await Promise.all([
+      const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances, worth] = await Promise.all([
         db.rpc("monthly_dashboard", { p_month: first(month) }),
         db.rpc("nitido_planning", { p_month: first(month) }),
         db.from("card_invoice_dates").select("card_id, closing_on, due_on").eq("month", first(month)),
         db.from("category_budgets").select("category, amount_cents").order("category"),
         db.from("monthly_summaries").select(summaryColumns)
           .eq("month", first(shiftMonth(currentMonth(), -1))).is("dismissed_at", null).maybeSingle(),
-        db.from("pluggy_accounts").select("account_id, balance_cents, balance_synced_at")
-          .not("account_id", "is", null).not("balance_cents", "is", null),
+        db.from("pluggy_accounts").select("account_id, card_id, balance_cents, balance_synced_at"),
+        db.from("net_worth_snapshots").select("snapshot_on, accounts_cents, investments_cents, cards_cents")
+          .order("snapshot_on", { ascending: false }).limit(1000),
       ]);
       fail(error);
       fail(planning.error);
@@ -1048,6 +1049,10 @@ export function createSupabaseService(
         cashIn: sum(confirmed.filter((e) => !!e.accountId && e.amount > 0)),
         cashOut: -sum(confirmed.filter((e) => !!e.accountId && e.amount < 0)),
         invested: portfolio.reduce((a, x) => a + x.value, 0),
+        // Until the net_worth migration is applied there is no history, only today's value.
+        netWorthHistory: (worth.error ? [] : worth.data ?? []).map((x) => ({
+          date: x.snapshot_on, accounts: Number(x.accounts_cents), investments: Number(x.investments_cents), cards: Number(x.cards_cents),
+        })).reverse(),
         recent: confirmed.slice(0, 8),
         upcoming: entries.filter((e) => e.status === "planned"),
         // Card installments belong to the month of their invoice, not of the purchase date.
@@ -1075,6 +1080,7 @@ export function createSupabaseService(
           ...(x.credit_limit_cents != null && { creditLimit: Number(x.credit_limit_cents) }),
           ...(x.available_limit_cents != null && { availableLimit: Number(x.available_limit_cents) }),
           ...(x.bill_balance_cents != null && { billBalance: Number(x.bill_balance_cents) }),
+          connected: (bankBalances.data ?? []).some((row) => row.card_id === x.id),
           ...(x.limits_synced_at && { limitsUpdatedAt: x.limits_synced_at }),
         })),
         investments: portfolio,

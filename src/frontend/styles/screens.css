@@ -313,6 +313,18 @@
 .portfolio-overview { max-width: 850px; margin-bottom: 16px; background: linear-gradient(var(--accent-soft), var(--surface)); }
 .portfolio-chart { margin: 8px 0 11px; }
 .portfolio-chart svg { width: 100%; height: clamp(100px, 20vw, 218px); }
+.history-plot { position: relative; border-radius: 10px; touch-action: pan-y; cursor: crosshair; }
+.history-cursor { position: absolute; inset-block: 0; width: 1px; background: var(--muted); opacity: .5; pointer-events: none; }
+.history-dot {
+  position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%;
+  background: var(--portfolio-line); box-shadow: 0 0 0 2px var(--surface); pointer-events: none;
+}
+.history-tip {
+  position: absolute; bottom: calc(100% - 20px); padding: 3px 9px; border-radius: 9px; transform: translateX(-50%);
+  background: var(--text); color: var(--bg); font-size: .76rem; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+}
+.history-tip[data-side="start"] { transform: translateX(-12px); }
+.history-tip[data-side="end"] { transform: translateX(calc(-100% + 12px)); }
 .portfolio-chart figcaption { display: flex; justify-content: space-between; padding-inline: 4px; color: var(--muted); font-size: .76rem; }
 .portfolio-tabs { margin-bottom: 0; }
 .portfolio-tabs button { font-size: .73rem; }

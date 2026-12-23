@@ -5,6 +5,7 @@ import { HomeCardArt } from "../components/HomeCardArt";
 import { SummaryCard } from "../components/SummaryCard";
 import { addDays, todayInSaoPaulo } from "../../date";
 import { dateLabel, money } from "../format";
+import { NetWorthCard } from "../components/NetWorthCard";
 import type { OpenEditor, Page } from "../types";
 
 export default function Dashboard({
@@ -168,22 +169,7 @@ export default function Dashboard({
           </section>
         </div>
         <aside className="screen-stack home-aside" aria-label="Patrimônio e vencimentos">
-          <section className="panel overview-investment">
-            <header className="panel-head">
-              <div>
-                <h2>Investimentos</h2>
-                <p>Patrimônio informado</p>
-              </div>
-              <button
-                className="icon-button"
-                onClick={() => navigate("investments")}
-                aria-label="Abrir investimentos"
-              >
-                <Icon name="arrowUp" />
-              </button>
-            </header>
-            <strong className="overview-total">{money(data.invested)}</strong>
-          </section>
+          <NetWorthCard data={data} visible={balanceVisible} onOpen={() => navigate("networth")} />
           <section className="panel upcoming-panel">
             <header className="panel-head">
               <h2>Próximos vencimentos</h2>

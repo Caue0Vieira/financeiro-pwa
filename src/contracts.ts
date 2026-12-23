@@ -46,6 +46,8 @@ export interface Card {
   creditLimit?: number;
   availableLimit?: number;
   billBalance?: number;
+  /** Linked to a live Open Finance connection, so those numbers keep moving. */
+  connected?: boolean;
   limitsUpdatedAt?: string;
 }
 export interface Investment {
@@ -144,6 +146,8 @@ export interface EntrySearch {
   tag?: string;
 }
 
+/** Net worth stored at the end of a day; cents. */
+export interface NetWorthPoint { date: string; accounts: number; investments: number; cards: number }
 export interface Dashboard {
   month: string;
   profile: Profile;
@@ -160,6 +164,8 @@ export interface Dashboard {
   cashIn: number;
   cashOut: number;
   invested: number;
+  /** One point per day since the app started to store them (src/netWorth.ts), oldest first. */
+  netWorthHistory: NetWorthPoint[];
   recent: Entry[];
   upcoming: Entry[];
   /** This month's installments of purchases split in parts (card invoice or account), planned or confirmed. */
@@ -379,6 +385,8 @@ export interface PushPreferences {
   budget: boolean;
   /** Last month's summary is ready (day 1). */
   monthlySummary: boolean;
+  /** A bank connection asks for a new authorization or stopped updating. */
+  bankStopped: boolean;
   /** A new subscription was found or one got more expensive. */
   subscriptions: boolean;
   investmentMaturity?: boolean;

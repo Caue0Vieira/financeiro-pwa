@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   billsDueTomorrow, budgetAlerts, composeNotices, defaultPreferences, dueKinds, invoicesClosing, knownPushService,
-  largeExpenses, normalizePreferences, wants,
+  largeExpenses, normalizePreferences, stoppedBanks, wants,
 } from "./notices.ts";
 
 const today = "2026-11-21";
@@ -19,7 +19,7 @@ test("preferences fill defaults and ignore junk", () => {
 test("notices wait for daytime in São Paulo", () => {
   assert.deepEqual(dueKinds(3), []);
   assert.deepEqual(dueKinds(7), ["large_expense"]);
-  assert.deepEqual(dueKinds(9).sort(), ["bill_due", "budget", "investment_maturity", "invoice_closing", "large_expense", "monthly_summary", "subscription"]);
+  assert.deepEqual(dueKinds(9).sort(), ["bank_stopped", "bill_due", "budget", "investment_maturity", "invoice_closing", "large_expense", "monthly_summary", "subscription"]);
   assert.deepEqual(dueKinds(22).sort(), ["budget", "large_expense"]);
 });
 
@@ -127,4 +127,24 @@ test("only real push services are accepted", () => {
   assert.ok(!knownPushService("https://evil.example/fcm.googleapis.com"));
   assert.ok(!knownPushService("https://fcm.googleapis.com.evil.example/x"));
   assert.ok(!knownPushService("demo:este-aparelho"));
+});
+
+test("a stopped bank is told once per occurrence: at once when it waits for the user, later when it may recover alone", () => {
+  const now = new Date("2026-12-23T15:00:00Z");
+  const bank = (over) => ({ itemId: "i1", bank: "Nubank", status: "UPDATED", problemSince: null, lastSyncedAt: "2026-12-23T11:00:00Z", ...over });
+  assert.deepEqual(stoppedBanks([bank(), bank({ status: "UPDATING" }), bank({ lastSyncedAt: null })], now), []);
+
+  const access = stoppedBanks([bank({ status: "LOGIN_ERROR", problemSince: "2026-12-23T14:00:00Z" })], now);
+  assert.deepEqual(access.map(({ ref }) => ref), ["acesso:i1:2026-12-23T14:00:00Z"]);
+  assert.equal(composeNotices(access)[0].title, "Nubank precisa de nova autorização");
+  assert.equal(composeNotices(access)[0].url, "/?abrir=connections");
+
+  assert.deepEqual(stoppedBanks([bank({ status: "OUTDATED", problemSince: "2026-12-23T10:00:00Z" })], now), []);
+  const failing = stoppedBanks([bank({ status: "OUTDATED", problemSince: "2026-12-22T02:00:00Z" })], now);
+  assert.equal(failing.length, 1);
+  assert.match(composeNotices(failing)[0].body, /21\/12/, "the day is the one in São Paulo");
+
+  const silent = stoppedBanks([bank({ lastSyncedAt: "2026-12-21T14:00:00Z" })], now);
+  assert.equal(composeNotices(silent)[0].title, "Nubank parou de atualizar");
+  assert.equal(composeNotices([...silent, { ...access[0], label: "Inter" }])[0].title, "2 bancos pararam de atualizar");
 });

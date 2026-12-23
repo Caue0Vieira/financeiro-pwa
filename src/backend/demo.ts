@@ -17,7 +17,7 @@ export function createDemoService(): FinanceService {
     { id: 'reserva', name: 'Nubank', balance: 1250000, balanceSyncedAt: new Date().toISOString() },
   ];
   const cards: Card[] = [
-    { id: 'cartao', name: 'Cartão principal', accountId: 'conta', dueDay: 24, closingDay: 17, creditLimit: 800000, availableLimit: 512340, billBalance: 287660 },
+    { id: 'cartao', name: 'Cartão principal', accountId: 'conta', dueDay: 24, closingDay: 17, creditLimit: 800000, availableLimit: 512340, billBalance: 287660, connected: true },
   ];
   /** Per-month invoice date adjustments, keyed by `${cardId}:${month}`. */
   const invoiceDateOverrides = new Map<string, { closingDate: string | null; dueDate: string | null }>();
@@ -70,6 +70,22 @@ export function createDemoService(): FinanceService {
       date,
       value: series.reduce((sum, points) => sum + (points.findLast((point) => point.date <= date)?.value ?? 0), 0),
     }));
+  }
+  /** Five months of days, as if the app had stored them: pay at the start of the month, spending along it. */
+  function netWorthHistory() {
+    const today = todayInSaoPaulo();
+    const invested = portfolioHistory();
+    return Array.from({ length: 150 }, (_, index) => {
+      const back = 150 - index;
+      const date = addDays(today, -back);
+      const day = Number(date.slice(8, 10));
+      return {
+        date,
+        accounts: 1732350 - back * 2600 + (15 - day) * 7300,
+        investments: invested.findLast((point) => point.date <= date)?.value ?? 0,
+        cards: 130000 + ((day + 12) % 30) * 6100,
+      };
+    });
   }
   const imported = new Set<string>();
   const externalIds = new Set<string>();
@@ -243,6 +259,7 @@ export function createDemoService(): FinanceService {
         cashIn: cash.reduce((sum, entry) => sum + Math.max(0, entry.amount), 0),
         cashOut: cash.reduce((sum, entry) => sum + Math.max(0, -entry.amount), 0),
         invested: investments.reduce((total, investment) => total + investment.value, 0),
+        netWorthHistory: netWorthHistory(),
         recent: confirmed.slice(0, 6),
         upcoming,
         installments: all.filter((entry) => (entry.installmentCount ?? 0) > 1 && isExpense(entry)),

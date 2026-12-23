@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { MotionConfig } from "motion/react";
+import { LazyMotion, MotionConfig } from "motion/react";
 import type { Action, Dashboard as DashboardData } from "../contracts";
 import InvoiceAlerts, { useInvoiceAlerts } from "./components/InvoiceAlerts";
 import { Avatar, BackNavigation, Icon, MonthControl, PageHeading } from "./components/common";
@@ -21,6 +21,8 @@ import "./styles/tabbar.css";
 import { useEntrance, useSpotlight } from "./motion/liquid";
 import { usePageGestures } from "./motion/gestures";
 
+const motionFeatures = () => import("./motion/features").then((module) => module.default);
+
 // Only the home screen comes with the app; the rest is downloaded when opened, or in the background
 // right after the start, in this order.
 const Editor = lazyScreen(() => import("./components/Editor").then((module) => module.default));
@@ -32,6 +34,7 @@ const Commitments = lazyScreen(() => import("./pages/Commitments").then((module)
 const CommitmentDetail = lazyScreen(() => import("./pages/Commitments").then((module) => module.CommitmentDetail));
 const Cards = lazyScreen(() => import("./pages/Cards").then((module) => module.default));
 const Investments = lazyScreen(() => import("./pages/Investments").then((module) => module.default));
+const NetWorth = lazyScreen(() => import("./pages/NetWorth").then((module) => module.default));
 const Assistant = lazyScreen(() => import("./pages/Assistant").then((module) => module.default));
 const Subscriptions = lazyScreen(() => import("./pages/Subscriptions").then((module) => module.default));
 const CommitmentEditor = lazyScreen(() => import("./components/CommitmentEditor").then((module) => module.default));
@@ -57,7 +60,7 @@ const toastVisibleMs = 1500;
 const swipeTabs: Page[] = ["home", "analytics", "goals", "profile"];
 const toastExitMs = 180;
 /** Screens a link can open (`/?abrir=commitments`): push notifications and the manifest shortcuts. */
-const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "assistant", "profile", "subscriptions"];
+const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "networth", "connections", "assistant", "profile", "subscriptions"];
 export function pageFromLink(href: string): Page | undefined {
   try {
     const page = new URL(href, window.location.origin).searchParams.get("abrir") as Page | null;
@@ -303,6 +306,7 @@ export default function FinanceApp({
       <CommitmentDetail view={commitmentView} data={data} monthControl={monthControl} setModal={openEditor} />
     ),
     investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} />,
+    networth: <NetWorth data={data} navigate={navigate} />,
     goals: <Goals data={data} openEditor={openEditor} />,
     subscriptions: <Subscriptions detector={commands.subscriptions} showNotice={showNotice} />,
     assistant: <Assistant data={data} commands={commands} showNotice={showNotice} />,
@@ -333,6 +337,7 @@ export default function FinanceApp({
 
   return (
     <MotionConfig reducedMotion="user">
+      <LazyMotion features={motionFeatures}>
       <div className="app-shell" data-page={page} ref={shell}>
         <a className="skip-link" href="#conteudo">
           Ir para o conteúdo
@@ -473,6 +478,7 @@ export default function FinanceApp({
           </Suspense>
         </ScreenBoundary>
       </div>
+      </LazyMotion>
     </MotionConfig>
   );
 }

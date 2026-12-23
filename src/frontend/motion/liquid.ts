@@ -1,8 +1,8 @@
-import { useEffect, type RefObject } from "react";
-import gsap from "gsap";
-import { useGSAP } from "@gsap/react";
+import { useEffect, useLayoutEffect, type RefObject } from "react";
 
-gsap.registerPlugin(useGSAP);
+/** Downloads next to the user's data, so it does not delay the app's own code. */
+let playEntrance: typeof import("./entrance").playEntrance | undefined;
+void import("./entrance").then((module) => { playEntrance = module.playEntrance; }, () => undefined);
 
 /** iOS-like spring: responsive, no exaggerated overshoot. */
 export const iosSpring = { type: "spring", stiffness: 380, damping: 32, mass: 0.8 } as const;
@@ -57,27 +57,9 @@ export function useSpotlight(root: RefObject<HTMLElement | null>) {
 }
 
 /**
- * Choreographed first paint: sidebar → topbar → page content → side widgets.
- * Runs once per mount; skipped entirely when the user prefers reduced motion.
+ * Entrance animation of the shell, once per mount. It has to start before the first paint: when the
+ * library is not here yet the screen just appears, instead of showing up, hiding and coming back.
  */
 export function useEntrance(root: RefObject<HTMLElement | null>) {
-  useGSAP(
-    () => {
-      const mm = gsap.matchMedia();
-      mm.add("(prefers-reduced-motion: no-preference)", () => {
-        const q = gsap.utils.selector(root);
-        const content = q(
-          ".main > :not(.topbar, [role='status'], .home-layout), .home-layout > :not(.home-aside), .home-aside > *",
-        );
-        const tl = gsap.timeline({ defaults: { ease: "expo.out", duration: 0.9, clearProps: "transform,opacity,visibility" } });
-        tl.from(q(".sidebar"), { autoAlpha: 0, x: -24 })
-          .from(q(".sidebar .nav button"), { autoAlpha: 0, x: -10, stagger: 0.035, duration: 0.6, ease: "power3.out" }, "<0.12")
-          .from(q(".topbar"), { autoAlpha: 0, y: -12, ease: "power3.out" }, 0.12)
-          .from(content, { autoAlpha: 0, y: 18, stagger: 0.07 }, 0.2)
-          .from(q(".tabbar"), { autoAlpha: 0, y: 24 }, 0.3);
-      });
-      return () => mm.revert();
-    },
-    { scope: root },
-  );
+  useLayoutEffect(() => (root.current ? playEntrance?.(root.current) : undefined), [root]);
 }

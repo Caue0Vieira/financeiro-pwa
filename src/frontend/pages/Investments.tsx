@@ -1,9 +1,10 @@
-import { Fragment, useEffect, useId, useMemo, useState } from "react";
-import type { BankConnection, Dashboard, FinanceService, InvestmentMovement, InvestmentPlan, Valuation } from "../../contracts";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import type { BankConnection, Dashboard, FinanceService, InvestmentMovement, InvestmentPlan } from "../../contracts";
 import { periodGain, type MonthlyReturn } from "../../investments/analysis";
 import { signedPercent, termsLabel } from "../../investments/labels";
 import { addDays, shiftMonth, todayInSaoPaulo } from "../../date";
 import { Icon, PageHeading } from "../components/common";
+import { HistoryChart } from "../components/HistoryChart";
 import { dateLabel, money, monthName } from "../format";
 import type { FinanceCommands, OpenEditor } from "../types";
 import { movementLabel, portfolioAllocation } from "../assistantContext";
@@ -15,55 +16,6 @@ const ranges = [
   [12, "1A"],
   [0, "Tudo"],
 ] as const;
-
-function PortfolioChart({ series }: { series: Valuation[] }) {
-  const gradient = useId();
-  if (series.length < 2)
-    return <p className="empty">Registre avaliações em datas diferentes para ver a evolução.</p>;
-  const values = series.map(({ value }) => value);
-  const low = Math.min(...values);
-  const high = Math.max(...values);
-  const timeline = series.map(({ date }) => Date.parse(date + "T00:00:00Z"));
-  const first = timeline[0];
-  const duration = timeline.at(-1)! - first;
-  const points = series.map(({ value }, index) => ({
-    x: 2 + ((timeline[index] - first) / Math.max(1, duration)) * 314,
-    y: 87 - ((value - low) / Math.max(1, high - low)) * 67,
-  }));
-  const polyline = points.map(({ x, y }) => `${x},${y}`).join(" ");
-  const latest = points.at(-1)!;
-  return (
-    <figure className="portfolio-chart">
-      <svg
-        viewBox="0 0 320 104"
-        role="img"
-        aria-label={`Patrimônio de ${money(values[0])} a ${money(values.at(-1)!)} no período`}
-      >
-        <defs>
-          <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0" stopColor="var(--portfolio-line)" stopOpacity=".26" />
-            <stop offset="1" stopColor="var(--portfolio-line)" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <polygon fill={`url(#${gradient})`} points={`2,104 ${polyline} 316,104`} />
-        <polyline
-          points={polyline}
-          fill="none"
-          stroke="var(--portfolio-line)"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          vectorEffect="non-scaling-stroke"
-        />
-        <circle cx={latest.x} cy={latest.y} r="3" fill="var(--portfolio-line)" />
-      </svg>
-      <figcaption>
-        <span>{dateLabel(series[0].date)}</span>
-        <span>{dateLabel(series.at(-1)!.date)}</span>
-      </figcaption>
-    </figure>
-  );
-}
 
 const percent = (value: number) => value.toLocaleString("pt-BR", { style: "percent", maximumFractionDigits: 1, signDisplay: "exceptZero" });
 
@@ -193,7 +145,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
             )
           )}
         </header>
-        <PortfolioChart series={series} />
+        <HistoryChart series={series} name="Patrimônio" empty="Registre avaliações em datas diferentes para ver a evolução." />
       </section>
       <div className="segmented period-tabs portfolio-tabs" role="group" aria-label="Período da carteira">
         {ranges.map(([value, label]) => (

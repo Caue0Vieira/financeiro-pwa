@@ -4,7 +4,7 @@ import { addDays, shiftMonth } from "../date.ts";
 import { chargeDate } from "../recurring.ts";
 import {
   billsDueTomorrow, budgetAlerts, composeNotices, dueKinds, invoicesClosing, knownPushService, largeExpenses,
-  normalizePreferences, preferenceOf, subscriptionItems, wants, type Notice, type NoticeItem, type NoticeKind,
+  normalizePreferences, preferenceOf, stoppedBanks, subscriptionItems, wants, type Notice, type NoticeItem, type NoticeKind,
 } from "../notices.ts";
 import { sendPush, type PushResult, type VapidKeys } from "./webpush.ts";
 import { monthOnly } from "../summary.ts";
@@ -95,6 +95,18 @@ export async function loadItems(db: SupabaseClient, devices: Device[], kinds: No
         kind: "investment_maturity", ref: `${row.id}:${row.matures_on}`, label: "Investimento",
         amount: 0, date: row.matures_on,
       })));
+    }
+  }
+
+  if (kinds.includes("bank_stopped") && usersWanting("bank_stopped").length) {
+    const { data: connections, error } = await db.from("pluggy_items")
+      .select("user_id, item_id, connector_name, status, problem_since, last_synced_at").in("user_id", usersWanting("bank_stopped"));
+    // Never in the way of the other notices.
+    if (error) console.error("bank notices", error.message);
+    for (const [userId, rows] of byUser(connections)) {
+      add(userId, stoppedBanks(rows.map((row) => ({
+        itemId: row.item_id, bank: row.connector_name, status: row.status, problemSince: row.problem_since, lastSyncedAt: row.last_synced_at,
+      })), now));
     }
   }
 

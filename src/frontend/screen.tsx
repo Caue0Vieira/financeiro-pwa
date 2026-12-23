@@ -10,21 +10,32 @@ const forgetFailures = () => downloads.forEach(({ forget }) => forget());
  * it renders at once, without a flash of the placeholder.
  */
 export function lazyScreen<P extends object>(load: () => Promise<ComponentType<P>>) {
-  let Loaded: ComponentType<P> | undefined;
   let pending: Promise<ComponentType<P>> | undefined;
   let failed = false;
   // A failure is kept until the boundary shows it: rendering again would otherwise download forever.
-  const start = () => pending ??= load().then((component) => (Loaded = component), (error) => {
-    failed = true;
-    throw error;
-  });
+  // The promise carries its outcome in `status`, `value` and `reason`, the fields `use` reads: once the
+  // download is done, `use` gives the screen back at once (no placeholder) instead of suspending again.
+  const start = () => pending ??= (() => {
+    const tracked: Promise<ComponentType<P>> = load().then((component) => {
+      Object.assign(tracked, { status: "fulfilled", value: component });
+      return component;
+    }, (error) => {
+      failed = true;
+      Object.assign(tracked, { status: "rejected", reason: error });
+      throw error;
+    });
+    Object.assign(tracked, { status: "pending" });
+    return tracked;
+  })();
   const forget = () => {
     if (failed) pending = undefined;
     failed = false;
   };
   downloads.push({ start, forget });
   return function Screen(props: P) {
-    const Content = Loaded ?? use(start());
+    // Always `use`: React gives the component at once when the download is done (no placeholder),
+    // and a hook that is called conditionally would break when the download ends mid-render.
+    const Content = use(start());
     return <Content {...props} />;
   };
 }

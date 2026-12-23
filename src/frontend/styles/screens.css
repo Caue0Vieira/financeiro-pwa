@@ -506,8 +506,11 @@
 .open-finance-guide .form-details summary { padding-block: 4px; }
 .open-finance-guide ol, .open-finance-guide ul { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: .86rem; line-height: 1.45; }
 .open-finance-guide .text-button { justify-self: start; display: inline-flex; align-items: center; gap: 5px; }
-.bank-connect-widget { display: flex; margin: 16px 0 4px; font-size: .8rem; color: var(--muted); }
 @media (max-width: 480px) { .bank-link { grid-template-columns: 1fr; } }
+.pluggy-webhook { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.pluggy-webhook h3 { margin: 0 0 4px; font-size: .9rem; }
+.pluggy-webhook-url { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.pluggy-webhook-url input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .74rem; }
 .pluggy-app { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .pluggy-app h3 { margin: 0 0 4px; font-size: .9rem; }
 .pluggy-app .form-details { border-top: 0; }

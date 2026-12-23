@@ -163,6 +163,7 @@ export function createSupabaseService(
     app: () => api("app", "GET"),
     saveApp: (clientId, clientSecret) => api<{ own: PluggyApp }>("app", "PUT", { clientId, clientSecret }).then((r) => r.own),
     removeApp: () => api<void>("app", "DELETE"),
+    webhookUrl: () => api<{ url: string }>("app/webhook-token", "POST").then((r) => r.url),
     async list() {
       const columns = "item_id, connector_name, status, last_synced_at, own_app";
       let { data, error }: { data: any[] | null; error: any } = await db.from("pluggy_items").select(`${columns}, investments_status`).order("created_at");

@@ -1,53 +1,60 @@
 import { Icon } from "./common";
 
-/** Step-by-step for connecting banks through Meu Pluggy (free for personal use), shown in Ajuda e suporte. */
+/** Step-by-step for connecting banks through the Pluggy Passport (personal API access, free), shown in Ajuda e suporte. */
 export function OpenFinanceGuide({ onOpenConnections }: { onOpenConnections: () => void }) {
   return (
     <div className="open-finance-guide">
       <h3>Conectar seus bancos (Open Finance)</h3>
       <p className="subtle">
-        As compras do cartão e as movimentações da conta entram sozinhas, já na fatura certa. Usa o Meu Pluggy, que é
-        grátis para uso pessoal (até 5 conexões, só das suas contas).
+        As compras do cartão e as movimentações da conta entram sozinhas, já na fatura certa. Usa o Pluggy Passport, que é
+        grátis para uso pessoal (só das suas contas).
       </p>
       <ol>
         <li>
-          Em <strong>meu.pluggy.ai</strong>, crie a sua conta e conecte os seus bancos. Cada banco precisa ficar com o
-          ponto verde; se aparecer "Reconexão necessária", toque em <strong>Reconectar</strong>.
+          Em <strong>passport.pluggy.ai</strong>, entre e conecte os seus bancos na <strong>Carteira</strong>. Cada banco
+          precisa ficar conectado; se aparecer "Reconexão necessária", toque em <strong>Reconectar</strong>.
         </li>
         <li>
-          Em <strong>dashboard.pluggy.ai</strong>, abra a sua aplicação. O aviso de teste de 15 dias não afeta o uso
-          pessoal.
+          Abra <strong>Acesso via API</strong> e ative o acesso. Escolha os bancos em <strong>Conexões na API</strong>:
+          conexões novas não entram sozinhas, marque cada uma que quiser usar.
         </li>
         <li>
-          Cada pessoa usa a própria aplicação (o Meu Pluggy só aceita as contas do titular). Copie o{" "}
-          <strong>Client ID</strong> e o <strong>Client Secret</strong> dela e cole em{" "}
-          <strong>Open Finance → Sua aplicação da Pluggy</strong>. O app cria o webhook nela sozinho.
+          Copie o <strong>Client ID</strong>, toque em <strong>Gerar novo secret</strong> e copie o secret (ele aparece uma
+          vez só). Cole os dois em <strong>Open Finance → Configuração → Sua aplicação da Pluggy</strong>.
         </li>
         <li>
-          Nas configurações de conectores da aplicação, ative o <strong>MeuPluggy</strong> se ele não aparecer na lista.
+          Em <strong>Conexões na API</strong>, espere aparecer <strong>Disponível na API</strong> e copie o{" "}
+          <strong>itemId</strong> de cada banco. Ele tem o formato <code>00000000-0000-0000-0000-000000000000</code>.
         </li>
         <li>
-          Crie uma conexão, escolha <strong>MeuPluggy</strong> (não o banco direto), entre com a conta do Meu Pluggy e
-          autorize os seus bancos.
+          Na tela <strong>Open Finance → Configuração</strong> (no menu lateral ou em <strong>Mais</strong>, no celular),
+          cole o itemId em <strong>Vincular conexão do Passport</strong> e toque em <strong>Vincular</strong>. Repita para
+          cada banco.
         </li>
-        <li>Copie o ID de cada conexão (Item ID). Ele tem o formato <code>00000000-0000-0000-0000-000000000000</code>.</li>
         <li>
-          Na tela <strong>Open Finance</strong> (no menu lateral ou em <strong>Mais</strong>, no celular), cole o ID e
-          toque em <strong>Vincular</strong>. Repita para cada banco.
+          Opcional, para as compras chegarem na hora: em <strong>Open Finance → Configuração</strong>, toque em{" "}
+          <strong>Gerar URL do webhook</strong>. No Passport, abra <strong>Webhooks</strong> → <strong>Adicionar webhook</strong>{" "}
+          e cole a URL.
         </li>
       </ol>
       <p className="subtle">
-        Depois disso, os dados atualizam sozinhos uma vez por dia pelo Meu Pluggy. <strong>Sincronizar</strong> traz na
-        hora o que o Meu Pluggy já tem.
+        Depois disso, os dados atualizam sozinhos uma vez por dia pela Pluggy. <strong>Sincronizar</strong> traz na hora o
+        que a Pluggy já tem.
       </p>
       <details className="form-details">
         <summary>Se algo der errado</summary>
         <ul>
           <li>
-            <strong>"Conexão não encontrada"</strong>: o ID foi copiado errado ou é de outra aplicação da Pluggy.
+            <strong>"Conexão não encontrada"</strong>: o itemId foi copiado errado, o banco não está marcado em Conexões na
+            API ou o Client ID é de outra aplicação.
           </li>
           <li>
-            <strong>Banco com "Precisa reconectar"</strong>: reconecte o banco no Meu Pluggy e toque em Sincronizar.
+            <strong>Banco com "Precisa reconectar"</strong>: reconecte o banco no Passport, confira que ele continua marcado
+            em Conexões na API e toque em Sincronizar. Se o itemId mudar, vincule o novo.
+          </li>
+          <li>
+            <strong>Trocou o secret</strong>: gere o secret novo no Passport e salve a aplicação de novo; o webhook continua o
+            mesmo.
           </li>
           <li>
             <strong>Compras que não aparecem</strong>: transações pendentes entram só depois de confirmadas pelo banco.

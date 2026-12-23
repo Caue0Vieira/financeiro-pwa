@@ -127,7 +127,7 @@ export function BankConnectionsPanel({
           }}
         >
           <label className="field full">
-            Vincular conexão do Meu Pluggy
+            Vincular conexão do Passport
             <input
               value={itemId}
               onChange={(event) => setItemId(event.target.value)}
@@ -165,7 +165,7 @@ export function BankConnectionsPanel({
       {loadFailed && <p role="alert" className="subtle">Não foi possível carregar as conexões bancárias.</p>}
       {list.length === 0 && !loadFailed && (
         <p className="subtle">
-          Conecte o seu banco pelo Meu Pluggy (grátis para uso pessoal) e as compras novas entram sozinhas, já na
+          Conecte o seu banco no Pluggy Passport (grátis para uso pessoal) e as compras novas entram sozinhas, já na
           fatura certa do cartão.
         </p>
       )}
@@ -215,9 +215,6 @@ export function BankConnectionsPanel({
           </div>
         </div>
       ))}
-      <button className="text-button bank-connect-widget" disabled={busy !== null} onClick={() => void connect()}>
-        <Icon name="bank" size={15} /> {busy === "connect" ? "Abrindo…" : "Conectar direto pela Pluggy (plano pago)"}
-      </button>
     </section>
   );
 }

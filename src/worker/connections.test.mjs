@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canReachPluggy, staleConnections } from './connections.ts';
+import { canReachPluggy, staleConnections, webhookTokenOf } from './connections.ts';
 
 /** Minimal stand-in for `from("pluggy_items").select().eq().order().limit()`. */
 function itemsDb(rows) {
@@ -53,4 +53,13 @@ test('disconnecting: Pluggy is only called when the Worker holds credentials for
   assert.equal(canReachPluggy(false, true), true, 'server application still configured');
   assert.equal(canReachPluggy(false, false), false, 'server application gone: only the local row is removed');
   assert.equal(canReachPluggy(true, true), true);
+});
+
+test('webhook: the token comes from the header, or from ?t= for a webhook made in the Passport (URL only)', () => {
+  const token = 'a'.repeat(64);
+  assert.equal(webhookTokenOf(token, 'https://app.example/api/pluggy/webhook'), token);
+  assert.equal(webhookTokenOf(null, `https://app.example/api/pluggy/webhook?t=${token}`), token);
+  assert.equal(webhookTokenOf('from-header', `https://app.example/api/pluggy/webhook?t=${token}`), 'from-header', 'the header wins');
+  assert.equal(webhookTokenOf(null, 'https://app.example/api/pluggy/webhook'), null);
+  assert.equal(webhookTokenOf(null, 'https://app.example/api/pluggy/webhook?other=1'), null);
 });

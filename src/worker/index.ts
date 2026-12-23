@@ -5,7 +5,7 @@ import { categorizeEveryone, categorizePending, type Ai } from "./categorize";
 import { manifestFor } from "./manifest";
 import { PluggyError, pluggyClient, tokenHeader, validSignature, validToken, type Pluggy } from "./pluggy";
 import { deleteTransactions, syncItem, updateTransactions } from "./sync";
-import { canReachPluggy, staleConnections } from "./connections";
+import { canReachPluggy, staleConnections, webhookTokenOf } from "./connections";
 import { marketRefreshDue, refreshMarketData } from "./marketData";
 import { hashToken, newToken, open as openSecret, seal as sealSecret, validKey } from "./credentials";
 import { pruneLog, runNotices, saoPauloClock, SubrequestBudget } from "./notifications";
@@ -238,12 +238,15 @@ async function saveApp(services: Services, request: Request) {
     console.error("pluggy own webhook", failure);
     return null;
   });
+  // Pluggy refuses POST /webhooks with an API key (Passport apps): then the token made here goes
+  // nowhere, and replacing the stored one would kill the URL the user pasted in the Passport.
+  const keepToken = !webhookId && previous?.clientId === id;
   const saved = await services.db.from("pluggy_credentials").upsert({
     user_id: userId,
     client_id: id,
     client_secret: await sealSecret(secret, key, userId),
-    webhook_token_hash: await hashToken(token),
-    webhook_id: webhookId,
+    ...(!keepToken && { webhook_token_hash: await hashToken(token) }),
+    webhook_id: keepToken ? previous.webhookId : webhookId,
     updated_at: new Date().toISOString(),
   });
   if (saved.error) throw saved.error;
@@ -256,6 +259,22 @@ async function saveApp(services: Services, request: Request) {
   // The old webhook now carries a token nobody accepts; remove it when Pluggy lets us.
   if (previous?.webhookId) await previous.pluggy.deleteWebhook(previous.webhookId).catch(() => undefined);
   return json({ own: { clientId: id, webhook: Boolean(webhookId) } });
+}
+
+/**
+ * POST /api/pluggy/app/webhook-token: a new secret for a webhook created outside the app (the
+ * Passport's "Adicionar webhook" only takes a URL). Returns that URL once; only its hash is kept,
+ * and the previous one stops working.
+ */
+async function newWebhookUrl(services: Services, request: Request) {
+  const userId = await signedInUser(services, request);
+  const app = await ownApp(services, userId);
+  if (!app) throw new HttpError(409, "Salve a sua aplicação da Pluggy antes de gerar o webhook.");
+  const token = newToken();
+  const { error } = await services.db.from("pluggy_credentials")
+    .update({ webhook_token_hash: await hashToken(token), updated_at: new Date().toISOString() }).eq("user_id", userId);
+  if (error) throw error;
+  return json({ url: `${new URL(request.url).origin}/api/pluggy/webhook?t=${token}` });
 }
 
 /** DELETE /api/pluggy/app: only once no connection depends on the application. */
@@ -395,7 +414,8 @@ async function queueRetry({ db }: Services, userId: string, event: WebhookEvent)
 /**
  * Which application sent a webhook. The server's app proves it with PLUGGY_WEBHOOK_SECRET (HMAC
  * signature or custom header token); a user's own app with the token created in saveApp, looked
- * up by its hash. Null when neither matches.
+ * up by its hash, sent as the same header or as `?t=` in the URL (webhooks made in the Pluggy
+ * Passport, outside the app). Null when neither matches.
  */
 async function webhookSource({ env, db }: Services, request: Request, raw: string) {
   const header = request.headers.get(tokenHeader);
@@ -403,9 +423,10 @@ async function webhookSource({ env, db }: Services, request: Request, raw: strin
   if (validToken(header, secret) || (await validSignature(request.headers.get("x-pluggy-signature"), raw, secret))) {
     return { own: false as const };
   }
-  if (!header || header.trim().length < 32) return null;
+  const token = webhookTokenOf(header, request.url);
+  if (!token || token.trim().length < 32) return null;
   const { data, error } = await db.from("pluggy_credentials")
-    .select("user_id, client_id, client_secret, webhook_id").eq("webhook_token_hash", await hashToken(header)).maybeSingle();
+    .select("user_id, client_id, client_secret, webhook_id").eq("webhook_token_hash", await hashToken(token)).maybeSingle();
   if (error) throw error;
   return data ? { own: true as const, row: data as CredentialsRow } : null;
 }
@@ -781,6 +802,7 @@ export default {
         if (request.method === "PUT") return await saveApp(services, request);
         if (request.method === "DELETE") return await removeApp(services, request);
       }
+      if (request.method === "POST" && pathname === "/api/pluggy/app/webhook-token") return await newWebhookUrl(services, request);
       if (request.method === "POST" && pathname === "/api/pluggy/connect-token") return await connectToken(services, request);
       if (request.method === "POST" && pathname === "/api/pluggy/items") return await registerItem(services, request, context);
       if (request.method === "POST" && itemSyncRoute) return await syncOne(services, request, context, decodeURIComponent(itemSyncRoute[1]));

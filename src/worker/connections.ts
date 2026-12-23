@@ -19,3 +19,10 @@ export async function staleConnections(db: SupabaseClient, serverApp: boolean, l
   if (error) throw error;
   return (data ?? []) as { item_id: string; user_id: string; own_app: boolean | null }[];
 }
+
+/**
+ * The shared token of a webhook call: the X-Webhook-Token header, or `?t=` in the URL. A webhook
+ * created outside the app (the Pluggy Passport form only asks for a URL) can't be told to send a
+ * header, so its secret rides in the URL the app shows once in Configuração.
+ */
+export const webhookTokenOf = (header: string | null, url: string) => header ?? new URL(url).searchParams.get("t");

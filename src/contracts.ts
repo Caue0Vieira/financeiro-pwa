@@ -420,6 +420,8 @@ export interface BankConnections {
   /** Checks the credentials with Pluggy and creates the webhook there; the secret stays on the server. */
   saveApp(clientId: string, clientSecret: string): Promise<PluggyApp>;
   removeApp(): Promise<void>;
+  /** A new secret URL for a webhook created in the Pluggy Passport; shown once, the previous one stops working. */
+  webhookUrl(): Promise<string>;
   list(): Promise<BankConnection[]>;
   /** Short-lived token for the Pluggy Connect widget (new connection, or `itemId` to reconnect). */
   connectToken(itemId?: string): Promise<string>;

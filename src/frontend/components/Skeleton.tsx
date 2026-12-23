@@ -137,9 +137,11 @@ export function AppSkeleton() {
         </div>
       </main>
       <div className="tabbar skeleton-tabbar" aria-hidden="true">
-        {Array.from({ length: 5 }, (_, index) => (
-          <span key={index}><Bone w={index === 2 ? 40 : 24} h={index === 2 ? 40 : 24} r={999} /></span>
-        ))}
+        <div className="tabbar-row">
+          {Array.from({ length: 5 }, (_, index) => (
+            <span key={index}><Bone w={index === 2 ? 40 : 24} h={index === 2 ? 40 : 24} r={999} /></span>
+          ))}
+        </div>
       </div>
     </div>
   );

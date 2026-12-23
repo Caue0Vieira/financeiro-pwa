@@ -50,7 +50,7 @@
 .skeleton-hero { --bone-base: color-mix(in srgb, var(--accent) 22%, transparent); --bone-shine: color-mix(in srgb, var(--accent) 34%, transparent); }
 .skeleton-actions { display: grid; grid-template-columns: repeat(4, 53px); justify-content: space-between; }
 .skeleton-actions > span { display: grid; justify-items: center; gap: 7px; }
-.skeleton-tabbar > span { display: grid; place-items: center; min-height: 52px; }
+.skeleton-tabbar .tabbar-row > span { display: grid; place-items: center; min-height: 56px; }
 @media (max-width: 820px) {
   .skeleton-shell { --skeleton-hero-h: 137px; }
   .skeleton-desktop { display: none; }

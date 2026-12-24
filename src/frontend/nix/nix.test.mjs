@@ -1,55 +1,82 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ENTRY, gateMessage, gatePlan, LATE_AFTER, SKIP_UNDER } from "./gate.ts";
+import { ENTRY, gateMessage, gatePlan, PANEL_CAP, SKIP_UNDER } from "./gate.ts";
+import { retryAfter } from "./retry.ts";
 import { goalCrossings, markKey, storageMarks } from "./goals.ts";
 
 const phases = (plan) => plan.steps.map(([phase]) => phase);
 const round = (n) => Math.round(n * 1000) / 1000;
+const endingAt = (plan) => round(plan.steps.at(-2)[1]);
+const awake = SKIP_UNDER + ENTRY;
 
-test("fast answer (cached session) skips the mascot: no flash", () => {
-  const plan = gatePlan(0.08, "signed-in", true, false);
+test("session and dashboard both instant: no mascot, no flash", () => {
+  const plan = gatePlan([[0.03, "loading"], [0.12, "panel"]], true, false);
   assert.deepEqual(phases(plan), ["espera", "fim"]);
-  assert.equal(plan.end, 0.08);
+  assert.equal(plan.end, 0.12);
+  assert.deepEqual(phases(gatePlan([[0.05, "signed-out"]], false, false)), ["espera", "fim"]);
 });
 
-test("answer just after the skip window still plays the whole wake-up, then flies to the bubble", () => {
-  const plan = gatePlan(0.2, "signed-in", true, false);
-  assert.deepEqual(phases(plan), ["espera", "entrada", "aprovado", "fim"]);
-  assert.equal(round(plan.steps[2][1]), round(SKIP_UNDER + ENTRY));
-  assert.equal(round(plan.end), round(SKIP_UNDER + ENTRY + 0.7));
-});
-
-test("slow answer loops while checking and ends exactly 0.7 s after the answer", () => {
-  const plan = gatePlan(4, "signed-in", true, false);
+test("instant session, slow dashboard: waits for it and flies to the real bubble", () => {
+  const plan = gatePlan([[0.03, "loading"], [0.8, "panel"]], true, false);
   assert.deepEqual(phases(plan), ["espera", "entrada", "verificando", "aprovado", "fim"]);
-  assert.equal(plan.steps[3][1], 4);
-  assert.equal(round(plan.end), 4.7);
-  assert.equal(gateMessage("verificando", 1), "Verificando sua sessão…");
-  assert.equal(gateMessage("verificando", LATE_AFTER), "Ainda verificando sua sessão…");
+  assert.equal(plan.from, "panel");
+  assert.equal(endingAt(plan), 0.8);
+  assert.equal(round(plan.end), 1.5);
+  assert.equal(gateMessage("verificando", "loading", false), "Abrindo seu painel…");
 });
 
-test("no session: he waves, says where he is going, and the login is already below", () => {
-  const plan = gatePlan(1, "signed-out", false, false);
+test("slow session, fast dashboard: flies as soon as the dashboard is in", () => {
+  const plan = gatePlan([[1, "loading"], [1.1, "panel"]], true, false);
+  assert.equal(plan.steps.at(-2)[0], "aprovado");
+  assert.equal(endingAt(plan), 1.1);
+  assert.equal(gateMessage("verificando", "checking", false), "Verificando sua sessão…");
+  assert.equal(gateMessage("verificando", "checking", true), "Ainda verificando sua sessão…");
+});
+
+test("dashboard past the cap: leaves 1.2 s after the session answer, onto the skeleton's bubble", () => {
+  const plan = gatePlan([[0.3, "loading"], [5, "panel"]], true, false);
+  assert.equal(plan.from, "loading");
+  assert.equal(plan.steps.at(-2)[0], "aprovado");
+  assert.equal(endingAt(plan), round(0.3 + PANEL_CAP));
+});
+
+test("a dashboard faster than the wake-up still lets him wake before flying", () => {
+  const plan = gatePlan([[0.03, "loading"], [0.2, "panel"]], true, false);
+  assert.equal(endingAt(plan), round(awake));
+});
+
+test("load error, offline and password setup leave right away, without the cap", () => {
+  for (const state of ["direct", "offline"]) {
+    const plan = gatePlan([[0.03, "loading"], [0.6, state]], false, false);
+    assert.equal(plan.steps.at(-2)[0], "saida");
+    assert.equal(endingAt(plan), 0.6);
+    assert.equal(round(plan.end), 0.9);
+  }
+  assert.equal(endingAt(gatePlan([[1, "direct"]], false, false)), 1);
+  assert.equal(gateMessage("saida", "direct", false), "Sessão confirmada.");
+  assert.equal(gateMessage("saida", "offline", false), "Verificando sua sessão…");
+});
+
+test("no session: he waves right at the answer and the login is already below", () => {
+  const plan = gatePlan([[1, "signed-out"]], false, false);
   assert.deepEqual(phases(plan), ["espera", "entrada", "verificando", "semsessao", "fim"]);
   assert.equal(round(plan.end), 1.7);
-  assert.equal(gateMessage("semsessao", 1), "Sem sessão ativa. Indo para o login.");
+  assert.equal(gateMessage("semsessao", "signed-out", false), "Sem sessão ativa. Indo para o login.");
 });
 
-test("signed in but no bubble below (offline, load error, password setup, skeleton): hop and fade in place", () => {
-  for (const at of [0.3, 2]) {
-    const plan = gatePlan(at, "signed-in", false, false);
-    assert.equal(plan.steps.at(-2)[0], "saida");
-    assert.equal(round(plan.end - plan.steps.at(-2)[1]), 0.3);
-  }
-  assert.equal(gateMessage("saida", 0), "Sessão confirmada.");
-});
-
-test("reduced motion: no wake-up and no flight, only a 0.18 s fade right at the answer", () => {
-  const plan = gatePlan(1, "signed-in", true, true);
+test("reduced motion: no wake-up and no flight, only a 0.18 s fade", () => {
+  const plan = gatePlan([[0.03, "loading"], [1, "panel"]], true, true);
   assert.deepEqual(phases(plan), ["espera", "verificando", "saida", "fim"]);
-  assert.equal(plan.steps[2][1], 1);
   assert.equal(round(plan.end), 1.18);
-  assert.deepEqual(phases(gatePlan(1, "signed-out", false, true)), ["espera", "verificando", "semsessao", "fim"]);
+  assert.deepEqual(phases(gatePlan([[1, "signed-out"]], false, true)), ["espera", "verificando", "semsessao", "fim"]);
+});
+
+test("retry: a fast success shows the check, an old failure never survives a later load", () => {
+  assert.equal(retryAfter("trying", true), "ok");
+  assert.equal(retryAfter("trying", false), "failed");
+  assert.equal(retryAfter("failed", true), "idle");
+  assert.equal(retryAfter("idle", true), "idle");
+  assert.equal(retryAfter("idle", false), "idle");
 });
 
 function marks() {

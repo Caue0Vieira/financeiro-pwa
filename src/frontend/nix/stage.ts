@@ -4,6 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 let hiders = 0;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((listener) => listener());
+const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
 export function hideBubble(): () => void {
   hiders++;
@@ -18,11 +19,21 @@ export function hideBubble(): () => void {
 }
 
 export function useBubbleHidden(): boolean {
-  return useSyncExternalStore(
-    (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    () => hiders > 0,
-    () => false,
-  );
+  return useSyncExternalStore(subscribe, () => hiders > 0, () => false);
+}
+
+/* When the opening cover's Nix started flying to the bubble (performance.now(), 0 = not flying). */
+let flight = 0;
+
+export function flyToBubble() {
+  flight = performance.now();
+  emit();
+  // Long enough for the flight (0.66 s) and the landing ring (0.34 s).
+  setTimeout(() => { flight = 0; emit(); }, 1100);
+}
+
+export function useBubbleFlight(): number {
+  return useSyncExternalStore(subscribe, () => flight, () => 0);
 }
 
 /** Hides the assistant bubble while `active` is true. */

@@ -1,5 +1,7 @@
 import type { CSSProperties } from "react";
 import { Brand } from "./common";
+import type { Page } from "../types";
+import { AssistantBubble } from "./AssistantBubble";
 
 type BoneProps = { w?: number | string; h?: number | string; r?: number | string; className?: string };
 
@@ -70,7 +72,12 @@ export function AnalyticsSkeleton() {
 }
 
 /** Whole app shell placeholder shown while the dashboard is loading for the first time. */
-export function AppSkeleton() {
+export function AppSkeleton({ bubble, covered = false }: {
+  /** While the app is opening: the page whose assistant bubble the Nix will land on. */
+  bubble?: Page;
+  /** The opening cover is on top and already says what is loading. */
+  covered?: boolean;
+}) {
   return (
     <div className="app-shell skeleton-shell" data-page="home" aria-busy="true">
       <aside className="sidebar" aria-hidden="true">
@@ -91,7 +98,7 @@ export function AppSkeleton() {
         </div>
       </aside>
       <main className="main">
-        <span className="skeleton-status" role="status">Carregando seu painel…</span>
+        {!covered && <span className="skeleton-status" role="status">Carregando seu painel…</span>}
         <div className="topbar skeleton-topbar" aria-hidden="true">
           <Bone w={150} h={38} r={999} />
           <Bone w={38} h={38} r={999} />
@@ -140,6 +147,7 @@ export function AppSkeleton() {
         </div>
         </div>
       </main>
+      {bubble && <AssistantBubble page={bubble} />}
       <div className="tabbar skeleton-tabbar" aria-hidden="true">
         <div className="tabbar-row">
           {Array.from({ length: 5 }, (_, index) => (

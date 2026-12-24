@@ -1,18 +1,15 @@
 import { Component, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { NixSvg } from "../NixBody";
-import { ending, endingStart, gateMessage, LATE_AFTER, SKIP_UNDER, ENTRY, type GateOutcome, type GatePhase } from "../gate";
-import { hideBubble, prefersReducedMotion } from "../stage";
+import { ending, ENTRY, gateMessage, gateStep, LATE_AFTER, SKIP_UNDER, type GatePhase, type GateState } from "../gate";
+import { flyToBubble, hideBubble, prefersReducedMotion } from "../stage";
 import { GateArt } from "./Lanterna";
 import "../nix.css";
 import "./gate.css";
 
-/** Seconds after an ending starts at which the flying Nix reaches the bubble (--fd + --fl). */
-const LANDING = 0.66;
-
 /**
- * Cover shown while the session is being checked. Purely visual: `outcome` comes from the
- * real check, and the screen below is mounted by the app as soon as it answers.
- * The cover never decides access; it only finishes its ending on top, then calls `onDone`.
+ * Cover shown while the app opens: session check, then the first dashboard load (capped).
+ * Purely visual: `state` comes from the real app, which mounts the screen below on its own.
+ * The cover never decides access and never delays a request; it only leaves on top.
  */
 export function SessionGate(props: GateProps) {
   return (
@@ -22,10 +19,15 @@ export function SessionGate(props: GateProps) {
   );
 }
 
-/** `answeredAfter`: seconds from the start of the session check to its answer (measured by the app). */
-type GateProps = { outcome: GateOutcome | null; answeredAfter: number; onDone: () => void };
+type GateProps = {
+  state: GateState;
+  /** Seconds from the start of the session check to its answer, and to the current state. */
+  answeredAfter: number;
+  changedAfter: number;
+  onDone: () => void;
+};
 
-function Gate({ outcome, answeredAfter, onDone }: GateProps) {
+function Gate({ state, answeredAfter, changedAfter, onDone }: GateProps) {
   const [phase, setPhase] = useState<GatePhase>("espera");
   const [late, setLate] = useState(false);
   const [flight, setFlight] = useState<CSSProperties>({});
@@ -33,47 +35,50 @@ function Gate({ outcome, answeredAfter, onDone }: GateProps) {
   const started = useRef(performance.now());
   const done = useRef(onDone);
   done.current = onDone;
+  const leaving = useRef(false);
+  const endTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const release = useRef<() => void>(undefined);
 
-  // While checking: wake up after the skip window, then loop; say so if it takes long.
+  // While waiting: wake up after the skip window, then loop; say so if it takes long.
   useEffect(() => {
-    const release = hideBubble();
+    release.current = hideBubble();
     const timers = [
       setTimeout(() => setPhase((p) => (p === "espera" ? (prefersReducedMotion() ? "verificando" : "entrada") : p)), SKIP_UNDER * 1000),
       setTimeout(() => setPhase((p) => (p === "entrada" ? "verificando" : p)), (SKIP_UNDER + ENTRY) * 1000),
       setTimeout(() => setLate(true), LATE_AFTER * 1000),
     ];
-    return () => { timers.forEach(clearTimeout); release(); };
+    return () => { timers.forEach(clearTimeout); clearTimeout(endTimer.current); release.current?.(); };
   }, []);
 
-  useEffect(() => {
-    if (!outcome) return;
-    const reduced = prefersReducedMotion();
-    const answeredAt = Math.max(0, answeredAfter);
-    if (answeredAt < SKIP_UNDER) { done.current(); return; }
-    const now = (performance.now() - started.current) / 1000;
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    let release: (() => void) | undefined;
-    const finish = () => { release?.(); done.current(); };
-    timers.push(setTimeout(() => {
-      const target = outcome === "signed-in" ? bubbleNix() : null;
-      const next = ending(outcome, Boolean(target), reduced);
-      if (next.phase === "aprovado" && target) {
-        const from = root.current?.querySelector(".nix-gate-fig")?.getBoundingClientRect();
-        const to = target.getBoundingClientRect();
-        if (from && from.width) {
-          setFlight({ "--fdx": `${to.left - from.left}px`, "--fdy": `${to.top - from.top}px`, "--fs": to.width / from.width } as CSSProperties);
-        }
-        // Keep the bubble hidden until he lands in it, so there is one Nix on screen.
-        release = hideBubble();
-        timers.push(setTimeout(() => { release?.(); release = undefined; }, LANDING * 1000));
+  /** Plays the ending over whatever is mounted below right now. */
+  function leave(from: GateState) {
+    leaving.current = true;
+    const target = from === "panel" || from === "loading" ? bubbleNix() : null;
+    const next = ending(from, Boolean(target), prefersReducedMotion());
+    if (next.phase === "aprovado" && target) {
+      const fig = root.current?.querySelector(".nix-gate-fig")?.getBoundingClientRect();
+      const to = target.getBoundingClientRect();
+      if (fig && fig.width) {
+        setFlight({ "--fdx": `${to.left - fig.left}px`, "--fdy": `${to.top - fig.top}px`, "--fs": to.width / fig.width } as CSSProperties);
       }
-      setPhase(next.phase);
-      timers.push(setTimeout(finish, next.length * 1000));
-    }, Math.max(0, endingStart(answeredAt, reduced) - now) * 1000));
-    return () => { timers.forEach(clearTimeout); release?.(); };
-  }, [outcome]);
+      // The bubble's circle comes in under him and shows its Nix when he lands.
+      flyToBubble();
+      release.current?.();
+    }
+    setPhase(next.phase);
+    endTimer.current = setTimeout(() => done.current(), next.length * 1000);
+  }
 
-  const message = gateMessage(phase, late ? LATE_AFTER : 0);
+  useEffect(() => {
+    if (leaving.current || state === "checking") return;
+    const step = gateStep(state, answeredAfter, changedAfter, prefersReducedMotion());
+    if (step.skip) { leaving.current = true; done.current(); return; }
+    const elapsed = (performance.now() - started.current) / 1000;
+    const timer = setTimeout(() => leave(state), Math.max(0, step.at - elapsed) * 1000);
+    return () => clearTimeout(timer);
+  }, [state]);
+
+  const message = gateMessage(phase, state, late);
   return (
     <div className="nix-gate" data-ph={phase} ref={root} style={flight}>
       <div className="boot nix-gate-veil" />
@@ -89,10 +94,10 @@ function Gate({ outcome, answeredAfter, onDone }: GateProps) {
   );
 }
 
-/** The Nix inside the assistant bubble, when the next screen has one and it is laid out. */
+/** The Nix inside the assistant bubble (real or the skeleton's), when it is laid out and visible. */
 function bubbleNix(): HTMLElement | null {
   const nix = document.querySelector<HTMLElement>(".assistant-bubble .nix");
-  return nix && nix.getBoundingClientRect().width > 0 ? nix : null;
+  return nix && nix.getBoundingClientRect().width > 0 && getComputedStyle(nix).visibility !== "hidden" ? nix : null;
 }
 
 /** If the art ever fails, the app opens the same way. */

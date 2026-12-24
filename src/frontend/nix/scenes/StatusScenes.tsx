@@ -1,4 +1,5 @@
 import { Brand } from "../../components/common";
+import type { RetryState } from "../retry";
 import { useTimeline, type Timeline } from "../stage";
 import { NixBody, NixSvg } from "../NixBody";
 import "../nix.css";
@@ -32,7 +33,6 @@ export function ConnectionScene({ back }: { back: boolean }) {
 /** Seconds the cover stays after the connection is back: 0.7 s scene + 0.3 s fade. */
 ConnectionScene.backFor = 1;
 
-export type RetryState = "idle" | "trying" | "failed" | "ok";
 
 const timelines: Record<RetryState, Timeline<string>> = {
   idle: [["entrada", .5], ["repouso", 0]],

@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Dashboard, FinanceService, Session } from './contracts';
 import { currentMonth } from './date';
 import { configuredBackend, createDemoService } from './backend';
-import FinanceApp from './frontend/FinanceApp';
+import FinanceApp, { pageFromLink } from './frontend/FinanceApp';
 import { Brand } from './frontend/components/common';
 import { AppSkeleton } from './frontend/components/Skeleton';
+import type { GateState } from './frontend/nix/gate';
 import { SessionGate } from './frontend/nix/gate/SessionGate';
-import { ConnectionScene, LoadErrorScene, type RetryState } from './frontend/nix/scenes/StatusScenes';
+import { retryAfter, type RetryState } from './frontend/nix/retry';
+import { ConnectionScene, LoadErrorScene } from './frontend/nix/scenes/StatusScenes';
 import Login, { SetPassword } from './frontend/pages/Login';
 import Welcome from './frontend/pages/Welcome';
 import { lazyScreen } from './frontend/screen';
@@ -28,6 +30,9 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(!backend && sim?.gate === undefined);
   const [gate, setGate] = useState(Boolean(backend) || sim?.gate !== undefined);
+  // The app's first load, the only one where the skeleton has a bubble for the Nix to land on.
+  const [opening, setOpening] = useState(gate);
+  const [openingPage] = useState(() => pageFromLink(location.href) ?? 'home');
   const [retry, setRetry] = useState<RetryState>('idle');
   const [connectionBack, setConnectionBack] = useState(false);
   const wasOffline = useRef(false);
@@ -66,6 +71,8 @@ export default function App() {
         request.current++;
         sessionOwner.current = next?.id;
         setData(null);
+        setError('');
+        setRetry('idle');
       }
       setSession(next);
       setPasswordSetup(next ? backend.pendingPassword?.() ?? null : null);
@@ -88,15 +95,24 @@ export default function App() {
     };
   }, []);
 
-  const refresh = useCallback(async () => {
+  // `settle` (retry only) holds the result until the arrow has turned for a moment, so the
+  // dashboard and the success cover appear together.
+  const refresh = useCallback(async (settle?: Promise<unknown>) => {
     if (!service) return;
     const id = ++request.current;
     setError('');
     try {
       const result = await service.dashboard(month);
-      if (request.current === id) setData(result);
+      await settle;
+      if (request.current !== id) return;
+      setData(result);
+      setRetry((state) => retryAfter(state, true));
     } catch (failure) {
-      if (request.current === id) setError('Não foi possível carregar o painel. Tente novamente em instantes.');
+      await settle;
+      if (request.current === id) {
+        setError('Não foi possível carregar o painel. Tente novamente em instantes.');
+        setRetry((state) => retryAfter(state, false));
+      }
       throw failure;
     }
   }, [service, month, accountScope]);
@@ -126,16 +142,15 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [online, offlineMatters]);
 
+  useEffect(() => {
+    if (retry !== 'ok') return;
+    const timer = setTimeout(() => setRetry('idle'), LoadErrorScene.okFor * 1000);
+    return () => clearTimeout(timer);
+  }, [retry]);
+
   function retryLoad() {
     setRetry('trying');
-    const shown = new Promise((resolve) => setTimeout(resolve, LoadErrorScene.minTrying * 1000));
-    refresh().then(
-      () => shown.then(() => {
-        setRetry('ok');
-        setTimeout(() => setRetry((state) => (state === 'ok' ? 'idle' : state)), LoadErrorScene.okFor * 1000);
-      }),
-      () => shown.then(() => setRetry('failed')),
-    );
+    void refresh(new Promise((resolve) => setTimeout(resolve, LoadErrorScene.minTrying * 1000))).catch(() => {});
   }
 
   async function signOut() {
@@ -152,10 +167,24 @@ export default function App() {
     else setSession(null);
     request.current++;
     setData(null);
+    setError('');
+    setRetry('idle');
     setMonth(currentMonth());
   }
 
-  const outcome = ready ? (service ? 'signed-in' : 'signed-out') : null;
+  // What the opening cover is waiting on; it only reads the app, never changes it.
+  const cover: GateState = !ready ? 'checking'
+    : !online && offlineMatters ? 'offline'
+    : !service ? 'signed-out'
+    : (session && passwordSetup && backend?.setNewPassword) || (!data && error) ? 'direct'
+    : data ? 'panel' : 'loading';
+  const coverSince = useRef({ state: cover, at: 0 });
+  if (coverSince.current.state !== cover) {
+    coverSince.current = { state: cover, at: (performance.now() - checkStarted.current) / 1000 };
+  }
+  useEffect(() => {
+    if (cover === 'panel' || cover === 'signed-out') setOpening(false);
+  }, [cover]);
   return (
     <>
       {ready && renderScreen()}
@@ -163,8 +192,9 @@ export default function App() {
       {retry === 'ok' && <LoadErrorScene retry="ok" onRetry={retryLoad} />}
       {gate && (
         <SessionGate
-          outcome={outcome}
+          state={cover}
           answeredAfter={(checkAnswered.current - checkStarted.current) / 1000}
+          changedAfter={coverSince.current.at}
           onDone={() => setGate(false)}
         />
       )}
@@ -214,7 +244,7 @@ export default function App() {
   }
   if (!data) {
     if (error || retry === 'trying' || retry === 'failed') return <LoadErrorScene retry={retry} message={error} onRetry={retryLoad} />;
-    return <AppSkeleton />;
+    return <AppSkeleton bubble={opening ? openingPage : undefined} covered={gate} />;
   }
   const commands: FinanceCommands = {
     assistantHistoryScope: accountScope,

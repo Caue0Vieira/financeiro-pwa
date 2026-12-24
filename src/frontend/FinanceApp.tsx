@@ -5,6 +5,7 @@ import InvoiceAlerts, { useInvoiceAlerts } from "./components/InvoiceAlerts";
 import { Avatar, BackNavigation, Icon, MonthControl, PageHeading } from "./components/common";
 import { MobileNav, Sidebar } from "./components/Navigation";
 import { AssistantBubble } from "./components/AssistantBubble";
+import { observeGoals } from "./nix/goals";
 import { PageSkeleton } from "./components/Skeleton";
 import type { ActivityFilter } from "./pages/Activity";
 import Dashboard from "./pages/Dashboard";
@@ -178,6 +179,9 @@ export default function FinanceApp({
     if (window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Goals are watched on every load, so a deposit made from any screen can cross its target.
+  useEffect(() => { observeGoals(data.targets); }, [data.targets]);
 
   // A tapped notification while the app is open: the service worker asks for the screen.
   const navigateRef = useRef(navigate);

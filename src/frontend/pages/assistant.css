@@ -156,8 +156,11 @@
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 14px 30px -10px color-mix(in srgb, var(--a-900) 70%, transparent), 0 0 0 1px var(--glass-edge);
-  transition: transform .2s ease-out;
+  transition: transform .2s ease-out, opacity .3s ease-out;
 }
+/* A Nix scene is on screen: the bubble steps aside (0.2 s) and comes back (0.3 s). */
+.assistant-bubble.is-away { opacity: 0; pointer-events: none; transition-duration: .2s; }
+@media (prefers-reduced-motion: reduce) { .assistant-bubble { transition: none; } }
 .assistant-bubble:hover { transform: translateY(-2px) scale(1.04); }
 .assistant-bubble:active { transform: scale(.95); }
 .assistant-bubble .nix { width: 42px; aspect-ratio: 32 / 21; }

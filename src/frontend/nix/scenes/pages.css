@@ -1,0 +1,89 @@
+/* Nix scenes; phase timings follow the Design prototype (nix-mascote/lugares). */
+/* vazia */
+.nxs[data-s=vazia]{--c:3px}
+@media (min-width:821px){.nxs[data-s=vazia]{--c:4px}}
+.nxs[data-s=vazia] .aR,.nxs[data-s=vazia] .aL{opacity:0}
+.nxs[data-s=vazia] .gl{opacity:0}
+.nxs[data-s=vazia][data-k=mov] .g-mov,.nxs[data-s=vazia][data-k=con] .g-con,.nxs[data-s=vazia][data-k=ass] .g-ass{opacity:1}
+@keyframes nx-vazia-boxIn{from{opacity:0;transform:translateY(3px)}
+}
+@keyframes nx-vazia-rise-vazia{from{transform:translateY(8px)}
+}
+@keyframes nx-vazia-duck{to{transform:translateY(8px)}
+}
+.nxs[data-s=vazia][data-ph=entrada] .bx{animation:nx-vazia-boxIn .3s steps(3,end) backwards}
+.nxs[data-s=vazia][data-ph=entrada] .nxg{animation:nx-vazia-rise-vazia .4s steps(4,end) .3s backwards}
+.nxs[data-s=vazia][data-ph=repouso] .look{animation:nx-vazia-repouso-lk-vazia 5s steps(1,end) 3}
+@keyframes nx-vazia-repouso-lk-vazia{0%{transform:none}
+50%{transform:translateX(-1px)}
+62%{transform:translateX(1px)}
+74%{transform:none}
+}
+.nxs[data-s=vazia][data-ph=fim] .nxg{animation:nx-vazia-duck .3s steps(4,end) both}
+.nxs[data-s=vazia][data-ph=fim] .nxw{animation:nx-fade-out .3s .3s forwards}
+
+/* meta */
+.nxs[data-s=meta]{--c:3px}
+@media (min-width:821px){.nxs[data-s=meta]{--c:3.5px}}
+.nxs[data-s=meta] .aR,.nxs[data-s=meta] .aL,.nxs[data-s=meta] .aU2,.nxs[data-s=meta] .aUL2{opacity:0}
+.nxs[data-s=meta] .aU1,.nxs[data-s=meta] .aUL{opacity:1}
+.nxs[data-s=meta] .e-open{opacity:0}
+.nxs[data-s=meta] .e-happy{opacity:1}
+.cf{opacity:0;transform:translate(calc(var(--x)*1px),calc(var(--y)*1px))}
+.c1{fill:var(--a-500)}
+.c2{fill:var(--a-300)}
+.c3{fill:#5EE6A8}
+.c4{fill:#F2F5F8}
+@media (prefers-reduced-motion:reduce){.nxs[data-s=meta] .cf{opacity:.9}}
+@keyframes nx-meta-burst{from{transform:none;opacity:1}
+70%{opacity:1}
+}
+@keyframes nx-meta-ptyIn{from{opacity:0}
+}
+@keyframes nx-meta-rise-meta{from{transform:translateY(6px)}
+}
+.nxs[data-s=meta][data-ph=festa] .pty{animation:nx-meta-ptyIn .15s backwards}
+.nxs[data-s=meta][data-ph=festa] .nxg{animation:nx-meta-rise-meta .24s steps(3,end) .1s backwards}
+.nxs[data-s=meta][data-ph=festa] .cf{animation:nx-meta-burst .9s steps(6,end) calc(.3s + var(--d)) backwards}
+.nxs[data-s=meta][data-ph=festa] .hp{animation:nx-hop .3s ease-out .35s,nx-hop .3s ease-out .85s}
+.nxs[data-s=meta][data-ph=festa] .aU1{animation:nx-meta-festa-a .3s steps(1,end) 4}
+.nxs[data-s=meta][data-ph=festa] .aU2{animation:nx-meta-festa-b .3s steps(1,end) 4}
+.nxs[data-s=meta][data-ph=festa] .aUL2{animation:nx-meta-festa-a .3s steps(1,end) 4}
+.nxs[data-s=meta][data-ph=festa] .aUL{animation:nx-meta-festa-b .3s steps(1,end) 4}
+@keyframes nx-meta-festa-a{0%{opacity:1}
+50%{opacity:0}
+}
+@keyframes nx-meta-festa-b{0%{opacity:0}
+50%{opacity:1}
+}
+.nxs[data-s=meta][data-ph=saida] .pty{animation:nx-fade-out .3s forwards}
+.pty{position:absolute;inset:3px -2px;display:none;align-items:center;gap:6px;padding:0 10px 0 6px;border-radius:18px;background:linear-gradient(100deg,color-mix(in srgb,var(--accent) 22%,var(--bg)),color-mix(in srgb,var(--accent) 12%,var(--bg)));box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 45%,transparent);z-index:2}
+.nxs[data-s=meta]:is([data-ph=festa],[data-ph=saida]) .pty{display:flex}
+.ptx{display:grid;gap:2px}
+.ptx b{font-size:16px}
+.ptx span{font-size:12.5px;color:var(--muted)}
+
+/* importacao */
+.nxs[data-s=importacao]{--c:2px}
+.nxs[data-s=importacao] .e-open{opacity:0}
+.nxs[data-s=importacao] .e-happy{opacity:1}
+.nxs[data-s=importacao] .sp{opacity:0}
+@keyframes nx-importacao-slideIn{from{transform:translateX(-12px)}
+}
+@keyframes nx-importacao-wag{50%{transform:translateY(-1px)}
+}
+.nxs[data-s=importacao][data-ph=entrada] .hp{animation:nx-importacao-slideIn .6s steps(6,end) backwards}
+.nxs[data-s=importacao][data-ph=entrada] .tail{animation:nx-importacao-wag .2s steps(1,end) 3}
+.nxs[data-s=importacao][data-ph=entrada] .e-open{opacity:1}
+.nxs[data-s=importacao][data-ph=entrada] .e-happy{opacity:0}
+.nxs[data-s=importacao][data-ph=festa] .hp{animation:nx-hop .3s ease-out,nx-hop .3s ease-out .4s}
+.nxs[data-s=importacao][data-ph=festa] .sp1{animation:nx-show .5s steps(1,end) .1s}
+.nxs[data-s=importacao][data-ph=festa] .sp2{animation:nx-show .5s steps(1,end) .35s}
+.nxs[data-s=importacao][data-ph=saida] .nxw{animation:nx-fade-out .3s forwards}
+
+.nxs { --c: 3px; }
+.nix-empty { display: grid; justify-items: center; gap: 8px; padding-top: 14px; text-align: center; }
+.nix-empty > :not(svg) { margin: 0; }
+.nxs.nix-empty.is-compact { display: flex; align-items: center; gap: 10px; padding-top: 0; text-align: left; --c: 1.5px; }
+.target-list .target-row { position: relative; }
+.nix-import { display: flex; align-items: center; gap: 12px; }

@@ -1,0 +1,29 @@
+/* Nix sprite: shared by the session check and the scenes. Only transform and opacity animate. */
+:root { --nx-wave: var(--a-600); --nx-cable: #474b54; --nx-icon: color-mix(in srgb, var(--a-700) 55%, transparent); }
+:root[data-theme="dark"] { --nx-wave: var(--a-300); --nx-cable: #8d93a0; --nx-icon: color-mix(in srgb, var(--a-300) 55%, transparent); }
+
+.nx { display: block; width: calc(var(--c, 3px) * var(--w)); height: calc(var(--c, 3px) * var(--h)); overflow: visible; flex: none; }
+.nx .e-happy, .nx .e-half, .nx .e-closed, .nx .aU1, .nx .aU2, .nx .aUL, .nx .aUL2 { opacity: 0; }
+.nx .s1 { fill: var(--a-700); }
+.nx .s2 { fill: var(--a-600); }
+.nx .sh { fill: var(--a-500); }
+.nx .sd { fill: var(--a-900); }
+.nx .d1 { fill: var(--a-200); }
+.nx .d2 { fill: var(--a-900); }
+.nx .cb { fill: var(--nx-cable); }
+.nx :is(.zc, .wv) { fill: var(--nx-wave); }
+.nx .ck { fill: var(--accent); }
+.nx .icp { fill: var(--nx-icon); }
+.nx .spk { fill: #5ee6a8; }
+
+@keyframes nx-fade-in { from { opacity: 0; } }
+@keyframes nx-fade-out { to { opacity: 0; } }
+@keyframes nx-on { from { opacity: 0; } }
+@keyframes nx-off { from { opacity: 1; } }
+@keyframes nx-show { from, to { opacity: 1; } }
+@keyframes nx-hop { 0%, 100% { transform: none; } 45% { transform: translateY(-2px); } }
+
+/* Reduced motion: a still, readable frame; scene changes become plain fades handled in JS. */
+@media (prefers-reduced-motion: reduce) {
+  .nx, .nx *, .nix-gate, .nix-gate * { animation: none !important; transition: none !important; }
+}

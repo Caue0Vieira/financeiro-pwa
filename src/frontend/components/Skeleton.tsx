@@ -150,34 +150,3 @@ export function AppSkeleton() {
     </div>
   );
 }
-
-/** First load: a padlock that spins while the session is being validated. */
-export function SessionLock() {
-  return (
-    <main className="boot session-lock">
-      <div className="lock-stage" aria-hidden="true">
-        <span className="lock-orbit" />
-        <svg className="lock-icon" viewBox="0 0 64 64" width="64" height="64">
-          <defs>
-            <linearGradient id="lock-body" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stopColor="var(--lock-light)" />
-              <stop offset="1" stopColor="var(--lock-dark)" />
-            </linearGradient>
-          </defs>
-          <path
-            className="lock-shackle"
-            d="M20 29v-8a12 12 0 0 1 24 0v8"
-            fill="none"
-            stroke="var(--lock-dark)"
-            strokeWidth="6"
-            strokeLinecap="round"
-          />
-          <rect x="11" y="27" width="42" height="31" rx="9" fill="url(#lock-body)" />
-          <circle cx="32" cy="40" r="4.5" fill="var(--lock-hole)" />
-          <rect x="30" y="41" width="4" height="9" rx="2" fill="var(--lock-hole)" />
-        </svg>
-      </div>
-      <p className="boot-message" role="status">Verificando sua sessão…</p>
-    </main>
-  );
-}

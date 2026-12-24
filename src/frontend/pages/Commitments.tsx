@@ -14,6 +14,7 @@ import {
 } from "../commitments";
 import { cardLabel, dateLabel, money, monthName } from "../format";
 import type { CommitmentMode, CommitmentView, OpenEditor } from "../types";
+import { EmptyScene } from "../nix/scenes/PageScenes";
 
 const parts: { id: keyof MonthBreakdown; label: string }[] = [
   { id: "fixed", label: "Contas fixas" },
@@ -124,7 +125,7 @@ export default function Commitments({
               </ul>
             </div>
           ) : (
-            <p className="commitments-clear">Nada pendente neste mês.</p>
+            <EmptyScene kind="con"><p className="commitments-clear">Nada pendente neste mês.</p></EmptyScene>
           )}
         </section>
 

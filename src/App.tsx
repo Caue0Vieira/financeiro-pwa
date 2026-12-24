@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Dashboard, FinanceService, Session } from './contracts';
 import { currentMonth } from './date';
 import { configuredBackend, createDemoService } from './backend';
 import FinanceApp from './frontend/FinanceApp';
 import { Brand } from './frontend/components/common';
-import { AppSkeleton, SessionLock } from './frontend/components/Skeleton';
+import { AppSkeleton } from './frontend/components/Skeleton';
+import { SessionGate } from './frontend/nix/gate/SessionGate';
+import { ConnectionScene, LoadErrorScene, type RetryState } from './frontend/nix/scenes/StatusScenes';
 import Login, { SetPassword } from './frontend/pages/Login';
 import Welcome from './frontend/pages/Welcome';
 import { lazyScreen } from './frontend/screen';
@@ -14,12 +16,29 @@ import type { FinanceCommands } from './frontend/types';
 const ImportView = lazyScreen(() => import('./frontend/pages/ImportView').then((module) => module.default));
 const backend = configuredBackend();
 const previewAllowed = import.meta.env.DEV || import.meta.env.MODE === 'demo';
+/**
+ * Preview only (dev and demo builds; never production): `?nix-sim=gate:1200,out,fail:1,offline`
+ * replays the session check, the offline screen and load errors with fake data, to check the Nix.
+ */
+const sim = previewAllowed && !backend ? previewSimulation(location.search) : null;
 
 export default function App() {
   const [demo, setDemo] = useState<FinanceService | null>(() =>
-    previewAllowed && !backend ? createDemoService() : null);
+    previewAllowed && !backend && !sim?.signedOut ? simulatedService(createDemoService(), sim?.failures ?? 0) : null);
   const [session, setSession] = useState<Session | null>(null);
-  const [ready, setReady] = useState(!backend);
+  const [ready, setReady] = useState(!backend && sim?.gate === undefined);
+  const [gate, setGate] = useState(Boolean(backend) || sim?.gate !== undefined);
+  const [retry, setRetry] = useState<RetryState>('idle');
+  const [connectionBack, setConnectionBack] = useState(false);
+  const wasOffline = useRef(false);
+  // When the session check started and answered, for the cover: it skips itself when the answer is instant.
+  const checkStarted = useRef(performance.now());
+  const checkAnswered = useRef(0);
+  const answer = useCallback(() => {
+    if (!checkAnswered.current) checkAnswered.current = performance.now();
+    setReady(true);
+  }, []);
+  const offlineMatters = !demo || Boolean(sim?.offline);
   const [online, setOnline] = useState(navigator.onLine);
   const [month, setMonth] = useState(currentMonth);
   const [data, setData] = useState<Dashboard | null>(null);
@@ -33,6 +52,12 @@ export default function App() {
   const accountScope = demo ? 'demo' : session?.id ?? 'signed-out';
 
   useEffect(() => {
+    if (sim?.gate === undefined) return;
+    const timer = setTimeout(answer, sim.gate);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
     if (!backend) return;
     let active = true;
     let eventReceived = false;
@@ -44,7 +69,7 @@ export default function App() {
       }
       setSession(next);
       setPasswordSetup(next ? backend.pendingPassword?.() ?? null : null);
-      setReady(true);
+      answer();
     };
     const unsubscribe = backend.onSessionChange((next) => {
       eventReceived = true;
@@ -55,7 +80,7 @@ export default function App() {
         receiveSession(next);
       }
     }).catch(() => {
-      if (active && !eventReceived) setReady(true);
+      if (active && !eventReceived) answer();
     });
     return () => {
       active = false;
@@ -91,6 +116,28 @@ export default function App() {
     };
   }, []);
 
+  // The offline scene stays 0.7 s after the connection is back (the app already loads below), then fades.
+  useEffect(() => {
+    if (!online && offlineMatters) { wasOffline.current = true; return; }
+    if (!wasOffline.current) return;
+    wasOffline.current = false;
+    setConnectionBack(true);
+    const timer = setTimeout(() => setConnectionBack(false), ConnectionScene.backFor * 1000);
+    return () => clearTimeout(timer);
+  }, [online, offlineMatters]);
+
+  function retryLoad() {
+    setRetry('trying');
+    const shown = new Promise((resolve) => setTimeout(resolve, LoadErrorScene.minTrying * 1000));
+    refresh().then(
+      () => shown.then(() => {
+        setRetry('ok');
+        setTimeout(() => setRetry((state) => (state === 'ok' ? 'idle' : state)), LoadErrorScene.okFor * 1000);
+      }),
+      () => shown.then(() => setRetry('failed')),
+    );
+  }
+
   async function signOut() {
     if (!service) return;
     // Before the session goes: the push row can only be deleted while signed in (RLS).
@@ -108,15 +155,29 @@ export default function App() {
     setMonth(currentMonth());
   }
 
-  if (!ready) return <SessionLock />;
-  if (!online && !demo) {
-    return <Status title="Sem conexão">Conecte-se à internet para abrir seu painel financeiro.</Status>;
-  }
+  const outcome = ready ? (service ? 'signed-in' : 'signed-out') : null;
+  return (
+    <>
+      {ready && renderScreen()}
+      {connectionBack && <ConnectionScene back />}
+      {retry === 'ok' && <LoadErrorScene retry="ok" onRetry={retryLoad} />}
+      {gate && (
+        <SessionGate
+          outcome={outcome}
+          answeredAfter={(checkAnswered.current - checkStarted.current) / 1000}
+          onDone={() => setGate(false)}
+        />
+      )}
+    </>
+  );
+
+  function renderScreen(): ReactNode {
+  if (!online && offlineMatters) return <ConnectionScene back={false} />;
   if (!service) {
     if (!backend && !previewAllowed) {
       return <Status>O acesso será liberado quando a conta for configurada.</Status>;
     }
-    if (!welcomeSeen && !linkError) return <Welcome onContinue={() => {
+    if (!welcomeSeen && !linkError) return <Welcome nixReady={!gate} onContinue={() => {
       localStorage.setItem('finance-welcome-seen', 'yes');
       setWelcomeSeen(true);
     }} />;
@@ -152,13 +213,8 @@ export default function App() {
     />;
   }
   if (!data) {
-    if (!error) return <AppSkeleton />;
-    return (
-      <Status>
-        {error}
-        <button className="button" onClick={() => void refresh().catch(() => {})}>Tentar novamente</button>
-      </Status>
-    );
+    if (error || retry === 'trying' || retry === 'failed') return <LoadErrorScene retry={retry} message={error} onRetry={retryLoad} />;
+    return <AppSkeleton />;
   }
   const commands: FinanceCommands = {
     assistantHistoryScope: accountScope,
@@ -208,6 +264,7 @@ export default function App() {
       />
     </>
   );
+  }
 }
 
 function Status({ title, children }: { title?: string; children: React.ReactNode }) {
@@ -218,4 +275,34 @@ function Status({ title, children }: { title?: string; children: React.ReactNode
       <div className="boot-message" role="status">{children}</div>
     </main>
   );
+}
+
+type Simulation = { gate?: number; signedOut: boolean; failures: number; offline: boolean };
+
+function previewSimulation(search: string): Simulation | null {
+  const raw = new URLSearchParams(search).get('nix-sim');
+  if (!raw) return null;
+  const parts = raw.split(',');
+  const value = (name: string) => parts.find((part) => part.startsWith(name + ':'))?.slice(name.length + 1);
+  const gate = value('gate');
+  return {
+    gate: gate === undefined ? undefined : Math.min(10000, Math.max(0, Number(gate) || 0)),
+    signedOut: parts.includes('out'),
+    failures: Math.min(5, Math.max(0, Number(value('fail')) || 0)),
+    offline: parts.includes('offline'),
+  };
+}
+
+/** Preview only: the first `failures` dashboard loads fail, as a broken connection would. */
+function simulatedService(service: FinanceService, failures: number): FinanceService {
+  if (!failures) return service;
+  let left = failures;
+  return {
+    ...service,
+    dashboard: async (month) => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      if (left-- > 0) throw new Error('simulated');
+      return service.dashboard(month);
+    },
+  };
 }

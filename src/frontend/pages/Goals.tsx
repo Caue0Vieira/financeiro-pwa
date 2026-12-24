@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Dashboard } from "../../contracts";
 import { Icon, PageHeading, type IconName } from "../components/common";
 import { money } from "../format";
 import type { OpenEditor } from "../types";
+import { observeGoals, takeCelebrations } from "../nix/goals";
+import { GoalParty } from "../nix/scenes/PageScenes";
 
 const suggestions: { name: string; icon: IconName; tone: string }[] = [
   { name: "Reserva de emergência", icon: "shield", tone: "mint" },
@@ -13,6 +15,16 @@ const suggestions: { name: string; icon: IconName; tone: string }[] = [
 
 export default function Goals({ data, openEditor }: { data: Dashboard; openEditor: OpenEditor }) {
   const [tab, setTab] = useState<"mine" | "ideas">("mine");
+  const [parties, setParties] = useState<string[]>([]);
+  const partyGoal = data.targets.find(({ id }) => id === parties[0]);
+  const partyEnded = useCallback(() => setParties((list) => list.slice(1)), []);
+  // A deposit that crosses a target throws one short party, once per goal (see nix/goals).
+  useEffect(() => {
+    observeGoals(data.targets);
+    if (tab !== "mine") return;
+    const ids = takeCelebrations(data.targets.map(({ id }) => id));
+    if (ids.length) setParties((list) => [...list, ...ids]);
+  }, [data.targets, tab]);
   return (
     <>
       <PageHeading
@@ -79,9 +91,11 @@ export default function Goals({ data, openEditor }: { data: Dashboard; openEdito
                   </span>
                 </span>
                 <Icon name="chevronRight" size={15} />
+                {partyGoal?.id === item.id && <GoalParty key={item.id} name={item.name} onEnd={partyEnded} />}
               </button>
             );
           })}
+          {partyGoal && <span className="visually-hidden" role="status">{`Meta batida: ${partyGoal.name}.`}</span>}
         </section>
       ) : (
         <section className="panel screen-list more-links" aria-label="Sugestões de metas">

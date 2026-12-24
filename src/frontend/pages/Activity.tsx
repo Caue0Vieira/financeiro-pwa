@@ -7,6 +7,7 @@ import { EntryRow, HeaderMenu, Icon, PageHeading } from "../components/common";
 import { ListSkeleton } from "../components/Skeleton";
 import { todayInSaoPaulo } from "../../date";
 import type { OpenEditor } from "../types";
+import { EmptyScene } from "../nix/scenes/PageScenes";
 
 const batchSize = 100;
 const kindFilters = [
@@ -254,12 +255,10 @@ export default function Activity({
                   ))}
                 </section>
               ))
+          ) : found || query || filter !== "all" ? (
+            <p className="empty">Nenhuma transação encontrada com esses filtros.</p>
           ) : (
-            <p className="empty">
-              {found || query || filter !== "all"
-                ? "Nenhuma transação encontrada com esses filtros."
-                : "Nenhum lançamento neste mês."}
-            </p>
+            <EmptyScene kind="mov"><p className="empty">Nenhum lançamento neste mês.</p></EmptyScene>
           )
         ) : null}
         {!found && loadingMonth && rows.length === 0 && (

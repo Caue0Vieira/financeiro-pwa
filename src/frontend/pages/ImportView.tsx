@@ -20,6 +20,7 @@ import {
   type StatementImport,
 } from "../../imports/parsers";
 import "./import.css";
+import { ImportDone } from "../nix/scenes/PageScenes";
 type Props = {
   data: Dashboard;
   month: string;
@@ -103,6 +104,7 @@ export default function ImportView({ data, month, loadHistoryPage, confirmImport
   const [to, setTo] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [imported, setImported] = useState(false);
   const [busy, setBusy] = useState(false);
   let headers: string[] = [];
   try {
@@ -117,6 +119,7 @@ export default function ImportView({ data, month, loadHistoryPage, confirmImport
     setDuplicates({});
     setDuplicateIndices([]);
     setNotice("");
+    setImported(false);
     setError("");
   };
   const selectFile = async (selected?: File) => {
@@ -142,6 +145,7 @@ export default function ImportView({ data, month, loadHistoryPage, confirmImport
   const preview = async () => {
     setError("");
     setNotice("");
+    setImported(false);
     setRows([]);
     setDuplicates({});
     setDuplicateIndices([]);
@@ -218,6 +222,7 @@ export default function ImportView({ data, month, loadHistoryPage, confirmImport
       });
       await refresh();
       setRows([]);
+      setImported(true);
       setNotice(
         `Importação concluída: ${result.inserted} incluído(s), ${result.linked} vinculado(s), ${result.skipped} ignorado(s).`,
       );
@@ -395,7 +400,7 @@ export default function ImportView({ data, month, loadHistoryPage, confirmImport
           {error}
         </p>
       )}
-      {notice && <p role="status">{notice}</p>}
+      {notice && (imported ? <ImportDone key={notice}>{notice}</ImportDone> : <p role="status">{notice}</p>)}
       {rows.length > 0 && (
         <div className="import-panel">
           <h2>Revise os lançamentos</h2>

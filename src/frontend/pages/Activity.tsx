@@ -8,6 +8,7 @@ import { ListSkeleton } from "../components/Skeleton";
 import { todayInSaoPaulo } from "../../date";
 import type { OpenEditor } from "../types";
 import { EmptyScene } from "../nix/scenes/PageScenes";
+import { useListLoading } from "../nix/stage";
 
 const batchSize = 100;
 const kindFilters = [
@@ -97,6 +98,7 @@ export default function Activity({
   const current = result?.month === month ? result : undefined;
   const rows = current?.rows ?? [];
   const loadingMonth = loading || (!current && !error);
+  useListLoading(loadingMonth);
 
   useEffect(() => {
     const request = ++version.current;

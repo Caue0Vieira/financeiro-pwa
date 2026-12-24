@@ -8,6 +8,7 @@ import { AppSkeleton } from './frontend/components/Skeleton';
 import type { GateState } from './frontend/nix/gate';
 import { SessionGate } from './frontend/nix/gate/SessionGate';
 import { retryAfter, type RetryState } from './frontend/nix/retry';
+import { useCoverWaiting } from './frontend/nix/stage';
 import { ConnectionScene, LoadErrorScene } from './frontend/nix/scenes/StatusScenes';
 import Login, { SetPassword } from './frontend/pages/Login';
 import Welcome from './frontend/pages/Welcome';
@@ -35,6 +36,10 @@ export default function App() {
   const [openingPage] = useState(() => pageFromLink(location.href) ?? 'home');
   const [retry, setRetry] = useState<RetryState>('idle');
   const [connectionBack, setConnectionBack] = useState(false);
+  // The cover waits for what it is about to reveal: the screen's code and, on lists, the list itself.
+  const [screenUp, setScreenUp] = useState(false);
+  const listPending = useCoverWaiting();
+  const [welcomeLeaving, setWelcomeLeaving] = useState(false);
   const wasOffline = useRef(false);
   // When the session check started and answered, for the cover: it skips itself when the answer is instant.
   const checkStarted = useRef(performance.now());
@@ -134,13 +139,21 @@ export default function App() {
 
   // The offline scene stays 0.7 s after the connection is back (the app already loads below), then fades.
   useEffect(() => {
-    if (!online && offlineMatters) { wasOffline.current = true; return; }
+    // Dropping again mid-fade removes "Conexão de volta.": its timer is gone with the effect.
+    if (!online && offlineMatters) { wasOffline.current = true; setConnectionBack(false); return; }
     if (!wasOffline.current) return;
     wasOffline.current = false;
     setConnectionBack(true);
     const timer = setTimeout(() => setConnectionBack(false), ConnectionScene.backFor * 1000);
     return () => clearTimeout(timer);
   }, [online, offlineMatters]);
+
+  // Time for the hop (0.2 s) and the welcome page to fade off the login (done at 0.3 s).
+  useEffect(() => {
+    if (!welcomeLeaving) return;
+    const timer = setTimeout(() => setWelcomeLeaving(false), 350);
+    return () => clearTimeout(timer);
+  }, [welcomeLeaving]);
 
   useEffect(() => {
     if (retry !== 'ok') return;
@@ -177,7 +190,7 @@ export default function App() {
     : !online && offlineMatters ? 'offline'
     : !service ? 'signed-out'
     : (session && passwordSetup && backend?.setNewPassword) || (!data && error) ? 'direct'
-    : data ? 'panel' : 'loading';
+    : data && screenUp && !listPending ? 'panel' : 'loading';
   const coverSince = useRef({ state: cover, at: 0 });
   if (coverSince.current.state !== cover) {
     coverSince.current = { state: cover, at: (performance.now() - checkStarted.current) / 1000 };
@@ -190,6 +203,7 @@ export default function App() {
       {ready && renderScreen()}
       {connectionBack && <ConnectionScene back />}
       {retry === 'ok' && <LoadErrorScene retry="ok" onRetry={retryLoad} />}
+      {welcomeLeaving && <Welcome leaving />}
       {gate && (
         <SessionGate
           state={cover}
@@ -207,9 +221,10 @@ export default function App() {
     if (!backend && !previewAllowed) {
       return <Status>O acesso será liberado quando a conta for configurada.</Status>;
     }
-    if (!welcomeSeen && !linkError) return <Welcome nixReady={!gate} onContinue={() => {
+    if (!welcomeSeen && !linkError) return <Welcome onContinue={() => {
       localStorage.setItem('finance-welcome-seen', 'yes');
       setWelcomeSeen(true);
+      setWelcomeLeaving(true);
     }} />;
     return <Login
       onSignIn={async (email, password) => {
@@ -282,6 +297,7 @@ export default function App() {
         selectedMonth={month}
         onMonth={(next) => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(next)) setMonth(next); }}
         commands={commands}
+        onScreenReady={() => setScreenUp(true)}
         preview={Boolean(demo)}
         email={session?.email ?? ''}
         onSignOut={async () => {

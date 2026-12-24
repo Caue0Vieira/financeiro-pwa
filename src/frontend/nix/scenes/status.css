@@ -97,7 +97,6 @@
 .nxs[data-s=erro][data-ph=falha] .e-open{opacity:0}
 .nxs[data-s=erro][data-ph=falha] .e-half{opacity:1}
 
-.nxs { --c: 3px; }
 .nix-status { gap: 14px; }
 .nix-status h1 { margin: 0; }
 .nix-status .boot-message { max-width: 32ch; }

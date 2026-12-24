@@ -2,6 +2,9 @@
 :root { --nx-wave: var(--a-600); --nx-cable: #474b54; --nx-icon: color-mix(in srgb, var(--a-700) 55%, transparent); }
 :root[data-theme="dark"] { --nx-wave: var(--a-300); --nx-cable: #8d93a0; --nx-icon: color-mix(in srgb, var(--a-300) 55%, transparent); }
 
+.nxs { --c: 3px; }
+/* A scene waiting for the opening cover to leave keeps its place, unseen. */
+.nxs[data-ph="espera"] .nx { opacity: 0; }
 .nx { display: block; width: calc(var(--c, 3px) * var(--w)); height: calc(var(--c, 3px) * var(--h)); overflow: visible; flex: none; }
 .nx .e-happy, .nx .e-half, .nx .e-closed, .nx .aU1, .nx .aU2, .nx .aUL, .nx .aUL2 { opacity: 0; }
 .nx .s1 { fill: var(--a-700); }

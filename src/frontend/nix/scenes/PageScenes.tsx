@@ -1,5 +1,5 @@
 import { useEffect, type CSSProperties, type ReactNode } from "react";
-import { useHideBubble, useTimeline, type Timeline } from "../stage";
+import { useHideBubble, useSceneTimeline, useTimeline, type Timeline } from "../stage";
 import { NixBody, NixSvg } from "../NixBody";
 import "../nix.css";
 import "./pages.css";
@@ -11,8 +11,9 @@ const peek: Timeline<"entrada" | "repouso"> = [["entrada", .7], ["repouso", 0]];
  * `con` (bills) uses the compact version beside the text, so the page does not grow.
  */
 export function EmptyScene({ kind, children }: { kind: "mov" | "con" | "ass"; children: ReactNode }) {
-  useHideBubble();
-  const phase = useTimeline(peek);
+  const phase = useSceneTimeline(peek);
+  // While the cover is up the bubble is left alone: a flight never aims at a hidden one.
+  useHideBubble(phase !== "espera");
   return (
     <div className={`nxs nix-empty${kind === "con" ? " is-compact" : ""}`} data-s="vazia" data-k={kind} data-ph={phase}>
       <EmptyArt />

@@ -1,6 +1,6 @@
 import { Brand } from "../../components/common";
 import type { RetryState } from "../retry";
-import { useTimeline, type Timeline } from "../stage";
+import { useSceneTimeline, type Timeline } from "../stage";
 import { NixBody, NixSvg } from "../NixBody";
 import "../nix.css";
 import "./status.css";
@@ -14,7 +14,7 @@ const waking: Timeline<"volta" | "fim"> = [["volta", .7], ["fim", 0]];
  * Title and text change together, so it never says "Sem conexão" once it is back.
  */
 export function ConnectionScene({ back }: { back: boolean }) {
-  const phase = useTimeline<string>(back ? waking : asleep, back);
+  const phase = useSceneTimeline<string>(back ? waking : asleep, back);
   return (
     <main className={`boot nix-status nxs${back ? " nix-cover" : ""}`} data-s="conexao" data-ph={phase}>
       <Brand />
@@ -46,7 +46,7 @@ const timelines: Record<RetryState, Timeline<string>> = {
  * until the dashboard arrives (a check, then it fades over the app) or fails again (he shrugs).
  */
 export function LoadErrorScene({ retry, message, onRetry }: { retry: RetryState; message?: string; onRetry: () => void }) {
-  const phase = useTimeline(timelines[retry], retry);
+  const phase = useSceneTimeline(timelines[retry], retry);
   const text = retry === "trying" ? "Tentando de novo…" : retry === "ok" ? "" : message;
   return (
     <main className={`boot nix-status nxs${retry === "ok" ? " nix-cover" : ""}`} data-s="erro" data-ph={phase}>

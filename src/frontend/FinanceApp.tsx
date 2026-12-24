@@ -55,6 +55,8 @@ type Props = {
   preview: boolean;
   email: string;
   onSignOut: () => Promise<void>;
+  /** A screen is on the page (not its placeholder). */
+  onScreenReady?: () => void;
 };
 
 type Notice = { message: string; kind: "success" | "error" | "warning"; exiting?: boolean };
@@ -84,6 +86,7 @@ export default function FinanceApp({
   preview,
   email,
   onSignOut,
+  onScreenReady,
 }: Props) {
   const [page, setPage] = useState<Page>(() => pageFromLink(window.location.href) ?? "home");
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
@@ -208,6 +211,7 @@ export default function FinanceApp({
   }
 
   function screenReady() {
+    onScreenReady?.();
     // An animated change sets the scroll and the focus by itself.
     if (!screens.active() && focusHeading()) window.scrollTo({ top: 0, behavior: "instant" });
   }

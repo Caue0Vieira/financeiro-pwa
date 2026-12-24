@@ -1,7 +1,7 @@
 import { Component, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { NixSvg } from "../NixBody";
-import { ending, ENTRY, gateMessage, gateStep, LATE_AFTER, SKIP_UNDER, type GatePhase, type GateState } from "../gate";
-import { flyToBubble, hideBubble, prefersReducedMotion } from "../stage";
+import { ending, gateMessage, gateStep, LATE_AFTER, wakeSteps, type GatePhase, type GateState } from "../gate";
+import { flyToBubble, hideBubble, prefersReducedMotion, raiseCover } from "../stage";
 import { GateArt } from "./Lanterna";
 import "../nix.css";
 import "./gate.css";
@@ -42,18 +42,20 @@ function Gate({ state, answeredAfter, changedAfter, onDone }: GateProps) {
   // While waiting: wake up after the skip window, then loop; say so if it takes long.
   useEffect(() => {
     release.current = hideBubble();
+    const uncover = raiseCover();
     const timers = [
-      setTimeout(() => setPhase((p) => (p === "espera" ? (prefersReducedMotion() ? "verificando" : "entrada") : p)), SKIP_UNDER * 1000),
-      setTimeout(() => setPhase((p) => (p === "entrada" ? "verificando" : p)), (SKIP_UNDER + ENTRY) * 1000),
+      ...wakeSteps(prefersReducedMotion()).map(([next, at]) =>
+        setTimeout(() => setPhase((p) => (p === "espera" || p === "entrada" ? next : p)), at * 1000)),
       setTimeout(() => setLate(true), LATE_AFTER * 1000),
     ];
-    return () => { timers.forEach(clearTimeout); clearTimeout(endTimer.current); release.current?.(); };
+    return () => { timers.forEach(clearTimeout); clearTimeout(endTimer.current); release.current?.(); uncover(); };
   }, []);
 
   /** Plays the ending over whatever is mounted below right now. */
   function leave(from: GateState) {
     leaving.current = true;
-    const target = from === "panel" || from === "loading" ? bubbleNix() : null;
+    // An empty screen shows its own Nix in the box, so there is no bubble to fly to.
+    const target = (from === "panel" || from === "loading") && !document.querySelector(".nix-empty") ? bubbleNix() : null;
     const next = ending(from, Boolean(target), prefersReducedMotion());
     if (next.phase === "aprovado" && target) {
       const fig = root.current?.querySelector(".nix-gate-fig")?.getBoundingClientRect();

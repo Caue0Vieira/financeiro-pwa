@@ -9,18 +9,15 @@
 }
 @keyframes nx-vazia-rise-vazia{from{transform:translateY(8px)}
 }
-@keyframes nx-vazia-duck{to{transform:translateY(8px)}
-}
 .nxs[data-s=vazia][data-ph=entrada] .bx{animation:nx-vazia-boxIn .3s steps(3,end) backwards}
-.nxs[data-s=vazia][data-ph=entrada] .nxg{animation:nx-vazia-rise-vazia .4s steps(4,end) .3s backwards}
+/* He stays unseen until the box is in, so the bubble is gone before he shows. */
+.nxs[data-s=vazia][data-ph=entrada] .nxg{animation:nx-vazia-rise-vazia .4s steps(4,end) .3s backwards,nx-on .01s .3s backwards}
 .nxs[data-s=vazia][data-ph=repouso] .look{animation:nx-vazia-repouso-lk-vazia 5s steps(1,end) 3}
 @keyframes nx-vazia-repouso-lk-vazia{0%{transform:none}
 50%{transform:translateX(-1px)}
 62%{transform:translateX(1px)}
 74%{transform:none}
 }
-.nxs[data-s=vazia][data-ph=fim] .nxg{animation:nx-vazia-duck .3s steps(4,end) both}
-.nxs[data-s=vazia][data-ph=fim] .nxw{animation:nx-fade-out .3s .3s forwards}
 
 /* meta */
 .nxs[data-s=meta]{--c:3px}
@@ -79,9 +76,9 @@
 .nxs[data-s=importacao][data-ph=festa] .hp{animation:nx-hop .3s ease-out,nx-hop .3s ease-out .4s}
 .nxs[data-s=importacao][data-ph=festa] .sp1{animation:nx-show .5s steps(1,end) .1s}
 .nxs[data-s=importacao][data-ph=festa] .sp2{animation:nx-show .5s steps(1,end) .35s}
-.nxs[data-s=importacao][data-ph=saida] .nxw{animation:nx-fade-out .3s forwards}
+.nxs[data-s=importacao][data-ph=saida]{animation:nx-fade-out .3s forwards}
+@media (prefers-reduced-motion:reduce){.nxs[data-s=importacao]{animation:none!important}}
 
-.nxs { --c: 3px; }
 .nix-empty { display: grid; justify-items: center; gap: 8px; padding-top: 14px; text-align: center; }
 .nix-empty > :not(svg) { margin: 0; }
 .nxs.nix-empty.is-compact { display: flex; align-items: center; gap: 10px; padding-top: 0; text-align: left; --c: 1.5px; }

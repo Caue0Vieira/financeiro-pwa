@@ -6,6 +6,7 @@ import {
   installmentPlans,
   monthBreakdown,
   monthlyTotal,
+  nothingListed,
   oneOffEntries,
   recurringGroups,
   type InstallmentPlan,
@@ -124,8 +125,10 @@ export default function Commitments({
                 )}
               </ul>
             </div>
-          ) : (
+          ) : nothingListed(data, data.month) ? (
             <EmptyScene kind="con"><p className="commitments-clear">Nada pendente neste mês.</p></EmptyScene>
+          ) : (
+            <p className="commitments-clear">Nada pendente neste mês.</p>
           )}
         </section>
 

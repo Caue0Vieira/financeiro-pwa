@@ -1,17 +1,14 @@
 import { NixBody, NixSvg } from "../NixBody";
-import { useTimeline, type Timeline } from "../stage";
+import { useSceneTimeline, type Timeline } from "../stage";
 import "../nix.css";
 import "./welcome.css";
 
-const hello: Timeline<"espera" | "entrada" | "acena" | "repouso"> = [["entrada", .5], ["acena", 1.2], ["repouso", 0]];
-const waiting: Timeline<"espera"> = [["espera", 0]];
+const hello: Timeline<"entrada" | "acena" | "repouso"> = [["entrada", .5], ["acena", 1.2], ["repouso", 0]];
+const goodbye: Timeline<"saida"> = [["saida", 0]];
 
-/**
- * Welcome (first open only): he lands on the button and waves. Decorative, inside the button.
- * Waits while the session-check cover is still leaving (`ready` false), so only one Nix shows.
- */
-export function WelcomeNix({ ready = true }: { ready?: boolean }) {
-  const phase = useTimeline(ready ? hello : waiting, ready);
+/** Welcome (first open only): he lands on the button, waves and hops when it is tapped. Decorative. */
+export function WelcomeNix({ leaving = false }: { leaving?: boolean }) {
+  const phase = useSceneTimeline(leaving ? goodbye : hello, leaving);
   return (
     <span className="nxs nix-welcome" data-s="boas" data-ph={phase} aria-hidden="true">
       <WelcomeArt />

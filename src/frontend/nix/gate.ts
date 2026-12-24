@@ -36,47 +36,16 @@ export function gateStep(state: Exclude<GateState, "checking">, answeredAt: numb
   return { skip: false, at: Math.max(awake, changedAt) };
 }
 
+/** While waiting: [phase, seconds since the cover appeared]. Reduced motion skips the wake-up. */
+export function wakeSteps(reduced: boolean): [GatePhase, number][] {
+  return reduced ? [["verificando", SKIP_UNDER]] : [["entrada", SKIP_UNDER], ["verificando", SKIP_UNDER + ENTRY]];
+}
+
 /** Which ending to play and for how long. The bubble is looked up when the ending starts. */
 export function ending(state: GateState, hasBubble: boolean, reduced: boolean): { phase: GatePhase; length: number } {
   if (reduced) return { phase: state === "signed-out" ? "semsessao" : "saida", length: REDUCED_FADE };
   if (state === "signed-out") return { phase: "semsessao", length: ENDING.semsessao };
   return hasBubble ? { phase: "aprovado", length: ENDING.aprovado } : { phase: "saida", length: ENDING.saida };
-}
-
-export type GatePlan = {
-  /** [phase, start in seconds since the cover appeared] */
-  steps: [GatePhase, number][];
-  /** State the ending started from (undefined when skipped). */
-  from?: GateState;
-  /** When the cover is removed. */
-  end: number;
-};
-
-/**
- * The whole run for a list of [seconds, state] changes, using the same rules as the component.
- * `hasBubble`: whether a bubble (real or the skeleton's) is on screen when the ending starts.
- */
-export function gatePlan(changes: [number, GateState][], hasBubble: boolean, reduced: boolean): GatePlan {
-  let answeredAt: number | undefined;
-  let leave: { at: number; from: GateState } | undefined;
-  for (const [at, state] of changes) {
-    if (leave && leave.at <= at) break;
-    if (state === "checking") continue;
-    answeredAt ??= at;
-    const step = gateStep(state, answeredAt, at, reduced);
-    if (step.skip) return { steps: [["espera", 0], ["fim", at]], end: at };
-    leave = { at: step.at, from: state };
-  }
-  const steps: [GatePhase, number][] = [["espera", 0]];
-  if (reduced) steps.push(["verificando", SKIP_UNDER]);
-  else {
-    steps.push(["entrada", SKIP_UNDER]);
-    if (!leave || leave.at > SKIP_UNDER + ENTRY) steps.push(["verificando", SKIP_UNDER + ENTRY]);
-  }
-  if (!leave) return { steps, end: Infinity };
-  const { phase, length } = ending(leave.from, hasBubble, reduced);
-  steps.push([phase, leave.at], ["fim", leave.at + length]);
-  return { steps, from: leave.from, end: leave.at + length };
 }
 
 /** What the status line says (read once per change by screen readers). */

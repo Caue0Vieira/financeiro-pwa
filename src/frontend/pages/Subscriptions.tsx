@@ -5,6 +5,7 @@ import { Icon, PageHeading } from "../components/common";
 import { PageSkeleton } from "../components/Skeleton";
 import { dateLabel, money } from "../format";
 import { EmptyScene } from "../nix/scenes/PageScenes";
+import { useListLoading } from "../nix/stage";
 
 const cadenceLabel = { monthly: "por mês", yearly: "por ano" } as const;
 
@@ -20,6 +21,7 @@ export default function Subscriptions({
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState<string>();
+  useListLoading(Boolean(detector) && !items && !failed);
 
   useEffect(() => {
     if (!detector) return;

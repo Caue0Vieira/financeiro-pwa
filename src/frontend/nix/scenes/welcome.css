@@ -24,8 +24,11 @@
 80%{transform:translateX(-1px)}
 }
 .nxs[data-s=boas][data-ph=saida] .hp{animation:nx-hop .2s ease-out}
-.nxs[data-s=boas][data-ph=saida] .nxw{animation:nx-fade-out .2s .2s forwards}
 
 .welcome-start { position: relative; }
 .nix-welcome { position: absolute; right: 22px; bottom: calc(100% - 1px); pointer-events: none; }
-.nxs[data-s=boas][data-ph=espera] .nx { opacity: 0; }
+/* After "Entrar": the login is already mounted below; this page only fades off it, hop included. */
+.welcome-page.is-leaving { position: fixed; inset: 0; z-index: 55; overflow: hidden; pointer-events: none; animation: nx-fade-out .2s ease-in .1s forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .welcome-page.is-leaving { animation: nx-fade-out .18s forwards; }
+}

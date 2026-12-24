@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { installmentPlans, monthBreakdown, monthlyTotal, oneOffEntries, recurringGroups } from "./commitments.ts";
+import { installmentPlans, monthBreakdown, monthlyTotal, nothingListed, oneOffEntries, recurringGroups } from "./commitments.ts";
 
 const entry = (id, amount, rest = {}) => ({
   id, date: "2026-11-10", description: id, amount, kind: amount > 0 ? "income" : "expense",
@@ -56,4 +56,20 @@ test("the month breakdown adds up to what is left to pay", () => {
   const invoices = [{ cardId: "c", month: "2026-11", total: 30000, paid: 10000 }, { cardId: "d", month: "2026-11", total: 500, paid: 900 }];
   assert.deepEqual(monthBreakdown({ upcoming, invoices }), { fixed: 180000, subscriptions: 4490, oneOff: 16340, invoices: 20000 });
   assert.deepEqual(oneOffEntries(upcoming).map(({ id }) => id), ["luz", "bonus"]);
+});
+
+test("the empty-box scene needs a month with no row at all, not just nothing pending", () => {
+  const empty = { recurrences: [], upcoming: [], installments: [], invoices: [] };
+  const listed = (more) => !nothingListed({ ...empty, ...more }, "2026-11");
+  assert.equal(listed({}), false);
+  // Paid this month: the rule has no pending charge but its row is on the screen.
+  assert.equal(listed({ recurrences: [rule("aluguel", -150000, "Moradia")] }), true);
+  assert.equal(listed({ recurrences: [rule("salario", 600000, "Salário")] }), true);
+  // A rule that only starts later, or one already over, is not listed here.
+  assert.equal(listed({ recurrences: [rule("curso", -20000, "Educação", { startMonth: "2027-01" })] }), false);
+  assert.equal(listed({ recurrences: [rule("academia", -9900, "Saúde", { endMonth: "2026-10" })] }), false);
+  assert.equal(listed({ installments: [entry("tv", -10000, { installmentCount: 3, installmentNumber: 3 })] }), true);
+  assert.equal(listed({ invoices: [{ cardId: "c", month: "2026-11", total: 100, paid: 100 }] }), true);
+  assert.equal(listed({ upcoming: [entry("boleto", -5000)] }), true);
+  assert.equal(listed({ upcoming: [entry("mercado", -5000, { cardId: "c" })] }), true);
 });

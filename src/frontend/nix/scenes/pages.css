@@ -87,3 +87,4 @@
 .nxs.nix-empty.is-compact { display: flex; align-items: center; gap: 10px; padding-top: 0; text-align: left; --c: 1.5px; }
 .target-list .target-row { position: relative; }
 .nix-import { display: flex; align-items: center; gap: 12px; }
+.nix-goal { position: absolute; inset: 0; pointer-events: none; }

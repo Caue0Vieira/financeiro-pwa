@@ -168,8 +168,8 @@ export default function FinanceApp({
     },
     onDrag: screens.drag,
     onRelease: (complete, velocity) => {
-      const target = screens.other;
-      if (!screens.release(complete, velocity) || !complete || !target) return;
+      const target = screens.release(complete, velocity);
+      if (!complete || !target) return;
       if (tabIndex >= 0) navigate(target);
       else goBack();
     },
@@ -476,9 +476,9 @@ export default function FinanceApp({
             </div>
           )}
           <BackNavigation.Provider value={page === "home" ? null : goBack}>
-            <div className="screens" ref={screens.stage} data-moving={screens.other ? "" : undefined}>
+            <div className="screens" ref={screens.stage} data-moving={screens.pages ? "" : undefined}>
               <div className="screen-surface" ref={screens.surface} aria-hidden="true" inert />
-              {(screens.other && screens.other !== page ? [page, screens.other] : [page]).map((name) => (
+              {(!screens.pages ? [page] : screens.pages.includes(page) ? screens.pages : [page, ...screens.pages]).map((name) => (
                 <div className="screen" data-page={name} key={name} inert={name !== page}>
                   <ScreenBoundary
                     fallback={(

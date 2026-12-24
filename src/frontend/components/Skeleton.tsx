@@ -1,5 +1,7 @@
 import type { CSSProperties } from "react";
 import { Brand } from "./common";
+import type { Page } from "../types";
+import { AssistantBubble } from "./AssistantBubble";
 
 type BoneProps = { w?: number | string; h?: number | string; r?: number | string; className?: string };
 
@@ -70,7 +72,12 @@ export function AnalyticsSkeleton() {
 }
 
 /** Whole app shell placeholder shown while the dashboard is loading for the first time. */
-export function AppSkeleton() {
+export function AppSkeleton({ bubble, covered = false }: {
+  /** While the app is opening: the page whose assistant bubble the Nix will land on. */
+  bubble?: Page;
+  /** The opening cover is on top and already says what is loading. */
+  covered?: boolean;
+}) {
   return (
     <div className="app-shell skeleton-shell" data-page="home" aria-busy="true">
       <aside className="sidebar" aria-hidden="true">
@@ -91,7 +98,7 @@ export function AppSkeleton() {
         </div>
       </aside>
       <main className="main">
-        <span className="skeleton-status" role="status">Carregando seu painel…</span>
+        {!covered && <span className="skeleton-status" role="status">Carregando seu painel…</span>}
         <div className="topbar skeleton-topbar" aria-hidden="true">
           <Bone w={150} h={38} r={999} />
           <Bone w={38} h={38} r={999} />
@@ -140,6 +147,7 @@ export function AppSkeleton() {
         </div>
         </div>
       </main>
+      {bubble && <AssistantBubble page={bubble} />}
       <div className="tabbar skeleton-tabbar" aria-hidden="true">
         <div className="tabbar-row">
           {Array.from({ length: 5 }, (_, index) => (
@@ -148,36 +156,5 @@ export function AppSkeleton() {
         </div>
       </div>
     </div>
-  );
-}
-
-/** First load: a padlock that spins while the session is being validated. */
-export function SessionLock() {
-  return (
-    <main className="boot session-lock">
-      <div className="lock-stage" aria-hidden="true">
-        <span className="lock-orbit" />
-        <svg className="lock-icon" viewBox="0 0 64 64" width="64" height="64">
-          <defs>
-            <linearGradient id="lock-body" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0" stopColor="var(--lock-light)" />
-              <stop offset="1" stopColor="var(--lock-dark)" />
-            </linearGradient>
-          </defs>
-          <path
-            className="lock-shackle"
-            d="M20 29v-8a12 12 0 0 1 24 0v8"
-            fill="none"
-            stroke="var(--lock-dark)"
-            strokeWidth="6"
-            strokeLinecap="round"
-          />
-          <rect x="11" y="27" width="42" height="31" rx="9" fill="url(#lock-body)" />
-          <circle cx="32" cy="40" r="4.5" fill="var(--lock-hole)" />
-          <rect x="30" y="41" width="4" height="9" rx="2" fill="var(--lock-hole)" />
-        </svg>
-      </div>
-      <p className="boot-message" role="status">Verificando sua sessão…</p>
-    </main>
   );
 }

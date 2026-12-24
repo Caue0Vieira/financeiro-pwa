@@ -1,0 +1,29 @@
+/* Direction A, "Lanterna": phases of the session check (see SessionGate). */
+.nix-gate .visor { transform: translateX(7px); }
+.nix-gate .check, .nix-gate .waves { opacity: 0; }
+.nix-gate .check { transform-box: fill-box; transform-origin: 50% 100%; }
+@keyframes gate-e-open { 0% { opacity: 0; } 56% { opacity: 1; } }
+@keyframes gate-e-half { 0% { opacity: 0; } 28% { opacity: 1; } 56% { opacity: 0; } }
+@keyframes gate-e-closed { 0% { opacity: 1; } 28% { opacity: 0; } }
+@keyframes gate-visor { from { transform: translateX(0); } to { transform: translateX(15px); } }
+@keyframes gate-look { 0% { transform: translateX(-1px); } 25% { transform: none; } 50% { transform: translateX(1px); } 75% { transform: none; } }
+@keyframes gate-halo { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+@keyframes gate-w1 { 0% { opacity: 0; } 10% { opacity: 1; } 45% { opacity: 1; } 55% { opacity: 0; } }
+@keyframes gate-w2 { 0%, 20% { opacity: 0; } 30% { opacity: 1; } 65% { opacity: 1; } 75% { opacity: 0; } }
+@keyframes gate-check { 0% { opacity: 0; transform: scale(.4); } 18% { opacity: 1; transform: scale(.7); } 40% { opacity: 1; transform: scale(1); } 85% { opacity: 0; } }
+@keyframes gate-halo-flash { 0% { opacity: 1; } 60% { opacity: 0; } }
+
+.nix-gate[data-ph="entrada"] .e-open { animation: gate-e-open .32s steps(1, end) both; }
+.nix-gate[data-ph="entrada"] .e-half { animation: gate-e-half .32s steps(1, end) both; }
+.nix-gate[data-ph="entrada"] .e-closed { animation: gate-e-closed .32s steps(1, end) both; }
+.nix-gate[data-ph="entrada"] .halo { animation: nx-fade-in .1s .18s both; }
+.nix-gate[data-ph="verificando"] .visor { animation: gate-visor .6s steps(15, end) infinite alternate; }
+.nix-gate[data-ph="verificando"] .look { animation: gate-look 1.2s steps(1, end) infinite; }
+.nix-gate[data-ph="verificando"] .halo { animation: gate-halo 1.2s steps(1, end) infinite; }
+.nix-gate[data-ph="verificando"] .w1 { animation: gate-w1 1.2s steps(1, end) infinite; }
+.nix-gate[data-ph="verificando"] .w2 { animation: gate-w2 1.2s steps(1, end) infinite; }
+.nix-gate[data-ph="verificando"] .waves { opacity: 1; }
+.nix-gate:is([data-ph="aprovado"], [data-ph="saida"], [data-ph="semsessao"]) .visor,
+.nix-gate[data-ph="semsessao"] .halo { opacity: 0; }
+.nix-gate:is([data-ph="aprovado"], [data-ph="saida"]) .halo { animation: gate-halo-flash .2s steps(1, end) both; }
+.nix-gate:is([data-ph="aprovado"], [data-ph="saida"]) .check { animation: gate-check .2s steps(1, end) both; }

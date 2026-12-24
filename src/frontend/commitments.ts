@@ -52,6 +52,20 @@ export interface InstallmentPlan {
 }
 
 /** One plan per purchase: each month holds a single installment of it, so this month's entry is enough. */
+/**
+ * The bills screen has no row at all this month: nothing pending, paid or billed. Only then does
+ * the empty-box scene show; a paid bill that is still listed keeps just the "nothing pending" text.
+ */
+export function nothingListed(data: Pick<Dashboard, "recurrences" | "upcoming" | "installments" | "invoices">, month: string) {
+  const { fixed, subscriptions, income } = recurringGroups(data, month);
+  return ![...fixed, ...subscriptions, ...income].some((item) => item.started)
+    && !installmentPlans(data.installments).length
+    && !oneOffEntries(data.upcoming).length
+    && !data.invoices.length
+    // Other card purchases only show as a count inside the invoices section.
+    && !data.upcoming.some((entry) => entry.cardId && !entry.installmentCount && !entry.recurrenceId);
+}
+
 export function installmentPlans(installments: Entry[]): InstallmentPlan[] {
   return installments
     .filter((entry) => entry.installmentCount && entry.installmentNumber)

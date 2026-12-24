@@ -1,0 +1,109 @@
+/* Nix scenes; phase timings follow the Design prototype (nix-mascote/lugares). */
+/* conexao */
+.nxs[data-s=conexao]{--c:6px}
+@media (min-width:821px){.nxs[data-s=conexao]{--c:7px}}
+.nxs[data-s=conexao] .bd{transform:translateY(1px)}
+.nxs[data-s=conexao] .e-open{opacity:0}
+.nxs[data-s=conexao] .e-closed{opacity:1}
+.nxs[data-s=conexao] .ledon,.nxs[data-s=conexao] .spark{opacity:0}
+.nxs[data-s=conexao]:is([data-ph=volta],[data-ph=fim]) .bd{transform:none}
+.nxs[data-s=conexao]:is([data-ph=volta],[data-ph=fim]) .plug{transform:translateX(-4px)}
+.nxs[data-s=conexao]:is([data-ph=volta],[data-ph=fim]) .cabh{transform:scaleX(3)}
+.nxs[data-s=conexao]:is([data-ph=volta],[data-ph=fim]) .ledon{opacity:1}
+.nxs[data-s=conexao]:is([data-ph=volta],[data-ph=fim]) .e-closed,.nxs[data-s=conexao]:is([data-ph=volta],[data-ph=fim]) .zz{opacity:0}
+.nxs[data-s=conexao]:is([data-ph=volta],[data-ph=fim]) .e-happy{opacity:1}
+.cabh{transform-origin:7px 16px}
+@keyframes nx-conexao-unplug{from{transform:translateX(-4px)}
+}
+@keyframes nx-conexao-unstr{from{transform:scaleX(3)}
+}
+@keyframes nx-conexao-slump{from{transform:none}
+}
+@keyframes nx-conexao-plugin{from{transform:none}
+}
+@keyframes nx-conexao-str{from{transform:none}
+}
+@keyframes nx-conexao-unslump{from{transform:translateY(1px)}
+}
+@keyframes nx-conexao-lkL{from,to{transform:translateX(-1px)}
+}
+.nxs[data-s=conexao][data-ph=entrada] .plug{animation:nx-conexao-unplug .3s steps(4,end) backwards}
+.nxs[data-s=conexao][data-ph=entrada] .cabh{animation:nx-conexao-unstr .3s steps(4,end) backwards}
+.nxs[data-s=conexao][data-ph=entrada] .ledon{animation:nx-off .01s .3s backwards}
+.nxs[data-s=conexao][data-ph=entrada] .e-open{animation:nx-off .01s .3s backwards}
+.nxs[data-s=conexao][data-ph=entrada] .e-half{animation:nx-show .14s steps(1,end) .3s}
+.nxs[data-s=conexao][data-ph=entrada] .e-closed{animation:nx-on .01s .44s backwards}
+.nxs[data-s=conexao][data-ph=entrada] .bd{animation:nx-conexao-slump .01s .44s backwards}
+.nxs[data-s=conexao][data-ph=entrada] .zz{animation:nx-on .01s .5s backwards}
+.nxs[data-s=conexao][data-ph=repouso] .bd{animation:nx-conexao-repouso-br 2.4s steps(1,end) 3}
+.nxs[data-s=conexao][data-ph=repouso] .z1{animation:nx-conexao-repouso-z 3.2s steps(1,end) 3}
+.nxs[data-s=conexao][data-ph=repouso] .z2{animation:nx-conexao-repouso-z 3.2s steps(1,end) .8s 3}
+@keyframes nx-conexao-repouso-br{0%{transform:translateY(1px)}
+50%{transform:none}
+}
+@keyframes nx-conexao-repouso-z{0%{opacity:0}
+20%{opacity:1}
+80%{opacity:0}
+}
+.nxs[data-s=conexao][data-ph=volta] .e-half{animation:nx-show .14s steps(1,end)}
+.nxs[data-s=conexao][data-ph=volta] .e-open{animation:nx-show .36s steps(1,end) .14s}
+.nxs[data-s=conexao][data-ph=volta] .e-happy{animation:nx-on .01s .5s backwards}
+.nxs[data-s=conexao][data-ph=volta] .look{animation:nx-conexao-lkL .36s steps(1,end) .14s}
+.nxs[data-s=conexao][data-ph=volta] .bd{animation:nx-conexao-unslump .01s backwards}
+.nxs[data-s=conexao][data-ph=volta] .plug{animation:nx-conexao-plugin .36s steps(4,end) .14s backwards}
+.nxs[data-s=conexao][data-ph=volta] .cabh{animation:nx-conexao-str .36s steps(4,end) .14s backwards}
+.nxs[data-s=conexao][data-ph=volta] .ledon{animation:nx-on .01s .5s backwards}
+.nxs[data-s=conexao][data-ph=volta] .spark{animation:nx-show .2s steps(1,end) .5s}
+.nxs[data-s=conexao][data-ph=volta] .hp{animation:nx-hop .2s ease-out .5s}
+
+/* erro */
+.nxs[data-s=erro]{--c:6px}
+@media (min-width:821px){.nxs[data-s=erro]{--c:7px}}
+.nxs[data-s=erro] .aR{opacity:0}
+.nxs[data-s=erro] .aU1{opacity:1}
+.nxs[data-s=erro] .ckw{opacity:0}
+.ic,.ckw,.icw{transform-box:fill-box;transform-origin:50% 50%}
+@keyframes nx-erro-pop{from{opacity:0;transform:scale(.4)}
+}
+@keyframes nx-erro-nixIn{from{opacity:0;transform:translateY(2px)}
+}
+.nxs[data-s=erro][data-ph=entrada] .hp{animation:nx-erro-nixIn .2s steps(2,end) backwards}
+.nxs[data-s=erro][data-ph=entrada] .aR{animation:nx-show .2s steps(1,end)}
+.nxs[data-s=erro][data-ph=entrada] .aU1{animation:nx-on .01s .2s backwards}
+.nxs[data-s=erro][data-ph=entrada] .icw{animation:nx-erro-pop .24s steps(3,end) .3s backwards}
+.nxs[data-s=erro][data-ph=repouso] .look{animation:nx-erro-repouso-lk-erro 4s steps(1,end) 3}
+@keyframes nx-erro-repouso-lk-erro{0%{transform:none}
+55%{transform:translateX(1px)}
+75%{transform:none}
+}
+.nxs[data-s=erro][data-ph=tentando] .look{transform:translateX(1px)}
+.nxs[data-s=erro][data-ph=tentando] .aU1{opacity:0}
+.nxs[data-s=erro][data-ph=tentando] .aU2{opacity:1}
+.nxs[data-s=erro][data-ph=tentando] .ic{animation:nx-erro-tentando-spin .5s steps(4,end) infinite}
+.nxs[data-s=erro][data-ph=tentando] .tail{animation:nx-erro-tentando-tail .6s steps(1,end) infinite}
+.nxs[data-s=erro][data-ph=tentando] .icp{fill:var(--accent);opacity:1}
+@keyframes nx-erro-tentando-spin{to{transform:rotate(360deg)}
+}
+@keyframes nx-erro-tentando-tail{50%{transform:translateY(-1px)}
+}
+.nxs[data-s=erro][data-ph=ok] .ic{opacity:0}
+.nxs[data-s=erro][data-ph=fim] .ic{opacity:0}
+.nxs[data-s=erro]:is([data-ph=ok],[data-ph=fim]) .ckw{opacity:1}
+.nxs[data-s=erro]:is([data-ph=ok],[data-ph=fim]) .e-open{opacity:0}
+.nxs[data-s=erro]:is([data-ph=ok],[data-ph=fim]) .e-happy{opacity:1}
+.nxs[data-s=erro][data-ph=ok] .ckw{animation:nx-erro-pop .3s steps(3,end) backwards}
+.nxs[data-s=erro][data-ph=ok] .hp{animation:nx-hop .24s ease-out .1s}
+.nxs[data-s=erro][data-ph=falha] .aUL{opacity:1}
+.nxs[data-s=erro][data-ph=falha] .e-open{opacity:0}
+.nxs[data-s=erro][data-ph=falha] .e-half{opacity:1}
+
+.nix-status { gap: 14px; }
+.nix-status h1 { margin: 0; }
+.nix-status .boot-message { max-width: 32ch; }
+.nix-status .button { min-height: 40px; }
+/* A cover over the app that is already loading below; it only fades away. */
+.nix-status.nix-cover.boot { position: fixed; inset: 0; z-index: 55; pointer-events: none; }
+.nix-cover[data-ph="fim"] { animation: nx-fade-out .3s forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .nix-cover[data-ph="fim"] { animation: nx-fade-out .18s forwards !important; }
+}

@@ -4,6 +4,8 @@ import { subscriptionTotals } from "../../subscriptions";
 import { Icon, PageHeading } from "../components/common";
 import { PageSkeleton } from "../components/Skeleton";
 import { dateLabel, money } from "../format";
+import { EmptyScene } from "../nix/scenes/PageScenes";
+import { useListLoading } from "../nix/stage";
 
 const cadenceLabel = { monthly: "por mês", yearly: "por ano" } as const;
 
@@ -19,6 +21,7 @@ export default function Subscriptions({
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState<string>();
+  useListLoading(Boolean(detector) && !items && !failed);
 
   useEffect(() => {
     if (!detector) return;
@@ -164,7 +167,7 @@ export default function Subscriptions({
         <small>Soma das confirmadas e das sugestões; ignoradas e canceladas ficam de fora.</small>
       </section>
       {items.length === 0 && (
-        <p className="empty">Nenhuma cobrança recorrente encontrada nos últimos 13 meses. Elas aparecem depois da segunda cobrança.</p>
+        <EmptyScene kind="ass"><p className="empty">Nenhuma cobrança recorrente encontrada nos últimos 13 meses. Elas aparecem depois da segunda cobrança.</p></EmptyScene>
       )}
       {review.length > 0 && (
         <section className="panel" aria-labelledby="subscriptions-review">

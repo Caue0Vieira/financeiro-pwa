@@ -1,0 +1,34 @@
+/* Nix scenes; phase timings follow the Design prototype (nix-mascote/lugares). */
+/* boas */
+.nxs[data-s=boas]{--c:3px}
+@media (min-width:821px){.nxs[data-s=boas]{--c:4px}}
+.nxs[data-s=boas] .look{transform:translateX(-1px)}
+@keyframes nx-boas-land{from{opacity:0;transform:translateY(-8px)}
+}
+.nxs[data-s=boas][data-ph=entrada] .hp{animation:nx-boas-land .3s steps(4,end) .1s backwards}
+.nxs[data-s=boas][data-ph=acena] .aR{opacity:0}
+.nxs[data-s=boas][data-ph=acena] .e-open{opacity:0}
+.nxs[data-s=boas][data-ph=acena] .e-happy{opacity:1}
+.nxs[data-s=boas][data-ph=acena] .look{transform:none}
+.nxs[data-s=boas][data-ph=acena] .aU1{animation:nx-boas-acena-a .3s steps(1,end) 4}
+.nxs[data-s=boas][data-ph=acena] .aU2{animation:nx-boas-acena-b .3s steps(1,end) 4}
+@keyframes nx-boas-acena-a{0%{opacity:1}
+50%{opacity:0}
+}
+@keyframes nx-boas-acena-b{0%{opacity:0}
+50%{opacity:1}
+}
+.nxs[data-s=boas][data-ph=repouso] .look{animation:nx-boas-repouso-lk-boas 4s steps(1,end) 3}
+@keyframes nx-boas-repouso-lk-boas{0%{transform:translateX(-1px)}
+60%{transform:none}
+80%{transform:translateX(-1px)}
+}
+.nxs[data-s=boas][data-ph=saida] .hp{animation:nx-hop .2s ease-out}
+
+.welcome-start { position: relative; }
+.nix-welcome { position: absolute; right: 22px; bottom: calc(100% - 1px); pointer-events: none; }
+/* After "Entrar": the login is already mounted below; this page only fades off it, hop included. */
+.welcome-page.is-leaving { position: fixed; inset: 0; z-index: 55; overflow: hidden; pointer-events: none; animation: nx-fade-out .2s ease-in .1s forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .welcome-page.is-leaving { animation: nx-fade-out .18s forwards; }
+}

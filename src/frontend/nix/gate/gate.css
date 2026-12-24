@@ -1,0 +1,56 @@
+/* Session check cover: sits above whatever screen comes next until its ending is done. */
+.nix-gate { position: fixed; inset: 0; z-index: 60; --c: 6px; --fd: .16s; --fl: .5s; }
+@media (min-width: 821px) { .nix-gate { --c: 8px; } }
+.nix-gate .nix-gate-veil.boot {
+  position: absolute;
+  inset: 0;
+  min-height: 0;
+  padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+}
+.nix-gate-stage { display: grid; align-content: center; justify-items: center; gap: 22px; position: absolute; inset: 0; padding: inherit; text-align: center; pointer-events: none; }
+.nix-gate-fig { position: relative; width: calc(var(--c) * 32); height: calc(var(--c) * 21); }
+.nix-gate-fig > div { position: absolute; inset: 0; }
+.nix-gate-fs { transform-origin: 0 0; }
+.nix-gate-msg { margin: 0; min-height: 21px; color: var(--muted); font-size: 15px; font-weight: 500; line-height: 1.4; }
+.nix-gate[data-ph="espera"] .nix-gate-stage { visibility: hidden; }
+/* Once the answer is in, the cover never blocks a tap on the screen below. */
+.nix-gate:is([data-ph="aprovado"], [data-ph="saida"], [data-ph="semsessao"]) { pointer-events: none; }
+
+@keyframes gate-in { from { opacity: 0; transform: translateY(var(--c)); } }
+@keyframes gate-tail { 0%, 100% { transform: none; } 50% { transform: translateY(-1px); } }
+@keyframes gate-fly-x { to { transform: translateX(var(--fdx)); } }
+@keyframes gate-fly-y { to { transform: translateY(var(--fdy)); } }
+@keyframes gate-fly-s { to { transform: scale(var(--fs)); } }
+@keyframes gate-wave-a { 0% { opacity: 1; } 25% { opacity: 0; } 50% { opacity: 1; } 75%, 100% { opacity: 0; } }
+@keyframes gate-wave-b { 0% { opacity: 0; } 25% { opacity: 1; } 50% { opacity: 0; } 75% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes gate-arm-back { to { opacity: 1; } }
+@keyframes gate-msg-out { 0% { opacity: 0; } 18%, 58% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes gate-settle { to { opacity: 0; transform: translateY(calc(var(--c) * 2)); } }
+
+.nix-gate[data-ph="entrada"] .hp { animation: gate-in .16s ease-out both; }
+.nix-gate[data-ph="entrada"] .nix-gate-msg { animation: nx-fade-in .2s .1s both; }
+.nix-gate:is([data-ph="verificando"], [data-ph="aprovado"], [data-ph="semsessao"]) .tail { animation: gate-tail .6s steps(1, end) infinite; }
+
+/* Approved, bubble on screen: happy eyes, a hop, then he flies into the bubble (measured in JS). */
+.nix-gate:is([data-ph="aprovado"], [data-ph="saida"]) .e-open { opacity: 0; }
+.nix-gate:is([data-ph="aprovado"], [data-ph="saida"]) .e-happy { opacity: 1; }
+.nix-gate:is([data-ph="aprovado"], [data-ph="saida"]) .hp { animation: nx-hop .2s ease-in-out both; }
+.nix-gate:is([data-ph="aprovado"], [data-ph="saida"]) .nix-gate-msg { animation: nx-fade-out .14s both; }
+.nix-gate[data-ph="aprovado"] .nix-gate-veil { animation: nx-fade-out .4s ease-out .1s both; }
+.nix-gate[data-ph="aprovado"] .nix-gate-fx { animation: gate-fly-x var(--fl) cubic-bezier(.45, 0, .2, 1) var(--fd) both, nx-fade-out .01s calc(var(--fd) + var(--fl)) both; }
+.nix-gate[data-ph="aprovado"] .nix-gate-fy { animation: gate-fly-y var(--fl) cubic-bezier(.6, 0, .3, 1) var(--fd) both; }
+.nix-gate[data-ph="aprovado"] .nix-gate-fs { animation: gate-fly-s var(--fl) cubic-bezier(.45, 0, .2, 1) var(--fd) both; }
+/* Approved, no bubble below (password setup, loading, error): hop and fade where he is. */
+.nix-gate[data-ph="saida"] { animation: nx-fade-out .2s ease-out .1s both; }
+
+/* No session: he waves and the login (already mounted below) shows through. */
+.nix-gate[data-ph="semsessao"] .aR { animation: gate-arm-back .56s steps(1, end) both; opacity: 0; }
+.nix-gate[data-ph="semsessao"] .aU1 { animation: gate-wave-a .56s steps(1, end) both; }
+.nix-gate[data-ph="semsessao"] .aU2 { animation: gate-wave-b .56s steps(1, end) both; }
+.nix-gate[data-ph="semsessao"] .nix-gate-veil { animation: nx-fade-out .38s ease-out .3s both; }
+.nix-gate[data-ph="semsessao"] .nix-gate-msg { animation: gate-msg-out .68s linear both; }
+.nix-gate[data-ph="semsessao"] .nix-gate-fig { animation: gate-settle .3s ease-in .4s both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .nix-gate:is([data-ph="aprovado"], [data-ph="saida"], [data-ph="semsessao"]) { animation: nx-fade-out .18s both !important; }
+}

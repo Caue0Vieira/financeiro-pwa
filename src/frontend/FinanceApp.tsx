@@ -5,6 +5,7 @@ import InvoiceAlerts, { useInvoiceAlerts } from "./components/InvoiceAlerts";
 import { Avatar, BackNavigation, Icon, MonthControl, PageHeading } from "./components/common";
 import { MobileNav, Sidebar } from "./components/Navigation";
 import { AssistantBubble } from "./components/AssistantBubble";
+import { observeGoals } from "./nix/goals";
 import { PageSkeleton } from "./components/Skeleton";
 import type { ActivityFilter } from "./pages/Activity";
 import Dashboard from "./pages/Dashboard";
@@ -54,6 +55,8 @@ type Props = {
   preview: boolean;
   email: string;
   onSignOut: () => Promise<void>;
+  /** A screen is on the page (not its placeholder). */
+  onScreenReady?: () => void;
 };
 
 type Notice = { message: string; kind: "success" | "error" | "warning"; exiting?: boolean };
@@ -65,7 +68,7 @@ const toastExitMs = 180;
 type Origin = { from: Page; opener?: number; scroll: number };
 /** Screens a link can open (`/?abrir=commitments`): push notifications and the manifest shortcuts. */
 const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "networth", "connections", "assistant", "profile", "subscriptions"];
-function pageFromLink(href: string): Page | undefined {
+export function pageFromLink(href: string): Page | undefined {
   try {
     const page = new URL(href, window.location.origin).searchParams.get("abrir") as Page | null;
     return page && linkPages.includes(page) ? page : undefined;
@@ -83,6 +86,7 @@ export default function FinanceApp({
   preview,
   email,
   onSignOut,
+  onScreenReady,
 }: Props) {
   const [page, setPage] = useState<Page>(() => pageFromLink(window.location.href) ?? "home");
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
@@ -179,6 +183,9 @@ export default function FinanceApp({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Goals are watched on every load, so a deposit made from any screen can cross its target.
+  useEffect(() => { observeGoals(data.targets); }, [data.targets]);
+
   // A tapped notification while the app is open: the service worker asks for the screen.
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
@@ -204,6 +211,7 @@ export default function FinanceApp({
   }
 
   function screenReady() {
+    onScreenReady?.();
     // An animated change sets the scroll and the focus by itself.
     if (!screens.active() && focusHeading()) window.scrollTo({ top: 0, behavior: "instant" });
   }

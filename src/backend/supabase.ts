@@ -357,8 +357,9 @@ export function createSupabaseService(
     async load() {
       const [answers, abroad] = await Promise.all([
         db.from("charge_answers").select("key, answer").limit(1000),
+        // The newest first: when there are more than the limit, the recent ones are those asked about.
         db.from("foreign_charges").select("external_id, currency, amount_cents")
-          .gte("occurred_on", addDays(todayInSaoPaulo(), -60)).order("external_id").limit(200),
+          .gte("occurred_on", addDays(todayInSaoPaulo(), -60)).order("occurred_on", { ascending: false }).order("external_id").limit(200),
       ]);
       if (!absent(answers.error)) fail(answers.error);
       if (!absent(abroad.error)) fail(abroad.error);

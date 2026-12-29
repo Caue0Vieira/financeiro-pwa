@@ -413,3 +413,37 @@ test('an update does not move a purchase whose month came from the invoice or fr
   await updateTransactions(db, pluggy({ 'pa-card': [{ id: 'p1', date: '2026-11-05', description: 'LOJA', amount: 30 }] }), user, { itemId: 'item-1', accountId: 'pa-card', transactionIds: ['p1'] });
   assert.deepEqual([db.tables().transactions[0].occurred_on, db.tables().transactions[0].invoice_month], ['2026-11-05', '2026-11-01']);
 });
+
+test('the webhook update of a purchase in another currency keeps the amount of the account currency', async () => {
+  const tx = { id: 'f1', date: today, description: 'STORE NEBULA', amount: 10, currencyCode: 'USD', amountInAccountCurrency: 55.4 };
+  const db = memoryDb({ transactions: [{ id: 't1', user_id: user, external_id: 'f1', source: 'pluggy', card_id: null, occurred_on: today, description: 'STORE NEBULA', amount_cents: -5540, status: 'confirmed' }] });
+  const event = { itemId: 'item-1', accountId: 'pa-card', transactionIds: ['f1'] };
+  assert.equal(await updateTransactions(db, { transactions: async () => [tx] }, user, event), 0);
+  assert.equal(db.tables().transactions[0].amount_cents, -5540);
+  await updateTransactions(db, { transactions: async () => [{ ...tx, amountInAccountCurrency: 56.1 }] }, user, event);
+  assert.equal(db.tables().transactions[0].amount_cents, -5610);
+});
+
+test('reconnecting does not bring again a purchase kept with the amount of the other currency', async () => {
+  const db = memoryDb();
+  link(db, 'item-old');
+  // As it was imported before: only the amount in the other currency.
+  await syncItem(db, pluggyItem('item-old', { 'pa-card': [tx('o1', 'STORE NEBULA', 10)] }), user, 'item-old');
+  disconnect(db, 'item-old');
+
+  link(db, 'item-new');
+  const converted = (id, description, amount, inReais) => ({ ...tx(id, description, amount), currencyCode: 'USD', amountInAccountCurrency: inReais });
+  const again = { 'pa-card': [converted('n1', 'STORE NEBULA', 10, 55.4), converted('n2', 'STORE NEBULA', 12, 66.48)] };
+  const result = await syncItem(db, pluggyItem('item-new', again), user, 'item-new');
+  assert.equal(result.inserted, 1, 'only the other purchase is new');
+  assert.deepEqual(db.tables().transactions.map((row) => row.amount_cents).sort((a, b) => a - b), [-6648, -1000]);
+});
+
+test('reconnecting matches the same amount first, the other currency only for what is left', () => {
+  const row = (id, amount_cents) => ({ external_id: id, occurred_on: '2026-12-01', description: 'STORE NEBULA', amount_cents });
+  const other = (item) => ({ n1: -1000 })[item.external_id];
+  // Held: one at the foreign value and one already in reais; both new ones are those.
+  assert.deepEqual(skipAlreadyThere([row('n1', -5540), row('n2', -1000)], [row('a', -1000), row('b', -5540)], other), []);
+  // Only one US$ 10 purchase is held: the real R$ 10,00 takes it, the converted one comes in.
+  assert.deepEqual(skipAlreadyThere([row('n1', -5540), row('n2', -1000)], [row('a', -1000)], other), [row('n1', -5540)]);
+});

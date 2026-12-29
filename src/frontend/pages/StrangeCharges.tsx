@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Dashboard, Entry } from "../../contracts";
 import { PartError, OldDataNotice } from "../components/BankNumbers";
 import { EntryBadge, Icon, PageHeading } from "../components/common";
@@ -39,22 +39,42 @@ export default function StrangeCharges({ data, sources, notify, openEditor }: {
   const online = useOnline();
   const insights = useInsights(sources, data);
   const [busy, setBusy] = useState(false);
-  const [help, setHelp] = useState(false);
+  /** The card whose "O que fazer" is open. */
+  const [help, setHelp] = useState<string | null>(null);
+  /** Where the keyboard goes once the screen has changed: this card, or else whatever took its place. */
+  const [focus, setFocus] = useState<{ id: string; at: number } | null>(null);
   const title = <PageHeading title="Cobrança estranha" description="Só para você conferir" />;
 
-  async function answer(key: string, value: "ok" | "unknown" | null, message?: string) {
+  useEffect(() => {
+    if (!focus || busy) return;
+    const cards = [...document.querySelectorAll<HTMLElement>("[data-case]")];
+    const card = cards.find((item) => item.dataset.case === focus.id) ?? cards[Math.min(focus.at, cards.length - 1)];
+    const target = card?.querySelector<HTMLElement>(".evo-actions button") ?? document.querySelector<HTMLElement>(".evo-empty h2");
+    target?.focus();
+    setFocus(null);
+  }, [focus, busy]);
+
+  async function answer(id: string, key: string, value: "ok" | "unknown" | null, message?: string) {
+    const here = { id, at: insights.cases?.findIndex((item) => item.id === id) ?? 0 };
     setBusy(true);
     try {
       await insights.answer(key, value);
       if (message) {
         notify(insights.saves ? message : `${message} Por enquanto, vale só até fechar o app.`, "success",
-          () => void insights.answer(key, null).catch(() => notify("Não foi possível desfazer. Tente de novo.", "error")));
+          () => void insights.answer(key, null).then(() => setFocus(here))
+            .catch(() => notify("Não foi possível desfazer. Tente de novo.", "error")));
       }
     } catch {
       notify("Não foi possível guardar sua resposta. Tente de novo.", "error");
     } finally {
+      setFocus(here);
       setBusy(false);
     }
+  }
+
+  function closeHelp() {
+    if (help) setFocus({ id: help, at: 0 });
+    setHelp(null);
   }
 
   const where = (entry: Entry) => {
@@ -79,7 +99,7 @@ export default function StrangeCharges({ data, sources, notify, openEditor }: {
       <div className="screen-stack evo-detail">
         <section className="panel evo-empty">
           <Icon name={nothing || insights.shortHistory ? "clock" : "checkCircle"} size={28} />
-          <h2>{nothing ? "Ainda não há compras para comparar" : insights.shortHistory ? "Ainda com pouco histórico" : "Nada para conferir"}</h2>
+          <h2 tabIndex={-1}>{nothing ? "Ainda não há compras para comparar" : insights.shortHistory ? "Ainda com pouco histórico" : "Nada para conferir"}</h2>
           <p>
             {nothing ? "Elas aparecem quando o banco mandar."
               : insights.shortHistory ? "Loja nova com valor alto só entra com 3 meses de histórico do cartão. Repetidas eu já comparo."
@@ -95,7 +115,7 @@ export default function StrangeCharges({ data, sources, notify, openEditor }: {
           {insights.cases.map((item) => {
             const { kicker, title: heading } = words(item);
             return (
-              <section className="panel evo-suggest evo-in" aria-label={kicker} key={item.id}>
+              <section className="panel evo-suggest evo-in" aria-label={kicker} data-case={item.id} key={item.id}>
                 <p className="evo-kicker">{kicker}</p>
                 <h2>{heading}</h2>
                 <div className="screen-list">
@@ -114,16 +134,16 @@ export default function StrangeCharges({ data, sources, notify, openEditor }: {
                   <>
                     <p className="evo-warnline"><Icon name="alert" size={15} /> Você marcou: não reconheço.</p>
                     <div className="evo-actions evo-marked">
-                      <button type="button" className="button evo-tonal" onClick={() => setHelp(true)}>O que fazer <Icon name="chevronRight" size={15} /></button>
-                      <button type="button" className="button secondary" disabled={busy || !online} onClick={() => void answer(item.id, null)}>Marquei errado</button>
+                      <button type="button" className="button evo-tonal" onClick={() => setHelp(item.id)}>O que fazer <Icon name="chevronRight" size={15} /></button>
+                      <button type="button" className="button secondary" disabled={busy || !online} onClick={() => void answer(item.id, item.id, null)}>Marquei errado</button>
                     </div>
                   </>
                 ) : (
                   <div className="evo-actions">
-                    <button type="button" className="button evo-tonal" disabled={busy || !online} onClick={() => void answer(item.teach, "ok", "Anotado. Não pergunto de novo.")}>
+                    <button type="button" className="button evo-tonal" disabled={busy || !online} onClick={() => void answer(item.id, item.teach, "ok", "Anotado. Não pergunto de novo.")}>
                       <Icon name="check" size={16} /> Está certo
                     </button>
-                    <button type="button" className="button secondary" disabled={busy || !online} onClick={() => void answer(item.id, "unknown", "Marcado como não reconheço.")}>
+                    <button type="button" className="button secondary" disabled={busy || !online} onClick={() => void answer(item.id, item.id, "unknown", "Marcado como não reconheço.")}>
                       Não reconheço
                     </button>
                   </div>
@@ -145,14 +165,14 @@ export default function StrangeCharges({ data, sources, notify, openEditor }: {
       {title}
       {body}
       {help && (
-        <Overlay title="O que fazer" onClose={() => setHelp(false)}>
+        <Overlay title="O que fazer" onClose={closeHelp}>
           <ol className="evo-steps">
             <li>Abra o app do seu banco e veja a compra.</li>
             <li>Se não foi você, bloqueie o cartão por lá.</li>
             <li>Ligue no número que está no verso do cartão.</li>
           </ol>
           <p className="subtle">A Cintila não bloqueia o cartão nem contesta a compra.</p>
-          <button type="button" className="button evo-tap" onClick={() => setHelp(false)}>Fechar</button>
+          <button type="button" className="button evo-tap" onClick={closeHelp}>Fechar</button>
         </Overlay>
       )}
     </>

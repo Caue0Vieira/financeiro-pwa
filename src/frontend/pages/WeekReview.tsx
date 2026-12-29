@@ -57,7 +57,7 @@ export default function WeekReview({
   const items = end === latest ? attention({
     question: questions(data, hidden)[0],
     invoices: alerts,
-    charges: cases?.length,
+    charges: cases?.filter((item) => !item.unknown).length,
     // The limits are those of the month on screen.
     budgets: data.month === currentMonth() ? data.categoryBudgets : [],
     categories: data.categories,

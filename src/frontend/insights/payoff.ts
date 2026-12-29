@@ -11,10 +11,13 @@ export type OpenPurchase = {
   key: string;
   name: string;
   cardId?: string;
-  /** The installment of the month the screen starts at. */
+  /** The installment of the month the screen starts at, or the next one. */
   number: number;
   count: number;
+  /** What the line costs in the month the screen starts at (those add up to `base`). */
   amount: number;
+  /** Nothing to pay in that month: the month of the next installment, and `amount` is that one's. */
+  later?: string;
   lastMonth: string;
 };
 
@@ -56,21 +59,28 @@ export function installmentPayoff(entries: Entry[], cards: Card[], today: string
   // One line per purchase: same card, name, count and first month.
   const groups = new Map<string, Entry[]>();
   for (const entry of all) {
-    const key = `${entry.cardId ?? entry.accountId ?? ""}|${nameOf(entry.description).toLowerCase()}|${entry.installmentCount}|${monthNumber(monthOf(entry)) - entry.installmentNumber!}`;
+    const same = `${entry.cardId ?? entry.accountId ?? ""}|${nameOf(entry.description).toLowerCase()}|${entry.installmentCount}|${monthNumber(monthOf(entry)) - entry.installmentNumber!}`;
+    // A number already in the line belongs to another, equal purchase.
+    let key = same;
+    for (let other = 2; groups.get(key)?.some((row) => row.installmentNumber === entry.installmentNumber); other++) key = `${same}|${other}`;
     groups.set(key, [...(groups.get(key) ?? []), entry]);
   }
-  const purchases = [...groups].map(([key, list]) => {
+  // A purchase that ends before the month the screen starts at is not part of its numbers.
+  const purchases = [...groups].flatMap(([key, list]) => {
     list.sort((a, b) => monthOf(a).localeCompare(monthOf(b)) || a.installmentNumber! - b.installmentNumber!);
-    const shown = list.find((entry) => monthOf(entry) >= start) ?? list[list.length - 1];
-    return {
+    const shown = list.find((entry) => monthOf(entry) >= start);
+    if (!shown) return [];
+    const month = monthOf(shown);
+    return [{
       key,
       name: nameOf(shown.description),
       ...(shown.cardId && { cardId: shown.cardId }),
       number: shown.installmentNumber!,
       count: shown.installmentCount!,
-      amount: -shown.amount,
+      amount: -list.filter((entry) => monthOf(entry) === month).reduce((sum, entry) => sum + entry.amount, 0),
+      ...(month > start && { later: month }),
       lastMonth: monthOf(list[list.length - 1]),
-    };
+    }];
   }).sort((a, b) => a.lastMonth.localeCompare(b.lastMonth) || a.name.localeCompare(b.name, "pt-BR"));
 
   const paying = [...byMonth].filter(([, amount]) => amount > 0).map(([month]) => month).sort();

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { merchantKey } from "../../subscriptions.ts";
 import { addDays } from "../../date.ts";
+import { readCharges } from "./answers.ts";
 import { attention } from "./attention.ts";
 import { cuts, strangeCharges } from "./charges.ts";
 import { installmentPayoff } from "./payoff.ts";
@@ -189,4 +190,64 @@ test("lojas do mês: só compara quando o mês passado está inteiro", () => {
   assert.equal(half.compared, false);
   assert.deepEqual(half.stores.map((store) => [store.name, store.total]), [["Mercado Aurora", 3000]]);
   assert.equal(monthStores([buy("2026-11-02", 500, "MERCADO AURORA"), ...entries], [rent], "2026-12", today).compared, true);
+});
+
+test('a repeated charge is asked again when the earlier one was refunded or not recognised', () => {
+  const row = (id, date, amount = -5000, kind = 'expense', description = 'LOJA NEBULA') => ({ id, date, description, amount, kind, status: 'confirmed', source: 'pluggy', category: 'Compras', cardId: 'c' });
+  const pair = (p, date) => [row(p + 'a', date), row(p + 'b', date)];
+  const ids = (entries, answers = []) => strangeCharges({ entries, answers: new Map(answers), today: '2026-12-29' }).cases.map((item) => item.id);
+  const old = pair('p', '2026-09-10');
+  const now = pair('q', '2026-12-27');
+  assert.deepEqual(ids([...old, ...now]), []);
+  assert.deepEqual(ids([...old, row('r', '2026-09-12', 5000, 'refund', 'ESTORNO LOJA NEBULA'), ...now]), ['repeated:qa']);
+  assert.deepEqual(ids([...old, ...now], [['repeated:pa', 'unknown']]), ['repeated:qa']);
+});
+
+test('two equal purchases in installments are two lines that add up to the month', () => {
+  const row = (id) => ({ id, date: '2026-12-05', description: 'LOJA ORBITA', amount: -5000, kind: 'expense', status: 'confirmed', source: 'pluggy', cardId: 'c', installmentNumber: 1, installmentCount: 5, invoiceMonth: '2026-12' });
+  const payoff = installmentPayoff([row('x1'), row('x2')], [{ id: 'c', name: 'Cartão' }], '2026-12-29');
+  assert.equal(payoff.base, 10000);
+  assert.deepEqual(payoff.purchases.map((item) => item.amount), [5000, 5000]);
+});
+
+test('the ones not recognised do not take a place among the five waiting', () => {
+  const many = Array.from({ length: 8 }, (_, i) => twice(3000 + i, "LANCHONETE AURORA")).flat();
+  const [first, second] = run(many).cases;
+  const cases = run(many, { answers: new Map([[first.id, "unknown"], [second.id, "unknown"]]) }).cases;
+  assert.equal(cases.filter((item) => !item.unknown).length, cuts.most);
+  // Os marcados continuam na lista, onde estavam.
+  assert.deepEqual(cases.slice(0, 2).map((item) => [item.id, item.unknown]), [[first.id, true], [second.id, true]]);
+});
+
+test('answers that cannot be saved yet survive a new reading, saved ones come from the database', async () => {
+  const store = (saves) => ({ load: async () => ({ answers: [], foreign: [], saves }), answer: async () => {} });
+  const temporary = store(false);
+  (await readCharges(temporary)).answers.set("repeated:x", "ok");
+  assert.equal((await readCharges(temporary)).answers.get("repeated:x"), "ok");
+  // Outra conta recebe outra cópia do guardador e começa sem respostas.
+  assert.equal((await readCharges({ ...temporary })).answers.size, 0);
+  const saved = store(true);
+  (await readCharges(saved)).answers.set("repeated:x", "ok");
+  assert.equal((await readCharges(saved)).answers.size, 0);
+});
+
+test('parcelas: the list adds up to the month, without finished purchases', () => {
+  const next = { invoiceMonth: "2027-01" };
+  const payoff = installmentPayoff([
+    // Acabou no mês corrente: fora da lista, que é do mês que vem em diante.
+    parcel(3, 3, 9000, "CURSO VELHO"),
+    // Uma no mês que vem, outra só começa depois.
+    parcel(2, 4, 5000, "MOVEIS BOREAL", next),
+    parcel(1, 2, 7000, "OTICA NEBULA", { invoiceMonth: "2027-03" }),
+  ], cards, today);
+  const names = payoff.purchases.map((item) => item.name);
+  assert.ok(!names.some((name) => name.includes("CURSO")), names.join());
+  assert.equal(payoff.purchases.filter((item) => !item.later).reduce((sum, item) => sum + item.amount, 0), payoff.base);
+  const later = payoff.purchases.find((item) => item.later);
+  assert.deepEqual([later.later, later.number, later.amount], ["2027-03", 1, 7000]);
+});
+
+test('compras em outra moeda: the newest are read first', () => {
+  const service = readFileSync(new URL("../../backend/supabase.ts", import.meta.url), "utf8");
+  assert.match(service, /from\("foreign_charges"\)[^;]*?\.order\("occurred_on", \{ ascending: false \}\)\.order\("external_id"\)\.limit\(200\)/s);
 });

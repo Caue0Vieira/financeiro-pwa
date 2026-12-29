@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ChargeAnswer, ChargeStore, Dashboard, Entry, FinanceService, ForeignCharge } from "../contracts";
 import { addDays, currentMonth, shiftMonth, todayInSaoPaulo } from "../date";
 import { merchantKey } from "../subscriptions";
+import { readCharges } from "./insights/answers";
 import { strangeCharges, type ChargeCase } from "./insights/charges";
 import { installmentPayoff, type Payoff } from "./insights/payoff";
 import { failed } from "./numbers";
@@ -24,7 +25,6 @@ type Read = {
 
 const reading = new WeakMap<Dashboard, Promise<Read>>();
 const done = new WeakMap<Dashboard, Read>();
-
 async function read(sources: InsightSources, data: Dashboard): Promise<Read> {
   const today = todayInSaoPaulo();
   const first = data.month < currentMonth() ? data.month : currentMonth();
@@ -33,7 +33,7 @@ async function read(sources: InsightSources, data: Dashboard): Promise<Read> {
     sources.entries!(`${shiftMonth(first, -12)}-01`, addDays(today, 1500)).catch(() => null),
     sources.subscriptions ? sources.subscriptions.list().catch(() => null) : Promise.resolve([]),
     sources.charges
-      ? sources.charges.load().then(({ answers, foreign, saves }) => ({ answers: new Map(answers), foreign, saves })).catch(() => null)
+      ? readCharges(sources.charges).catch(() => null)
       : Promise.resolve({ answers: new Map<string, ChargeAnswer>(), foreign: [], saves: false }),
   ]);
   const known = subscriptions && !failed(data, "recurrences")

@@ -23,7 +23,7 @@ export const cuts = {
   historyPurchases: 20,
   /** A refund of the same value this soon after answers the question. */
   refundDays: 30,
-  /** Never more cards than this at once. */
+  /** Never more cards than this waiting for an answer at once. */
   most: 5,
 };
 
@@ -95,8 +95,9 @@ export function strangeCharges({ entries, foreign = [], known = new Set<string>(
     if (!list.every((entry) => candidates.includes(entry))) continue;
     // Fares, parking and rides come in equal pairs all the time.
     if (-first.amount < cuts.repeatedFrom || first.category === "Transporte") continue;
-    // It already happened before: that is this shop's habit.
-    if (groups.some((other) => other[0].date < first.date && other[0].amount === first.amount && shop(other[0].description) === store)) continue;
+    // It already happened before: that is this shop's habit. Not when that time was refunded or not recognised.
+    if (groups.some((other) => other[0].date < first.date && other[0].amount === first.amount && shop(other[0].description) === store
+      && !other.some(refunded) && answers.get(`repeated:${other[0].id}`) !== "unknown")) continue;
     add("repeated", `repeated:${store}:${-first.amount}`, list);
   }
 
@@ -131,6 +132,9 @@ export function strangeCharges({ entries, foreign = [], known = new Set<string>(
     add("newStore", `store:${shop(entry.description)}`, [entry]);
   }
 
-  const cases = found.sort((a, b) => b.entries[0].date.localeCompare(a.entries[0].date) || a.id.localeCompare(b.id)).slice(0, cuts.most);
+  const newest = found.sort((a, b) => b.entries[0].date.localeCompare(a.entries[0].date) || a.id.localeCompare(b.id));
+  // Only the ones waiting for an answer take a place; the ones not recognised stay where they are.
+  let waiting = 0;
+  const cases = newest.filter((item) => item.unknown || ++waiting <= cuts.most);
   return { cases, shortHistory };
 }

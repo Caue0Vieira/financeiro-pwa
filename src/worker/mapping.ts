@@ -182,6 +182,10 @@ function isOwnTransfer(tx: PluggyTransaction, owner: string | null | undefined) 
 const isYield = (tx: PluggyTransaction) =>
   /proceeds interests|dividends/i.test(tx.category ?? "") || /^rendimentos?\b/.test(plain(tx.description));
 
+/** Cents of the account's currency: in another currency, `amount` is in that one and this is what left the account. */
+export const accountCents = (tx: Pick<PluggyTransaction, "amount" | "amountInAccountCurrency">) =>
+  Math.round(Math.abs(tx.amountInAccountCurrency || tx.amount) * 100);
+
 /**
  * One Pluggy transaction as an app row, or null when it must not be imported: a pending bank
  * transaction, a future pending charge that is not an installment, or a card-side bill payment (the
@@ -207,8 +211,7 @@ export function mapTransaction(
     ahead = saoPauloDate(tx.date) > (context.today ?? saoPauloDate(new Date().toISOString()));
     if (ahead && (tx.creditCardMetadata?.totalInstallments ?? 1) < 2) return null;
   }
-  // In another currency, `amount` is in that currency: what left the account is the converted value.
-  const cents = Math.round(Math.abs(tx.amountInAccountCurrency || tx.amount) * 100);
+  const cents = accountCents(tx);
   if (!cents) return null;
   const occurredOn = saoPauloDate(tx.date);
   const base = {

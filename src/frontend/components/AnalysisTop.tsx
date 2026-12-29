@@ -32,7 +32,8 @@ export function AnalysisTop({ data, sources, onReview, onCharges, onInstallments
   const today = todayInSaoPaulo();
   const week = reviewWeek(today);
   const review = insights.entries ? weekReview(insights.entries.filter((entry) => entry.date <= week.end), week.end) : undefined;
-  const count = insights.cases?.length ?? 0;
+  const marked = insights.cases?.filter((item) => item.unknown).length ?? 0;
+  const count = (insights.cases?.length ?? 0) - marked;
   const row = (opens: string, icon: "calendar" | "search" | "coins", tone: string, title: string, line: ReactNode, onClick: () => void) => (
     <button type="button" className="transaction card-row" data-row={opens} onClick={onClick}>
       <span className={`transaction-icon tone-${tone}`} data-tone={tone}><Icon name={icon} size={18} /></span>
@@ -49,8 +50,9 @@ export function AnalysisTop({ data, sources, onReview, onCharges, onInstallments
       {row("review", "calendar", "mint", "Revisão da semana",
         `${weekLabel(week.start, week.end)}${review?.spentAnything ? ` · ${money(review.total)}` : ""}`, onReview)}
       {/* Gone only when the comparison ran and found nothing; a failed one says so. */}
-      {insights.cases !== undefined && (insights.cases === null || count > 0) && row("charges", "search", "peach", "Cobrança estranha",
-        insights.cases === null ? "Não consegui comparar agora" : <span className="evo-warn">{count} para conferir</span>, onCharges)}
+      {insights.cases !== undefined && (insights.cases === null || count + marked > 0) && row("charges", "search", "peach", "Cobrança estranha",
+        insights.cases === null ? "Não consegui comparar agora"
+          : count > 0 ? <span className="evo-warn">{count} para conferir</span> : `${marked} que você não reconheceu`, onCharges)}
       {row("installments", "coins", "teal", "Parcelas que acabam", payoffLine(insights.payoff), onInstallments)}
     </section>
   );

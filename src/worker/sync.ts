@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { bankFeeOf, bankNameFor, billsDueDay, dayOf, invoiceMonthFor, mapTransaction, officialBills, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount, type PluggyTransaction } from "./mapping.ts";
+import { accountCents, bankFeeOf, bankNameFor, billsDueDay, dayOf, invoiceMonthFor, mapTransaction, officialBills, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount, type PluggyTransaction } from "./mapping.ts";
 import { inferCategory } from "../frontend/merchants.ts";
 import { descriptionKey, loadRules } from "./categorize.ts";
 import type { Pluggy, PluggyBill, PluggyItem } from "./pluggy.ts";
@@ -188,8 +188,8 @@ export async function matchBankData(db: SupabaseClient, userId: string) {
 /** Days read again before the last sync, for entries the bank posts late. */
 const windowFrom = (lastRead: string | null | undefined) =>
   daysAgo(lastRead ? Math.ceil((Date.now() - Date.parse(lastRead)) / 86_400_000) + 10 : historyDays);
-/** Requests kept for what closes a sync: settle_sync, the connection's status and the caller's own cleanup. */
-const closing = 4;
+/** Requests kept for what closes a sync: settle_sync, foreign_charges, the connection's status and the caller's own cleanup. */
+const closing = 5;
 /** Room an account finds when it is read first in a run: with that much and nothing saved, it never fits. */
 const wholeRun = 32;
 
@@ -436,7 +436,12 @@ export async function syncItem(
       fresh = arrivedInstallments(rows, fresh, there, arrived, older);
       if (!readAt(account) && fresh.length) {
         const own = new Set(rows.map((row) => row.external_id));
-        fresh = skipAlreadyThere(fresh, there.filter((row) => !row.external_id || !own.has(row.external_id)));
+        // A purchase in another currency may be held at the amount of that currency (kept before the
+        // converted one was read). When in doubt it is the same purchase: never counted twice.
+        const abroad = new Map(transactions.filter((tx) => tx.amountInAccountCurrency && tx.amountInAccountCurrency !== tx.amount)
+          .map((tx) => [tx.id, Math.round(Math.abs(tx.amount) * 100)]));
+        fresh = skipAlreadyThere(fresh, there.filter((row) => !row.external_id || !own.has(row.external_id)),
+          (row) => (abroad.has(row.external_id) ? Math.sign(row.amount_cents) * abroad.get(row.external_id)! : undefined));
       }
       const toInsert = fresh
         .map((row) => ({
@@ -561,19 +566,20 @@ const fingerprint = (row: { occurred_on: string; amount_cents: number; descripti
  * rows per (date, amount, description) as the target already holds, so two identical purchases of
  * one day still come in twice when only one was there. `existing` must not include rows that came
  * from this very item (same external ids), or a half-finished earlier run would eat its own rows.
+ * `otherAmount` is a second amount a row may be held at, tried after every exact match.
  */
 type Fingerprinted = { occurred_on: string; amount_cents: number; description: string };
-export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: Fingerprinted[]) {
+export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: Fingerprinted[], otherAmount: (row: T) => number | undefined = () => undefined) {
   const held = new Map<string, number>();
   for (const row of existing) held.set(fingerprint(row), (held.get(fingerprint(row)) ?? 0) + 1);
-  return fresh.filter((row) => {
-    const key = fingerprint(row);
+  const take = (key: string) => {
     const left = held.get(key) ?? 0;
-    if (left > 0) {
-      held.set(key, left - 1);
-      return false;
-    }
-    return true;
+    if (left > 0) held.set(key, left - 1);
+    return left > 0;
+  };
+  return fresh.filter((row) => !take(fingerprint(row))).filter((row) => {
+    const amount = otherAmount(row);
+    return amount === undefined || !take(fingerprint({ ...row, amount_cents: amount }));
   });
 }
 
@@ -772,7 +778,7 @@ export async function updateTransactions(db: SupabaseClient, pluggy: Pluggy, use
   let updated = 0;
   for (const tx of await pluggy.transactions(event.accountId, { ids })) {
     const old = stored.get(tx.id);
-    const cents = Math.round(Math.abs(tx.amount) * 100);
+    const cents = accountCents(tx);
     if (!old || !cents) continue;
     const change: Record<string, unknown> = {};
     const description = tx.description.trim() || "Lançamento";

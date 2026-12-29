@@ -77,7 +77,7 @@ export default function Installments({ data, sources }: { data: Dashboard; sourc
                   <span className="transaction-icon" data-tone="mint"><Icon name="coins" size={18} /></span>
                   <span className="transaction-info">
                     <strong>{item.name}</strong>
-                    <span>{item.number} de {item.count} · última em {payoffMonth(item.lastMonth)}</span>
+                    <span>{item.number} de {item.count}{item.later ? ` em ${payoffMonth(item.later)}` : ""} · última em {payoffMonth(item.lastMonth)}</span>
                   </span>
                   <span className="transaction-amount">{money(item.amount)}</span>
                 </div>

@@ -87,7 +87,7 @@ export default function Analytics({
       {error && (
         <div className="panel">
           <p role="alert">Não foi possível carregar a análise.</p>
-          <button className="text-button" onClick={() => setAttempt((n) => n + 1)}>
+          <button className="button secondary" onClick={() => setAttempt((n) => n + 1)}>
             Tentar novamente
           </button>
         </div>

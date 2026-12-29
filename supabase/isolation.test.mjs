@@ -80,7 +80,7 @@ async function seedA(db) {
   await asAdmin(db);
   await db.query("insert into public.pluggy_items(user_id,item_id,connector_name,own_app) values ($1,'item-a','Banco A',true)", [A]);
   await db.query("insert into public.pluggy_accounts(pluggy_account_id,user_id,item_id,account_id) values ('pa-a',$1,'item-a',$2)", [A, account]);
-  await db.query("insert into public.pluggy_credentials(user_id,client_id,client_secret,webhook_token_hash) values ($1,'client-a','v1.x.y','hash-a')", [A]);
+  await db.query("insert into public.pluggy_credentials(user_id,client_id,client_secret,webhook_token_hash,webhook_token_sealed) values ($1,'client-a','v1.x.y','hash-a','v1.url.a')", [A]);
   await db.query("insert into public.monthly_summaries(user_id,month,numbers,text) values ($1,'2026-11-01','{}','Resumo A')", [A]);
   await db.query("insert into public.ai_usage(user_id,day,requests) values ($1,'2026-12-01',1)", [A]);
   await db.query("select public.record_net_worth($1)", [A]);
@@ -135,6 +135,7 @@ test('a conta B não grava em nome de A nem aponta para registros de A', async (
   await refused("insert into public.pluggy_items(user_id,item_id,connector_name) values ($1,'item-b','x')", [B], 'B cria conexão sozinho');
   await refused("insert into public.pluggy_credentials(user_id,client_id,client_secret,webhook_token_hash) values ($1,'c','s','h')", [B], 'B grava credencial');
   await refused("select * from public.pluggy_credentials", [], 'B lê credenciais');
+  await refused("select webhook_token_sealed from public.pluggy_credentials", [], 'B lê a URL do webhook de A');
   await refused("select public.add_installments($1,'x','x',-100,2,'2026-12-01')", [ids.card], 'parcelas no cartão de A');
   await refused("select public.settle_invoice($1,$2,'2026-12-01',100)", [ids.tx, ids.card], 'pagar fatura com lançamento de A');
   await refused("select public.save_recurrence($1::jsonb)", [JSON.stringify({ id: ids.tx, description: 'x', amount: -1, kind: 'expense', category: 'x', day: 1, startMonth: '2026-12-01' })], 'editar recorrência de A');

@@ -169,7 +169,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
       {current === "portfolio" && <section className="panel screen-list portfolio-list">
         <header className="panel-head">
           <h2>Sua carteira</h2>
-          <button className="text-button" onClick={() => setModal({ type: "investment" })}>Adicionar</button>
+          <button className="button secondary" onClick={() => setModal({ type: "investment" })}><Icon name="plus" size={16} /> Adicionar</button>
         </header>
         {allocation.some(({ label }) => label !== "Sem classe") && (
           <p className="portfolio-note">{allocation.map(({ label, share }) =>
@@ -179,13 +179,13 @@ export default function Investments({ data, setModal, commands, onConnections }:
         {reconnect.length > 0 && (
           <p className="portfolio-note" role="status">
             Para trazer seus investimentos sozinho, atualize {reconnect.map(({ bank }) => bank).join(", ")} no Pluggy Passport e toque em Sincronizar.{" "}
-            {onConnections && <button className="text-button" onClick={onConnections}>Abrir Open Finance</button>}
+            {onConnections && <button className="button secondary" onClick={onConnections}><Icon name="bank" size={16} /> Abrir Open Finance</button>}
           </p>
         )}
         {data.investments.length === 0 ? (
           <p className="portfolio-note">
             Seus investimentos aparecem aqui sozinhos assim que um banco ou corretora conectado trouxer as posições.
-            {onConnections && <> <button className="text-button" onClick={onConnections}>Conectar</button></>}
+            {onConnections && <> <button className="button secondary" onClick={onConnections}><Icon name="bank" size={16} /> Conectar</button></>}
           </p>
         ) : (
           data.investments.map((item, index) => {
@@ -250,7 +250,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
               ? `${plan.objective} · ${plan.horizonMonths} meses · ${plan.allocation.stock}/${plan.allocation.fund}/${plan.allocation.fixed_income}%`
               : "Defina objetivo e prazo para o Nix sugerir aportes"}</span>
           </span>
-          {plan !== undefined && !planFailed && <button className="text-button"
+          {plan !== undefined && !planFailed && <button className="button secondary"
             onClick={() => setModal({ type: "investment-plan", item: plan ?? undefined })}>{plan ? "Editar" : "Criar plano"}</button>}
         </div>
         {upcomingMaturities.length > 0 && <p className="portfolio-note">
@@ -282,7 +282,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
       {current === "movements" && <section className="panel screen-list">
         <header className="panel-head">
           <h2>Movimentações</h2>
-          <button className="text-button" onClick={() => setModal({ type: "investment-movement" })}>Registrar</button>
+          <button className="button secondary" onClick={() => setModal({ type: "investment-movement" })}><Icon name="plus" size={16} /> Registrar</button>
         </header>
         {yielded && movements.length > 0 && (
           <p className="portfolio-note">Fluxo líquido registrado entre avaliações {money(yielded.cashIn)} ·

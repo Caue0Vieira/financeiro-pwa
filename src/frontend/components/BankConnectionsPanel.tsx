@@ -140,7 +140,7 @@ export function BankConnectionsPanel({
         <h2>Conexões</h2>
         {list.length > 0 && (
           <button
-            className="text-button"
+            className="button secondary"
             disabled={busy !== null}
             onClick={() => void run("sync", async () => {
               const { inserted, warning } = await connections.sync();
@@ -159,7 +159,7 @@ export function BankConnectionsPanel({
         </p>
       )}
       {list.length === 0 && !loadFailed && (
-        <button type="button" className="text-button bank-link-help" onClick={() => setTab("config")}>
+        <button type="button" className="button secondary bank-link-help" onClick={() => setTab("config")}>
           <Icon name="bank" size={15} /> Configurar a Pluggy e vincular uma conexão
         </button>
       )}
@@ -182,7 +182,7 @@ export function BankConnectionsPanel({
               <>
                 <span className="subtle">Desconectar? Os lançamentos já importados continuam.</span>
                 <button
-                  className="text-button danger-text"
+                  className="button danger"
                   disabled={busy !== null}
                   onClick={() => void run(item.itemId, async () => {
                     await connections.remove(item.itemId);
@@ -192,10 +192,10 @@ export function BankConnectionsPanel({
                 >
                   Confirmar
                 </button>
-                <button className="text-button" onClick={() => setConfirmRemove(null)}>Cancelar</button>
+                <button className="button secondary" onClick={() => setConfirmRemove(null)}>Cancelar</button>
               </>
             ) : (
-              <button className="text-button" disabled={busy !== null} onClick={() => setConfirmRemove(item.itemId)}>
+              <button className="button secondary" disabled={busy !== null} onClick={() => setConfirmRemove(item.itemId)}>
                 Desconectar
               </button>
             )}

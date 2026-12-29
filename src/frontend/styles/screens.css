@@ -457,6 +457,8 @@
   .app-shell { background: linear-gradient(var(--mobile-top), var(--mobile-surface) 230px); }
   /* The side padding belongs to each screen, so it slides edge to edge. */
   .main { padding: max(12px, env(safe-area-inset-top)) 0 0; }
+  /* The installed iPhone app draws under the clock (viewport-fit=cover): what scrolls up there goes behind this strip. */
+  .app-shell::after { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 30; background: var(--bg-raised, var(--bg)); pointer-events: none; }
   .main > :not(.screens) { margin-inline: 19px; }
   .screen { padding: 0 16px calc(80px + var(--nix-space) + max(14px, env(safe-area-inset-bottom))); color: var(--text); }
   .topbar { display: none; }
@@ -546,8 +548,17 @@
 .pluggy-order { margin: 0 0 12px; font-size: .84rem; }
 .pluggy-webhook { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .pluggy-webhook h3 { margin: 0 0 4px; font-size: .9rem; }
-.pluggy-webhook-url { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
-.pluggy-webhook-url input { flex: 1; min-width: 0; min-height: 46px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.webhook-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.pluggy-webhook + .pluggy-app-actions { margin-top: 8px; }
+.webhook-field { position: relative; display: flex; flex: 1; min-width: 0; align-items: center; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.webhook-field:focus-within { border-color: var(--accent); }
+.webhook-field input { flex: 1; width: 0; min-width: 0; min-height: 44px; padding: 8px 4px 8px 12px; border: 0; background: transparent; color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; }
+.webhook-field .icon-button { color: var(--text); }
+.webhook-copied { position: absolute; right: 0; bottom: calc(100% + 4px); padding: 3px 9px; border-radius: 999px; background: var(--primary); color: var(--on-primary); font-size: .72rem; font-weight: 700; }
+.webhook-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.webhook-confirm .subtle { flex: 1 1 100%; font-size: .8rem; }
+.pluggy-app-actions .pluggy-remove { margin-left: auto; }
+.pluggy-app-actions + .subtle { margin-top: 8px; font-size: .8rem; }
 .pluggy-app { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .pluggy-app h3 { margin: 0 0 4px; font-size: .9rem; }
 .pluggy-app .form-details { border-top: 0; }
@@ -654,7 +665,7 @@
 .receipt-file { display: grid; place-items: center; align-content: center; gap: 4px; height: 100%; color: var(--accent); font-weight: 700; font-size: .78rem; }
 .receipt-name { font-size: .76rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .receipt-list small { color: var(--muted); font-size: .7rem; }
-.receipt-list .text-button { justify-self: start; padding: 0; font-size: .76rem; }
+.receipt-list .button { justify-self: start; }
 .receipt-add { justify-self: start; cursor: pointer; }
 .receipt-add.disabled { opacity: .55; pointer-events: none; }
 .receipt-add:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }

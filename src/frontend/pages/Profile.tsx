@@ -245,7 +245,7 @@ export default function Profile({
               <p className="subtle">
                 Importe um extrato ou uma fatura e revise os lançamentos antes de confirmar.
               </p>
-              <button className="text-button" onClick={() => navigate("import")}>
+              <button className="button secondary" onClick={() => navigate("import")}>
                 Abrir importação
               </button>
               <OpenFinanceGuide onOpenConnections={() => navigate("connections")} />

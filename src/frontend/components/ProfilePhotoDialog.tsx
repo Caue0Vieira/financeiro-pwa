@@ -82,7 +82,7 @@ export function ProfilePhotoDialog({
           )}
         </div>
         {profile.avatarUrl && !draft && (
-          <button type="button" className="text-button" disabled={busy} onClick={() => void save(null)}>
+          <button type="button" className="button danger" disabled={busy} onClick={() => void save(null)}>
             Remover foto
           </button>
         )}

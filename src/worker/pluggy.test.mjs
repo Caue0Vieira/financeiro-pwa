@@ -151,6 +151,38 @@ test('official bills: cents, charges that are charges, and what was paid towards
   assert.deepEqual(officialBills([bill('a', '2026-09-10', null), bill('b', '2026-10-10', null)]).map((row) => row.paid), [null, null]);
 });
 
+test('official bills: what was paid is only said when the payments leave no doubt', () => {
+  // Closes on the 28th, due on the 5th; payments are listed on the bill of the cycle they were made in.
+  const bills = (totals, payments) => ['10', '11', '12'].map((month, index) => ({
+    id: month, totalAmount: totals[index],
+    dueDate: `${month === '12' ? '2027-01' : month === '11' ? '2026-12' : '2026-11'}-05T00:00:00.000Z`,
+    billClosingDate: `2026-${month}-28T00:00:00.000Z`,
+    payments: payments.filter(([date]) => date > `2026-${String(month - 1).padStart(2, '0')}-28` && (month === '12' || date <= `2026-${month}-28`))
+      .map(([date, amount]) => ({ id: date, paymentDate: `${date}T00:00:00.000Z`, amount })),
+  }));
+  const paid = (totals, payments) => officialBills(bills(totals, payments)).map((row) => row.paid);
+  const october = ['2026-11-05', 100];
+  // November paid before it closed: October keeps only its own total, November is not called unpaid.
+  assert.deepEqual(paid([100, 200, 50], [october, ['2026-11-20', 200]]), [10000, null, null]);
+  // Partly paid.
+  assert.deepEqual(paid([100, 200, 50], [october, ['2026-12-05', 80]]), [10000, 8000, null]);
+  // In two parts.
+  assert.deepEqual(paid([100, 200, 50], [october, ['2026-12-05', 100], ['2026-12-15', 100]]), [10000, 20000, null]);
+  // One part before it closed and one after: the total may already be net of the first.
+  assert.deepEqual(paid([100, 200, 50], [october, ['2026-11-20', 100], ['2026-12-05', 100]]), [10000, null, null]);
+  // What was paid ahead of one bill and not used carries to the ones after it.
+  assert.deepEqual(paid([100, 100, 200], [october, ['2026-11-20', 300], ['2027-01-05', 80]]), [10000, null, null]);
+  // More than the total: the total.
+  assert.deepEqual(paid([100, 200, 50], [october, ['2026-12-05', 260]]), [10000, 20000, null]);
+  // Nothing to pay (zero or credit).
+  assert.deepEqual(paid([0, -30, 50], [october, ['2026-12-05', 10]]), [null, null, null]);
+  // The oldest one received something before it closed, maybe already counted in its total.
+  assert.equal(paid([100, 200, 50], [['2026-10-10', 40], ['2026-11-05', 60]])[0], null);
+  // A bill missing from the list: its payments are not given to the one before, and after it only a full payment counts.
+  const [before, , after] = bills([100, 200, 300], [['2026-12-05', 200], ['2027-01-05', 120]]);
+  assert.deepEqual(officialBills([before, after]).map((row) => row.paid), [null, null]);
+});
+
 test('installments sent all at once on the purchase date go one per month; monthly ones stay', () => {
   const row = (description, n, count, date, invoice = null) =>
     ({ description, installment_number: n, installment_count: count, occurred_on: date, invoice_month: invoice });
@@ -164,4 +196,17 @@ test('installments sent all at once on the purchase date go one per month; month
   // Only installments 3 and 4 arrived: the date is still the purchase date.
   assert.deepEqual(spreadInstallments([row('Y', 3, 4, '2026-12-30', '2027-02-01'), row('Y', 4, 4, '2026-12-30', '2027-02-01')])
     .map((r) => [r.occurred_on, r.invoice_month]), [['2027-02-28', '2027-04-01'], ['2027-03-30', '2027-05-01']]);
+});
+
+test('installments paid ahead, charged together later, stay in the current invoice', () => {
+  const row = (n, date, description = 'LOJA PARCELADA') => ({ description, installment_number: n, installment_count: 4, occurred_on: date, invoice_month: null });
+  const ahead = [row(2, '2026-12-29'), row(3, '2026-12-29'), row(4, '2026-12-29')];
+  // The first one came in the same read, or was stored by an earlier one.
+  assert.deepEqual(spreadInstallments([row(1, '2026-12-24'), ...ahead]).slice(1), ahead);
+  assert.deepEqual(spreadInstallments(ahead, [row(1, '2026-10-24'), row(2, '2027-01-24')]), ahead);
+  // The same day as the first one is how the bank sends the whole purchase at once: one per month, as before.
+  const moved = ['2027-01-29', '2027-02-28', '2027-03-29'];
+  assert.deepEqual(spreadInstallments([row(1, '2026-12-29'), ...ahead]).slice(1).map((r) => r.occurred_on), moved);
+  assert.deepEqual(spreadInstallments(ahead, [row(1, '2026-12-29')]).map((r) => r.occurred_on), moved);
+  assert.deepEqual(spreadInstallments(ahead, [row(1, '2026-10-24', 'OUTRA LOJA')]).map((r) => r.occurred_on), moved);
 });

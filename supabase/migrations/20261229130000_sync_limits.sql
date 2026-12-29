@@ -8,13 +8,12 @@ alter table public.transactions add column ai_asked_at timestamptz;
 
 /*
  * p_balances: [{"pluggy_account_id", "card_id"|null, "balance", "limit", "available", "synced"}] (centavos).
- * p_fees: [{"external_id", "kind"}] lançamentos que o banco classifica como juros, IOF, multa ou tarifa.
  * p_arrived: parcelas previstas que o banco agora informa como feitas
  * [{"id", "external_id", "status", "occurred_on", "amount_cents"}].
  * p_cycles: os argumentos de set_card_cycle de cada cartão lido. Uma falha num cartão ou nos casamentos
  * não desfaz os saldos: volta em "errors" para o log.
  */
-create function public.settle_sync(p_user uuid, p_balances jsonb default '[]', p_cycles jsonb default '[]', p_arrived jsonb default '[]', p_fees jsonb default '[]')
+create function public.settle_sync(p_user uuid, p_balances jsonb default '[]', p_cycles jsonb default '[]', p_arrived jsonb default '[]')
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   entry jsonb;
@@ -40,9 +39,17 @@ begin
   -- Antes do ciclo, para a fatura oficial encontrar a compra pelo id novo.
   for entry in select value from jsonb_array_elements(coalesce(p_arrived, '[]')) loop
     begin
-      update public.transactions set external_id = entry->>'external_id', status = entry->>'status',
-        occurred_on = (entry->>'occurred_on')::date, amount_cents = (entry->>'amount_cents')::bigint
-      where id = (entry->>'id')::uuid and user_id = p_user and source = 'pluggy' and status = 'planned';
+      if (entry->>'gone')::boolean then
+        -- Parcela que o banco deixou de anunciar; a que o usuário anotou fica.
+        delete from public.transactions t
+        where t.id = (entry->>'id')::uuid and t.user_id = p_user and t.source = 'pluggy' and t.status = 'planned'
+          and coalesce(t.notes, '') = '' and coalesce(cardinality(t.tags), 0) = 0
+          and not exists (select 1 from public.receipts r where r.transaction_id = t.id);
+      else
+        update public.transactions set external_id = entry->>'external_id', status = entry->>'status',
+          occurred_on = (entry->>'occurred_on')::date, amount_cents = (entry->>'amount_cents')::bigint
+        where id = (entry->>'id')::uuid and user_id = p_user and source = 'pluggy' and status = 'planned';
+      end if;
     exception when others then
       errors := errors || jsonb_build_object('transaction', entry->>'id', 'error', sqlerrm);
     end;
@@ -52,16 +59,10 @@ begin
     begin
       perform public.set_card_cycle(p_user, (entry->>'p_card')::uuid, (entry->>'p_bank_closing')::int,
         (entry->>'p_bank_due')::int, coalesce(entry->'p_bills', '[]'));
-      perform public.save_card_bills(p_user, (entry->>'p_card')::uuid, entry->'p_bills');
     exception when others then
       errors := errors || jsonb_build_object('card', entry->>'p_card', 'error', sqlerrm);
     end;
   end loop;
-
-  -- Juros, IOF, multa e tarifa que o banco classificou (também nos lançamentos já importados).
-  update public.transactions t set bank_fee = x.kind
-  from jsonb_to_recordset(coalesce(p_fees, '[]')) as x (external_id text, kind text)
-  where t.user_id = p_user and t.source = 'pluggy' and t.external_id = x.external_id and t.bank_fee is distinct from x.kind;
 
   begin
     matches := public.match_bank_data(p_user);
@@ -71,5 +72,16 @@ begin
   return jsonb_build_object('matches', matches, 'errors', errors);
 end $$;
 
-revoke all on function public.settle_sync(uuid, jsonb, jsonb, jsonb, jsonb) from public, anon, authenticated;
-grant execute on function public.settle_sync(uuid, jsonb, jsonb, jsonb, jsonb) to service_role;
+revoke all on function public.settle_sync(uuid, jsonb, jsonb, jsonb) from public, anon, authenticated;
+grant execute on function public.settle_sync(uuid, jsonb, jsonb, jsonb) to service_role;
+
+-- Parcela que o banco anuncia só é confirmada por ele, quando cobra: confirmada à mão, a cobrança entraria de novo.
+create function public.keep_bank_installment_planned() returns trigger
+language plpgsql security invoker set search_path = '' as $$
+begin
+  if auth.uid() is not null then new.status := old.status; end if;
+  return new;
+end $$;
+create trigger transactions_bank_installment_planned before update of status on public.transactions
+  for each row when (old.source = 'pluggy' and old.status = 'planned' and new.status <> 'planned')
+  execute function public.keep_bank_installment_planned();

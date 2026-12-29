@@ -2,7 +2,7 @@ import type { Analysis, Flow, MonthlyReturn, Valuation as InvestmentValuation } 
 
 export type EntryKind = 'income' | 'expense' | 'transfer' | 'card_payment' | 'investment' | 'saving' | 'refund' | 'uncategorized';
 export type EntryStatus = 'planned' | 'confirmed';
-export type Source = 'manual' | 'statement' | 'invoice' | 'installment' | 'recurrence';
+export type Source = 'manual' | 'statement' | 'invoice' | 'installment' | 'recurrence' | 'pluggy';
 
 export interface Entry {
   id: string;
@@ -26,6 +26,8 @@ export interface Entry {
   bankFee?: BankFeeKind;
   /** Free tags the user gave the entry. */
   tags?: string[];
+  /** An installment the bank has not sent yet, worked out from "n of N": show it as expected; it is in no total. */
+  projected?: boolean;
 }
 
 export interface Account {
@@ -54,6 +56,8 @@ export interface Card {
   billBalance?: number;
   /** Linked to a live Open Finance connection, so those numbers keep moving. */
   connected?: boolean;
+  /** Connected cards only: false while the bank has sent no official invoice. Say the bank doesn't inform it; never show a zero as spending. */
+  sendsBills?: boolean;
   limitsUpdatedAt?: string;
 }
 /**
@@ -131,6 +135,8 @@ export interface Invoice {
    * Left to pay = (bill?.total ?? total) - paid; paid, open or overdue follows from that and the due date.
    */
   bill?: CardBill | null;
+  /** Installments of this month not sent yet (cents): show beside the invoice as expected, never add to total or what is to pay. */
+  projected?: number;
 }
 export interface Coverage { month: string; from: string; to: string }
 
@@ -257,6 +263,8 @@ export interface Dashboard {
   investments: Investment[];
   recurrences: Recurrence[];
   invoices: Invoice[];
+  /** This month's installments the bank has not sent yet (current month or later). Not in `installments` nor in any total. */
+  projectedInstallments?: Entry[];
   coverage: Coverage[];
   /** Spending limit per category (same every month); notices at 80% and 100%. */
   categoryBudgets: CategoryBudget[];

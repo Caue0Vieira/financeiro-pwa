@@ -69,10 +69,15 @@ export default function Cards({
 
   async function retry(bank: PanelBank) {
     if (!commands.bankNumbers) return commands.refresh();
-    const { stale } = await commands.bankNumbers.syncBank(bank.itemId);
+    const { stale, warning } = await commands.bankNumbers.syncBank(bank.itemId);
     await commands.refresh();
     // Only what Pluggy already has is read again: it asks the bank on its own schedule.
-    if (stale.length) showNotice("Ainda não veio. A Pluggy busca no banco uma vez por dia.", "warning");
+    // The server's warning (too many entries to import at once, say) stays on screen.
+    const said = [
+      warning && `${bank.name}: ${warning}`,
+      stale.length > 0 && "Ainda não veio. A Pluggy busca no banco uma vez por dia.",
+    ].filter(Boolean).join(" ");
+    if (said) showNotice(said, "warning");
     else showNotice(`${bank.name} atualizado.`);
   }
 

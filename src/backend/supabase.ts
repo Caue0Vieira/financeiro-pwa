@@ -8,12 +8,12 @@ import { spendingWindow, summarizeSpending } from "./spending";
 import { autoRecordDate, chargeDate, chargeInvoiceMonth } from "../recurring";
 import { normalizePreferences } from "../notices";
 import { summaryFrom } from "../summary";
-import { buildInvoices, cardDaysOf, loadInvoices, pendingCardCharges, type DateOverride } from "./invoices";
+import { buildInvoices, cardDaysOf, loadBills, loadInvoices, loadProjected, pendingCardCharges, type DateOverride } from "./invoices";
 import { investmentFromRow, keptRatesSince, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { endSession } from "../frontend/signOut";
 import { deviceStore } from "./lastPanel";
-import { itemColumns, matchColumns, panelExtras, type BankNumbers, type LinkRow, type PanelDashboard, type PanelService } from "./panel";
+import { itemColumns, matchColumns, notMigrated, panelExtras, type BankNumbers, type LinkRow, type PanelDashboard, type PanelService } from "./panel";
 import { readStoredSession, sessionKeyFor } from "./storedSession";
 import type {
   Account,
@@ -63,6 +63,8 @@ const entry = (r: any): Entry => ({
   installmentNumber: r.installment_number ?? undefined,
   installmentCount: r.installment_count ?? undefined,
   invoiceMonth: r.invoice_month?.slice(0, 7),
+  ...(r.bill_id && { billId: r.bill_id }),
+  ...(r.bank_fee && { bankFee: r.bank_fee }),
   allocatedAmount:
     r.allocated_amount_cents == null
       ? undefined
@@ -191,11 +193,12 @@ export function createSupabaseService(
       }));
     },
     // Linking imports too: while it goes, "Sincronizar" waits for it.
+    // Marked as a link: who joins it through "Sincronizar" is told a bank was linked, not that all synced.
     register: (itemId) => syncAll.follow(registerBank(
       () => api<{ inserted: number; warning?: string; partial?: boolean }>("items", "POST", { itemId }),
       // Saved as Pluggy writes it, in lowercase; the pasted id may not be.
       () => syncConnection(itemId.toLowerCase()),
-    )),
+    ).then((result) => ({ ...result, linked: true }))),
     sync: syncAll.start,
     running: syncAll.running,
     remove: (itemId) => api<void>(`items/${encodeURIComponent(itemId)}`, "DELETE"),
@@ -209,10 +212,25 @@ export function createSupabaseService(
     rejectMatch: (id) => rpc("reject_bank_match", { p_id: id }),
     confirmClosingDay: (cardId, day) => rpc("confirm_card_closing_day", { p_card: cardId, p_closing_day: day }),
     async syncBank(itemId) {
-      await syncBanks([{ itemId, bank: "o banco" }], syncConnection);
+      const { warning: said } = await syncBanks([{ itemId, bank: "o banco" }], syncConnection);
+      const warning = said?.replace(/^o banco: /, "");
       const { data, error } = await db.from("pluggy_items").select("stale_products").eq("item_id", itemId).maybeSingle();
       // Before the migration there is nothing to say about what is missing.
-      return { stale: error ? [] : data?.stale_products ?? [] };
+      return { stale: error ? [] : data?.stale_products ?? [], ...(warning && { warning }) };
+    },
+    async charges(year) {
+      const [bills, marked] = await Promise.all([
+        loadBills(db),
+        // A purchase of the end of last year can sit on an invoice of this one.
+        db.from("transactions").select("*").not("bank_fee", "is", null).neq("status", "review")
+          .gte("occurred_on", `${Number(year) - 1}-11-01`).lte("occurred_on", `${year}-12-31`),
+      ]);
+      // Before the migration the bank marked nothing.
+      if (marked.error && !notMigrated(marked.error)) throw marked.error;
+      return {
+        bills: (bills ?? []).filter((bill) => bill.month.startsWith(year)),
+        entries: (marked.data ?? []).map(entry).filter((item) => (item.invoiceMonth ?? item.date).startsWith(year)),
+      };
     },
   };
   /** Streams the Worker's /api/chat answer (plain text) into `onText`. */
@@ -1062,7 +1080,8 @@ export function createSupabaseService(
       const paid = new Map<string, number>(invoices.map((i: any) => [i.card_id, payments
         .filter((p: any) => p.invoice_id === i.id)
         .reduce((total: number, p: any) => total + Number(p.amount_cents), 0)]));
-      const invoiceList = buildInvoices({ month, cards: cards as any[], charges: invoiceEntries, paid, overrides: dateOverrides });
+      const [bills, projected] = await Promise.all([loadBills(db), loadProjected(db, month)]);
+      const invoiceList = buildInvoices({ month, cards: cards as any[], charges: invoiceEntries, paid, overrides: dateOverrides, bills, projected });
       const received = sum(income.filter((e) => e.status === "confirmed")),
         expectedIncome = sum(income),
         expenseTotal = -sum(expenses),
@@ -1075,7 +1094,8 @@ export function createSupabaseService(
                 ["expense", "refund"].includes(e.kind),
             ),
           ) +
-          invoiceList.reduce((a, i) => a + Math.max(i.total - i.paid, 0), 0),
+          // The bank's own total, once it sends the bill.
+          invoiceList.reduce((a, i) => a + Math.max((i.bill?.total ?? i.total) - i.paid, 0), 0),
         projectedExpenses = -sum(
           entries.filter((e) => ["expense", "refund"].includes(e.kind)),
         );
@@ -1137,13 +1157,14 @@ export function createSupabaseService(
           ...(x.available_limit_cents != null && { availableLimit: Number(x.available_limit_cents) }),
           ...(x.bill_balance_cents != null && { billBalance: Number(x.bill_balance_cents) }),
           connected: (bankBalances.data ?? []).some((row) => row.card_id === x.id),
+          ...(bills && (bankBalances.data ?? []).some((row) => row.card_id === x.id) && { sendsBills: bills.some((bill) => bill.cardId === x.id) }),
           ...(x.limits_synced_at && { limitsUpdatedAt: x.limits_synced_at }),
           ...(x.closing_day_source && { closingDaySource: x.closing_day_source }),
-          ...(x.bills_read_at !== undefined && { billsReadAt: x.bills_read_at }),
         })),
         investments: portfolio,
         recurrences: rules.map(recurrence),
         invoices: invoiceList,
+        projectedInstallments: projected,
         // Until the push_notifications migration is applied there are no category limits.
         categoryBudgets: (categoryLimits.error ? [] : categoryLimits.data ?? []).map((x) => ({
           category: x.category, amount: Number(x.amount_cents),

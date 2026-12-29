@@ -41,6 +41,9 @@ const restLater = "O resto entra sozinho nas próximas horas.";
 /** The count of a finished run; with history still to come, it says so instead of "nothing new". */
 const summary = (count: number, partial?: boolean) =>
   !partial ? imported(count) : count ? `${imported(count)} ${restLater}` : restLater;
+/** A link that finished; the warning already says the transactions came in, so the count is not repeated. */
+const linkedOutcome = (count: number, warning?: string, partial?: boolean) =>
+  outcome(`Conexão vinculada. ${warning ? (partial ? restLater : "") : summary(count, partial)}`.trim(), warning);
 
 /**
  * Open Finance (Pluggy): connect banks, sync and disconnect. New purchases also arrive on their
@@ -94,7 +97,10 @@ export function BankConnectionsPanel({
   const syncAll = () => run("sync", async () => {
     setProgress([]);
     try {
-      const { inserted, warning, partial } = await (connections as TrackedBankConnections).sync(setProgress);
+      const result = await (connections as TrackedBankConnections).sync(setProgress);
+      const { inserted, warning, partial } = result;
+      // Back on the screen during a "Vincular": what was going on was one bank, not all of them.
+      if ((result as { linked?: boolean }).linked) return linkedOutcome(inserted, warning, partial);
       return outcome(warning ? (partial ? restLater : "") : summary(inserted, partial), warning);
     } finally {
       setProgress((steps) => steps.filter((step) => step.status === "failed"));
@@ -140,9 +146,7 @@ export function BankConnectionsPanel({
             void run("link", async () => {
               const { inserted, warning, partial } = await (connections as TrackedBankConnections).register(id);
               setItemId("");
-              // The warning already says that the transactions came in, so the count is not repeated next to it.
-              const said = warning ? (partial ? restLater : "") : summary(inserted, partial);
-              return outcome(`Conexão vinculada. ${said}`.trim(), warning);
+              return linkedOutcome(inserted, warning, partial);
             });
           }}
         >

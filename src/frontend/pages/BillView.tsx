@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { CardBill, Entry, FinanceService } from "../../contracts";
 import type { PanelDashboard } from "../../backend/panel";
 import { addDays, todayInSaoPaulo } from "../../date";
-import { billCosts, billPurchases, billSituation, costsByBank, feeLabel, sendsNoBill } from "../bill";
+import { billCosts, billPurchases, billSituation, costsByBank, feeLabel } from "../bill";
 import { MatchSheets, OldDataNotice, PartError, type MatchSheet } from "../components/BankNumbers";
 import { BankIcon } from "../components/BankIcon";
 import { EntryBadge, Icon, PageHeading } from "../components/common";
@@ -62,7 +62,9 @@ export default function BillView({
   const applied = matchFor(data, { cardId }, "applied");
   const bill = situation ? situation.official : null;
   const cost = billCosts(bill);
-  const noBill = Boolean(card && sendsNoBill(card));
+  // The server says so for a connected card whose bank has sent no official invoice.
+  const noBill = card?.sendsBills === false;
+  const ahead = data.projectedInstallments?.filter((entry) => entry.cardId === cardId) ?? [];
   const perBank = costs ? costsByBank(costs.bills, costs.entries, data.cards) : [];
   const yearTotal = perBank.reduce((sum, item) => sum + item.amount, 0);
   const visible = all ? purchases : purchases?.slice(0, shown);
@@ -151,7 +153,7 @@ export default function BillView({
                 {cost.state === "pending" ? (
                   <p className="subtle">
                     {noBill ? "Este banco ainda não informou nenhuma fatura. Sem ela, não dá para saber os juros e tarifas."
-                      : !card?.billsReadAt ? "Sem a fatura do banco, não dá para saber os juros e tarifas."
+                      : !card?.connected ? "Sem a fatura do banco, não dá para saber os juros e tarifas."
                       : situation.open ? "Os encargos aparecem quando o banco fechar a fatura."
                       : "O banco ainda não mandou os encargos desta fatura."}
                   </p>
@@ -223,6 +225,26 @@ export default function BillView({
                     )}
                   </>
                 )}
+              </section>
+            )}
+            {ahead.length > 0 && (
+              <section className="panel screen-list evo-ahead" aria-labelledby="bill-ahead">
+                <header className="panel-head">
+                  <h2 id="bill-ahead">Parcelas por vir</h2>
+                  <span className="evo-chip">previsão</span>
+                </header>
+                <p className="subtle">O banco ainda não mandou. Não entram no valor da fatura.</p>
+                {ahead.map((entry) => (
+                  <div className="transaction card-row" key={entry.id}>
+                    <EntryBadge entry={entry} />
+                    <span className="transaction-info">
+                      {/* The description carries the number of the last installment the bank sent. */}
+                      <strong>{entry.description.replace(/\s*(parc(ela)?\.?\s*)?\d{1,2}\/\d{1,2}\s*$/i, "")}</strong>
+                      <span>Parcela {entry.installmentNumber} de {entry.installmentCount} · previsão</span>
+                    </span>
+                    <span className="transaction-amount">{money(Math.abs(entry.amount))}</span>
+                  </div>
+                ))}
               </section>
             )}
           </div>

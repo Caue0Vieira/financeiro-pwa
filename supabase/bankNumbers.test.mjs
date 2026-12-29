@@ -162,7 +162,7 @@ test('aluguel e fatura pagos pelo banco deixam de aparecer "a pagar" e dá para 
   const rent = await rule(db, { day: 5, back: 0 });
   const month = monthBack(0);
   await add(db, { card: id, date: on(1, 15), amount: -100000, invoiceMonth: `${month}-01` });
-  const pix = await add(db, { account: bank, date: on(0, 5), amount: -180000, description: 'PIX ENVIADO IMOBILIARIA', category: 'Sem categoria' });
+  const pix = await add(db, { account: bank, date: on(0, 5), amount: -180000, description: 'PIX ENVIADO ALUGUEL IMOBILIARIA', category: 'Sem categoria' });
   const bill = await add(db, { account: bank, date: on(0, 4), amount: -100000, kind: 'card_payment', description: 'PAGAMENTO DE FATURA' });
 
   assert.deepEqual(await match(db, false), { recurrence_applied: 1, recurrence_suggested: 0, invoice_applied: 1, invoice_suggested: 0 });
@@ -177,7 +177,7 @@ test('aluguel e fatura pagos pelo banco deixam de aparecer "a pagar" e dá para 
   assert.deepEqual(await match(db), { recurrence_applied: 0, recurrence_suggested: 0, invoice_applied: 0, invoice_suggested: 0 }, 'rodar de novo não muda nada');
 
   const applied = await q(db, 'select id, kind, reason from public.bank_matches order by kind');
-  assert.deepEqual(applied.map((row) => [row.kind, row.reason]), [['invoice_payment', 'total'], ['recurrence', 'amount']]);
+  assert.deepEqual(applied.map((row) => [row.kind, row.reason]), [['invoice_payment', 'total'], ['recurrence', 'name']]);
   const ids = applied.map((row) => row.id);
   await asUser(db, A);
   for (const matchId of ids) await db.query('select public.accept_bank_match($1)', [matchId]); // "Está certo"
@@ -203,7 +203,7 @@ test('"lançar sozinho" não soma a despesa em dobro quando o banco traz a mesma
   const rent = await rule(db, { day: 5, back: 0 });
   const auto = await add(db, { date: on(0, 5), amount: -180000, source: 'recurring', rule: rent, description: 'Aluguel', category: 'Moradia' });
   await db.query("insert into public.receipts(user_id,transaction_id,name,content_type,size_bytes,path) values ($1,$2,'r.pdf','application/pdf',10,$3)", [A, auto.id, `${A}/r.pdf`]);
-  await add(db, { account: bank, date: on(0, 6), amount: -180000, description: 'PIX ENVIADO IMOBILIARIA' });
+  await add(db, { account: bank, date: on(0, 6), amount: -180000, description: 'PIX ENVIADO ALUGUEL IMOBILIARIA' });
   const total = async () => Number((await one(db, "select -sum(amount_cents) as t from public.transactions where status='confirmed' and user_id=$1", [A])).t);
   assert.equal(await total(), 360000);
   assert.equal((await match(db)).recurrence_applied, 1);
@@ -238,7 +238,7 @@ test('casamento duvidoso vira sugestão; aceito uma vez, o mês seguinte é auto
   await db.query('select public.accept_bank_match($1)', [id]);
   await asServer(db);
   assert.equal((await one(db, 'select recurring_rule_id from public.transactions where id=$1', [first.id])).recurring_rule_id, gym);
-  await add(db, { account: bank, date: on(0, 1), amount: -10900, description: 'PAG SMARTFIT UNIDADE' });
+  await add(db, { account: bank, date: on(0, 1), amount: -10800, description: 'PAG SMARTFIT UNIDADE' });
   assert.equal((await match(db)).recurrence_applied, 1);
 });
 
@@ -263,6 +263,87 @@ test('pagamento parcial de fatura é só sugestão', async () => {
   await db.query('select public.accept_bank_match($1)', [matchId]);
   await asServer(db);
   assert.equal(await paidFor(db, id, monthBack(0)), 98000);
+});
+
+test('valor igual sem nome que confirme vira pergunta, nunca pagamento sozinho', async () => {
+  const db = await schema();
+  const bank = await account(db);
+  await rule(db, { description: 'Academia', amount: -10000, day: 5, back: 0 });
+  await add(db, { account: bank, date: on(0, 5), amount: -10000, description: 'PIX ENVIADO JOAO DA SILVA' });
+  assert.deepEqual(await match(db), { recurrence_applied: 0, recurrence_suggested: 1, invoice_applied: 0, invoice_suggested: 0 });
+});
+
+test('descrição genérica confirmada uma vez não é aprendida', async () => {
+  const db = await schema();
+  const bank = await account(db);
+  const rent = await rule(db, { day: 10, back: 1 });
+  await add(db, { account: bank, date: on(1, 10), amount: -180000, description: 'PIX ENVIADO' });
+  await match(db);
+  const { id } = await one(db, "select id from public.bank_matches where status='suggested'");
+  await asUser(db, A);
+  await db.query('select public.accept_bank_match($1)', [id]);
+  await asServer(db);
+  assert.equal((await one(db, 'select match_key from public.recurring_rules where id=$1', [rent])).match_key, null);
+  await add(db, { account: bank, date: on(0, 3), amount: -145000, description: 'PIX ENVIADO' });
+  assert.equal((await match(db)).recurrence_applied, 0);
+});
+
+test('apagar o lançamento do banco devolve o "lançar sozinho" com o comprovante; excluir a conta continua funcionando', async () => {
+  const db = await schema();
+  const bank = await account(db);
+  const rent = await rule(db, { day: 5, back: 0 });
+  const auto = await add(db, { date: on(0, 5), amount: -180000, source: 'recurring', rule: rent, description: 'Aluguel', category: 'Moradia' });
+  await db.query("insert into public.receipts(user_id,transaction_id,name,content_type,size_bytes,path) values ($1,$2,'r.pdf','application/pdf',10,$3)", [A, auto.id, `${A}/r.pdf`]);
+  const pix = async () => add(db, { account: bank, date: on(0, 6), amount: -180000, description: 'PIX ALUGUEL' });
+  const state = async () => [(await q(db, 'select id from public.transactions where user_id=$1', [A])).map((row) => row.id),
+    (await q(db, 'select transaction_id from public.receipts')).map((row) => row.transaction_id), (await q(db, 'select 1 from public.bank_matches')).length];
+  const first = await pix();
+  assert.equal((await match(db)).recurrence_applied, 1);
+  await db.query('delete from public.transactions where id=$1', [first.id]); // webhook transactions/deleted
+  assert.deepEqual(await state(), [[auto.id], [auto.id], 0]);
+  const again = await pix();
+  assert.equal((await match(db)).recurrence_applied, 1);
+  await asUser(db, A);
+  await db.query('delete from public.transactions where id=$1', [again.id]); // excluído no app
+  await asServer(db);
+  assert.deepEqual(await state(), [[auto.id], [auto.id], 0]);
+  await pix();
+  await match(db);
+  await db.query('delete from auth.users where id=$1', [A]);
+  assert.equal((await q(db, 'select 1 from public.transactions where user_id=$1', [A])).length, 0);
+});
+
+test('parcelas compradas nos dias 29 a 31 ficam uma em cada fatura', async () => {
+  const db = await schema();
+  const id = await card(db, { closing: null, due: 5 });
+  const dates = ['2026-12-30', '2027-01-30', '2027-02-28', '2027-03-30'];
+  for (const [index, date] of dates.entries()) {
+    const row = await add(db, { card: id, date, amount: -10000, description: 'LOJA PARCELADA' });
+    await db.query('update public.transactions set installment_number=$2, installment_count=4 where id=$1', [row.id, index + 1]);
+  }
+  await cycle(db, id, { bankClosing: 28 });
+  assert.deepEqual((await months(db, id)).map(([, month]) => month), ['2027-02', '2027-03', '2027-04', '2027-05']);
+});
+
+test('mudar o dia de fechamento não reescreve fatura paga; fatura fechada só muda quando o usuário informa o dia', async () => {
+  const db = await schema();
+  const bank = await account(db);
+  const id = await card(db, { closing: null, due: 10 });
+  for (let back = 5; back >= 2; back--) await add(db, { card: id, date: on(back, 4), amount: -5000 });
+  await cycle(db, id, { bankClosing: 3 });
+  const before = await months(db, id);
+  const paidMonth = before[0][1];
+  const bill = await add(db, { account: bank, date: `${paidMonth}-10`, amount: -5000, kind: 'card_payment', description: 'PAGAMENTO DE FATURA' });
+  const invoice = (await one(db, 'insert into public.invoices(user_id,card_id,month,amount_cents) values ($1,$2,$3,5000) returning id', [A, id, `${paidMonth}-01`])).id;
+  await db.query('insert into public.invoice_payments(user_id,invoice_id,transaction_id,amount_cents,paid_on) values ($1,$2,$3,5000,$4)', [A, invoice, bill.id, `${paidMonth}-10`]);
+  await cycle(db, id, { bankClosing: 4 });
+  assert.deepEqual(await months(db, id), before, 'o banco mudando o dia não mexe no que já fechou');
+  await asUser(db, A);
+  await db.query('select public.confirm_card_closing_day($1,5)', [id]);
+  await asServer(db);
+  const after = await months(db, id);
+  assert.equal(after[0][1], paidMonth, 'fatura paga continua');
+  assert.ok(after.slice(2).every(([, month], index) => month !== before[index + 2][1]), 'as fechadas sem pagamento acompanham o usuário');
 });
 
 test('o patrimônio do dia continua sendo gravado', async () => {

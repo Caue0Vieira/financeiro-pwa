@@ -621,6 +621,12 @@ export function createSupabaseService(
             if (paths.length) await db.storage.from("receipts").remove(paths);
             break;
           }
+          // A recognised bank entry first gives back what it replaced, so its receipts and files stay.
+          {
+            const matched = await db.from("bank_matches").select("id").eq("transaction_id", action.id).eq("status", "applied").eq("kind", "recurrence");
+            fail(matched.error);
+            for (const { id } of matched.data ?? []) fail((await db.rpc("reject_bank_match", { p_id: id })).error);
+          }
           // The rows go with the entry (on delete cascade); the files in storage are removed here.
           await removeReceiptFiles("transaction_id", action.id);
           await remove("transactions", action.id);

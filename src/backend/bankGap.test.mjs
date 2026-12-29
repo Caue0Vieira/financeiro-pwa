@@ -35,7 +35,9 @@ test("the app only offers what the server accepts, before and after the migratio
   const links = [{ card_id: "c", transaction_id: "p" }];
   const db = (limit) => ({
     rpc: async () => (limit === null ? { data: null, error: { code: "PGRST202" } } : { data: limit, error: null }),
-    from: () => ({ select: () => ({ in: async () => ({ data: [{ id: "p", amount_cents: "-133510", allocated_amount_cents: "128437" }], error: null }) }) }),
+    from: (table) => ({ select: () => ({ in: async () => ({ error: null, data: table === "invoice_payments"
+      ? [{ transaction_id: "p", invoice_id: "i" }]
+      : [{ id: "p", amount_cents: "-133510", allocated_amount_cents: "128437" }] }) }) }),
   });
   const [after] = await withBankGap(db(133510), [invoice({ paid: 128437, bill: bill(133510) })], links);
   assert.deepEqual([after.linkLimit, after.spare, linkable(after)], [133510, [{ paymentId: "p", amount: 5073 }], 5073]);
@@ -47,6 +49,33 @@ test("the app only offers what the server accepts, before and after the migratio
   // No bill above the purchases: nothing else is asked.
   const plain = [invoice({ bill: bill(128437) }), invoice({})];
   assert.deepEqual(await withBankGap({}, plain, links), plain);
+});
+
+/** A payment of R$ 2.000,00 linked to two invoices: R$ 1.000,00 and R$ 700,00 of purchases, R$ 300,00 free. */
+const split = (links, fail) => ({
+  rpc: async (_name, { p_card_id }) => ({ data: p_card_id === "c" ? 130000 : 100000, error: null }),
+  from: (table) => ({ select: () => ({ in: async () => (table === "invoice_payments"
+    ? { data: fail ? null : links, error: fail ? { code: "XX000" } : null }
+    : { data: [{ id: "p", amount_cents: "-200000", allocated_amount_cents: "170000" }], error: null }) }) }),
+});
+const linkRow = (invoice_id) => ({ transaction_id: "p", invoice_id });
+
+test("a payment linked to two invoices covers neither: the same money is not counted twice", async () => {
+  const two = [invoice({ total: 100000, paid: 100000, bill: bill(130000) }), invoice({ cardId: "d", total: 70000, paid: 70000, bill: { ...bill(100000), cardId: "d" } })];
+  const links = [{ card_id: "c", transaction_id: "p" }, { card_id: "d", transaction_id: "p" }];
+  const same = await withBankGap(split([linkRow("i1"), linkRow("i2")]), two, links);
+  assert.deepEqual(same.map((item) => [invoiceAmounts(item).left, invoiceAmounts(item).unconfirmed]), [[30000, 0], [30000, 0]]);
+  for (const item of same) assert.notEqual(billSituation(item, today).chip.text, "Sem confirmação");
+  assert.deepEqual(same.flatMap(spareLinks), []);
+  // The other invoice is of another month, not in this reading.
+  const [other] = await withBankGap(split([linkRow("i1"), linkRow("last-month")]), [two[0]], links);
+  assert.deepEqual([invoiceAmounts(other).left, invoiceAmounts(other).unconfirmed, spareLinks(other)], [30000, 0, []]);
+  // Not knowing whether there is another link is the same as not having the balance.
+  const [unknown] = await withBankGap(split([], true), [two[0]], links);
+  assert.deepEqual([invoiceAmounts(unknown).left, invoiceAmounts(unknown).unconfirmed], [30000, 0]);
+  // Linked to this invoice only (even twice), it still covers.
+  const [one] = await withBankGap(split([linkRow("i1"), linkRow("i1")]), [two[0]], links);
+  assert.deepEqual([invoiceAmounts(one).left, invoiceAmounts(one).unconfirmed], [0, 30000]);
 });
 
 const demo = async (fields) => ({ ...await createDemoService().dashboard("2026-12"), month: "2026-12", matches: [],
@@ -106,4 +135,19 @@ test("a marked charge of an invoice whose bill lists charges is not counted twic
     const listed = { ...charged, financeCharges: [{ kind, amount: 1500 }] };
     assert.deepEqual(costsByBank([listed], [annual], cards), [{ accountId: "a", amount: 1500 }]);
   }
+});
+
+test("only a charge of the same value as a line of the bill is left out, one line for one entry", () => {
+  const cards = [{ id: "c", accountId: "a" }];
+  const charged = { ...bill(133510), financeCharges: [{ kind: "interest", amount: 3800 }] };
+  const entry = (id, amount, extra) => ({ id, cardId: "c", invoiceMonth: "2026-12", date: "2026-11-30", amount, kind: "expense", bankFee: "interest", ...extra });
+  const total = (entries) => costsByBank([charged], entries, cards)[0].amount;
+  assert.equal(total([entry("same", -3800)]), 3800);
+  // The IOF of a purchase abroad, an annual fee and a withdrawal fee are costs of their own.
+  assert.equal(total([entry("iof", -612, { bankFee: "iof" })]), 4412);
+  assert.equal(total([entry("same", -3800), entry("iof", -612, { bankFee: "iof" }), entry("linked", -900, { billId: "b" })]), 5312);
+  // Two entries of the same value and one line: only one of them is that line.
+  assert.equal(total([entry("one", -3800), entry("two", -3800)]), 7600);
+  // The entry the bank linked to the bill takes its line first.
+  assert.equal(total([entry("loose", -3800), entry("linked", -3800, { billId: "b" })]), 7600);
 });

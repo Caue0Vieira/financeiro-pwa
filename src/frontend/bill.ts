@@ -47,8 +47,8 @@ export function billCosts(bill: CardBill | null | undefined) {
 
 /**
  * What each bank charged, from the bills and from the entries the bank marks as charges. A charge is
- * never counted twice: when a bill informs its charges, the marked entries of that bill are ignored,
- * and so are those of the same card and month when it lists any charge.
+ * never counted twice: a marked entry is left out only when a charge its bill lists has the same
+ * value, one line for one entry. Anything of another value is a cost of its own.
  */
 export function costsByBank(bills: CardBill[], entries: Entry[], cards: { id: string; accountId?: string }[]) {
   const totals = new Map<string, number>();
@@ -56,25 +56,40 @@ export function costsByBank(bills: CardBill[], entries: Entry[], cards: { id: st
   const add = (bank: string | undefined, amount: number) => {
     if (bank) totals.set(bank, (totals.get(bank) ?? 0) + amount);
   };
-  const informed = new Set<string>();
-  // What each invoice's bill lists: a marked entry of the invoice may be one of those, linked or not.
-  // Interest, IOF and late fee are named differently by each side, so they count as one family; a
-  // line the bank does not name ("other") may be anything.
+  // The charges each bill lists, taken one at a time by the entry that is the same charge. Interest,
+  // IOF and late fee are named differently by each side, so they count as one family; a line the
+  // bank does not name ("other") may be anything.
   const family = (kind: string) => kind === "fee" || kind === "other" ? kind : "debt";
-  const charged = new Set<string>();
+  const lines: { bill: string; own: string; family: string; amount: number; taken?: boolean }[] = [];
+  const informed = new Set<string>();
   for (const bill of bills) {
     if (!bill.financeCharges) continue;
     informed.add(bill.id);
-    for (const line of bill.financeCharges) if (line.amount !== 0) charged.add(`${bill.cardId}:${bill.month}:${family(line.kind)}`);
+    for (const line of bill.financeCharges) {
+      if (line.amount !== 0) lines.push({ bill: bill.id, own: `${bill.cardId}:${bill.month}`, family: family(line.kind), amount: line.amount });
+    }
     add(bankOf(bill.cardId), bill.financeCharges.reduce((sum, line) => sum + line.amount, 0));
   }
-  for (const entry of entries) {
-    if (!entry.bankFee || (entry.billId && informed.has(entry.billId))) continue;
-    const own = `${entry.cardId}:${entry.invoiceMonth ?? entry.date.slice(0, 7)}`;
-    const listed = entry.bankFee === "other" ? ["debt", "fee", "other"] : [family(entry.bankFee), "other"];
-    if (entry.cardId && listed.some((name) => charged.has(`${own}:${name}`))) continue;
-    // A charge is money out (negative); a refunded charge comes back and lowers the total.
-    add(bankOf(entry.cardId, entry.accountId), -entry.amount);
+  const take = (same: (line: (typeof lines)[number]) => boolean) => {
+    const line = lines.find((item) => !item.taken && same(item));
+    if (line) line.taken = true;
+    return Boolean(line);
+  };
+  const linked = (entry: Entry) => Boolean(entry.billId && informed.has(entry.billId));
+  // The entries the bank linked to a bill go first: they know which line is theirs.
+  const marked = entries.filter((entry) => entry.bankFee).sort((a, b) => Number(linked(b)) - Number(linked(a)));
+  for (const entry of marked) {
+    // A charge is money out (negative); the bill writes it as a positive line.
+    const value = -entry.amount;
+    if (linked(entry)) {
+      if (take((line) => line.bill === entry.billId && line.amount === value)) continue;
+    } else if (entry.cardId) {
+      const own = `${entry.cardId}:${entry.invoiceMonth ?? entry.date.slice(0, 7)}`;
+      const names = entry.bankFee === "other" ? ["debt", "fee", "other"] : [family(entry.bankFee!), "other"];
+      if (take((line) => line.own === own && line.amount === value && names.includes(line.family))) continue;
+    }
+    // A refunded charge comes back and lowers the total.
+    add(bankOf(entry.cardId, entry.accountId), value);
   }
   return [...totals].map(([accountId, amount]) => ({ accountId, amount }))
     .filter((item) => item.amount > 0)

@@ -146,6 +146,12 @@ export default function Cards({
     );
   };
 
+  const historyLine = (
+    <p className="evo-source">
+      <Icon name="info" size={14} /> Histórico antigo incompleto: meses passados podem aparecer menores.
+    </p>
+  );
+
   return (
     <>
       <OldDataNotice data={data} />
@@ -198,6 +204,7 @@ export default function Cards({
             {!partial && connection?.failed && (
               <p className="evo-source"><Icon name="alert" size={14} /> {failedSyncText}</p>
             )}
+            {(account.historyIncomplete || bankCards.some((card) => card.historyIncomplete)) && historyLine}
             {partial && (
               <PartError title={missingText(partial.stale)} onRetry={() => retry(partial)} onFail={(message) => showNotice(message, "error")}>
                 A última atualização do banco veio pela metade. Nessa parte, o que aparece é o último que chegou.
@@ -215,6 +222,7 @@ export default function Cards({
               <span>Abra o cartão para escolher o banco dele.</span>
             </span>
           </header>
+          {loose.some((card) => card.historyIncomplete) && historyLine}
           {loose.map((card) => cardEntry(card))}
         </section>
       )}

@@ -120,7 +120,11 @@ export function analyzeInvestment(input: AnalysisInput, context: AnalysisContext
 }
 
 /** `value` is net of taxes and `gross` is before them (missing in what was typed by hand and in old valuations). */
-export type Valuation = { investmentId: string; date: string; value: number; gross?: number };
+export type Valuation = {
+  investmentId: string; date: string; value: number; gross?: number;
+  /** Fixed income, whose balance can't jump by itself. */
+  fixed?: boolean;
+};
 export type Flow = { investmentId: string; date: string; kind: "contribution" | "withdrawal" | "distribution"; amount: number };
 
 export type MonthlyReturn = {
@@ -147,6 +151,85 @@ function groupBy<T extends { investmentId: string }>(items: readonly T[]) {
 }
 const signedAmount = (flow: Flow) => (flow.kind === "contribution" ? flow.amount : -flow.amount);
 
+type Stretch = { start: Valuation; end: Valuation; flows: Flow[] };
+
+const total = (flows: readonly Flow[]) => flows.reduce((sum, flow) => sum + signedAmount(flow), 0);
+/** How far the balance moved beyond what the money in and out explains. */
+const residual = ({ start, end, flows }: Stretch) => end.value - start.value - total(flows);
+/** Days a bank may date an application or redemption away from the balance that shows it, and more
+ * when the balance didn't move at all where the movement is dated. */
+const settlementDays = 5;
+const lateDays = 31;
+
+/** The money that went in or out (not dividends or interest), and whether the balance ignored it. */
+function traded({ start, end, flows }: Stretch) {
+  const moved = flows.filter(({ kind }) => kind !== "distribution");
+  const exposed = start.value + moved.reduce((sum, flow) => sum + Math.max(0, signedAmount(flow)), 0);
+  const unreflected = Math.abs(total(moved)) >= start.value * 0.05
+    && Math.abs(end.value - start.value) <= exposed * (end.fixed ? 0.005 : 0.001);
+  return { exposed, unreflected };
+}
+
+/**
+ * The valuations of one investment two by two, each with the money that moved in between. When
+ * the movement is dated before or after the balance shows it, it goes to the nearby stretch whose
+ * balance moved by that amount; a stretch whose balance ignored it is read together with the next.
+ */
+function stretchesOf(valuations: readonly Valuation[], flows: readonly Flow[]) {
+  const sorted = [...valuations].sort((a, b) => a.date.localeCompare(b.date));
+  const stretches: Stretch[] = [];
+  for (let i = 1; i < sorted.length; i++) {
+    const [start, end] = [sorted[i - 1], sorted[i]];
+    if (end.date <= start.date || start.value <= 0) continue;
+    stretches.push({ start, end, flows: flows.filter(({ date }) => date > start.date && date <= end.date) });
+  }
+  const days = new Map<string, Flow[]>();
+  for (const flow of flows) {
+    if (flow.kind === "distribution") continue;
+    const key = flow.date + flow.kind;
+    days.set(key, [...(days.get(key) ?? []), flow]);
+  }
+  for (const moved of days.values()) {
+    const { date } = moved[0];
+    const amount = total(moved);
+    const slack = Math.abs(amount) * 0.25;
+    const source = stretches.find(({ start, end }) => date > start.date && date <= end.date);
+    // Stays where it is when the balance there accounts for it, or wouldn't add up without it.
+    if (source && (Math.abs(residual(source)) <= slack || Math.abs(residual(source) + amount) > slack)) continue;
+    const window = source && traded(source).unreflected ? lateDays : settlementDays;
+    const day = dayNumber(date);
+    const off = (stretch: Stretch) => Math.abs(residual(stretch) - amount);
+    const [target] = stretches
+      .filter((stretch) => stretch !== source
+        && day >= dayNumber(stretch.start.date) - window && day <= dayNumber(stretch.end.date) + window
+        && Math.abs(amount) >= stretch.start.value * 0.02 && off(stretch) <= slack)
+      .sort((a, b) => off(a) - off(b));
+    if (!target) continue;
+    if (source) source.flows = source.flows.filter((flow) => !moved.includes(flow));
+    target.flows.push(...moved.map((flow) => ({ ...flow, date: target.end.date })));
+  }
+  // The bank may catch up in a later balance. With none, the stretch stays alone and is left out.
+  return stretches.reduce<Stretch[]>((joined, stretch) => {
+    const last = joined.at(-1);
+    if (last && last.end.date === stretch.start.date && traded(last).unreflected) {
+      joined[joined.length - 1] = { start: last.start, end: stretch.end, flows: [...last.flows, ...stretch.flows] };
+    } else joined.push(stretch);
+    return joined;
+  }, []);
+}
+
+/** A change that can't be told apart from money that moved: neither gain nor loss is read from it. */
+function unsure(stretch: Stretch) {
+  const { start, end } = stretch;
+  const { exposed, unreflected } = traded(stretch);
+  // Money moved and the balance stayed put: the bank has not put it in the balance.
+  if (unreflected) return true;
+  // Fixed income doesn't move this much on its own (10%, plus 1.5% a month): money is missing.
+  // Shares and funds do, so their balance is taken as it comes.
+  const months = (dayNumber(end.date) - dayNumber(start.date)) / 30;
+  return Boolean(end.fixed) && Math.abs(residual(stretch)) > exposed * (0.1 + 0.015 * months);
+}
+
 export type PeriodGain = {
   /** Cents the portfolio yielded, and the net money that came in over the same stretch (not part of the gain). */
   gain: number;
@@ -159,25 +242,30 @@ export type PeriodGain = {
  * What the portfolio yielded since `from` (ISO date, "" for everything), after taxes: how much each
  * balance grew beyond the money that came in. Measured investment by investment, so neither an
  * application nor an asset that shows up midway (a bank just connected) counts as profit. A stretch
- * between two valuations belongs to the day it ends on. Null when no investment has two valuations.
+ * between two valuations belongs to the day it ends on. A stretch that can't be explained is left
+ * out; when nothing else is left the answer is "unsure", and no result should be shown in its place.
+ * Null when no investment has two valuations.
  */
-export function periodGain(valuations: readonly Valuation[], flows: readonly Flow[], from: string): PeriodGain | null {
+export function periodGain(valuations: readonly Valuation[], flows: readonly Flow[], from: string): PeriodGain | "unsure" | null {
   const flowsOf = groupBy(flows);
   let gain = 0;
   let cashIn = 0;
   let base = 0;
   let measured = false;
-  for (const [id, unsorted] of groupBy(valuations)) {
-    const list = [...unsorted].sort((a, b) => a.date.localeCompare(b.date));
+  let doubted = false;
+  for (const [id, list] of groupBy(valuations)) {
     const counted: Flow[] = [];
     let first: Valuation | undefined;
     let last: Valuation | undefined;
-    for (let i = 1; i < list.length; i++) {
-      const [start, end] = [list[i - 1], list[i]];
-      if (end.date < from || end.date <= start.date || start.value <= 0) continue;
-      const inside = (flowsOf.get(id) ?? []).filter(({ date }) => date > start.date && date <= end.date);
-      const net = inside.reduce((sum, flow) => sum + signedAmount(flow), 0);
-      const grown = end.value - start.value - net;
+    for (const stretch of stretchesOf(list, flowsOf.get(id) ?? [])) {
+      const { start, end, flows: inside } = stretch;
+      if (end.date < from) continue;
+      if (unsure(stretch)) {
+        doubted = true;
+        continue;
+      }
+      const net = total(inside);
+      const grown = residual(stretch);
       const exposed = start.value + inside.reduce((sum, flow) => sum + Math.max(0, signedAmount(flow)), 0);
       // A jump this large is a missing movement or a reused id, not performance (same rule as monthlyReturns).
       if (grown > exposed || grown < -0.9 * exposed) continue;
@@ -193,7 +281,8 @@ export function periodGain(valuations: readonly Valuation[], flows: readonly Flo
     const length = end - dayNumber(first.date);
     base += first.value + counted.reduce((sum, flow) => sum + signedAmount(flow) * ((end - dayNumber(flow.date)) / length), 0);
   }
-  return measured ? { gain, cashIn, ...(base > 0 && { gainPct: (gain / base) * 100 }) } : null;
+  if (!measured) return doubted ? "unsure" : null;
+  return { gain, cashIn, ...(base > 0 && { gainPct: (gain / base) * 100 }) };
 }
 
 /**
@@ -213,16 +302,14 @@ export function monthlyReturns(valuations: readonly Valuation[], flows: readonly
   const flowsOf = groupBy(flows);
 
   for (const [id, list] of byInvestment) {
-    list.sort((a, b) => a.date.localeCompare(b.date));
-    for (let i = 1; i < list.length; i++) {
-      const [start, end] = [list[i - 1], list[i]];
+    for (const stretch of stretchesOf(list, flowsOf.get(id) ?? [])) {
+      if (unsure(stretch)) continue;
+      const { start, end } = stretch;
       const length = dayNumber(end.date) - dayNumber(start.date);
-      if (length <= 0 || start.value <= 0) continue;
       let net = 0;
       let weighted = 0;
       let moneyOut = false;
-      for (const flow of flowsOf.get(id) ?? []) {
-        if (flow.date <= start.date || flow.date > end.date) continue;
+      for (const flow of stretch.flows) {
         const signed = signedAmount(flow);
         moneyOut ||= signed < 0;
         net += signed;

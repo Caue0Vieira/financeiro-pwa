@@ -683,3 +683,26 @@ test('3: an operation with units and no value marks the history as holed, for go
   assert.equal(db.tables().investments[0].history_gap, true);
   assert.deepEqual([leavesGap(transfer), leavesGap(bought(1)), leavesGap({ id: 'x', date: '2026-04-02', type: 'INTEREST', quantity: 5, amount: 0 })], [true, false, false]);
 });
+
+test('N1: fixed income keeps the bank cost when a reading comes without it and the balance only grew', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const sync = (sent) => syncInvestments(db, pluggyFake({ investments: [{ ...cdb, ...sent }], transactions: {} }), user, item);
+  await sync({});
+  await sync({ amountOriginal: null, balance: 10_455, amount: 10_505 });
+  assert.equal(db.tables().investments[0].bank_cost_cents, 1_000_000);
+  // A fall with no cost looks like a partial redemption: the old cost would be wrong.
+  await sync({ amountOriginal: null, balance: 6_000, amount: 6_000 });
+  assert.equal(db.tables().investments[0].bank_cost_cents, null);
+});
+
+test('N2: a bad reread of an operation already saved in full does not hole the history', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const sync = (transactions) => syncInvestments(db, pluggyFake({ investments: [stock], transactions: { 'inv-petr4': transactions } }), user, item);
+  await sync([bought(100)]);
+  await sync([{ ...bought(100), value: null, amount: 0 }]);
+  assert.equal(db.tables().investments[0].history_gap, null);
+  assert.equal(db.tables().investment_movements[0].amount_cents, 300000);
+  // One never saved still does.
+  await sync([{ ...bought(100), value: null, amount: 0 }, { ...bought(5), id: 'op-new', amount: 0 }]);
+  assert.equal(db.tables().investments[0].history_gap, true);
+});

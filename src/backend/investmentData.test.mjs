@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { investmentFromRow, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from './investmentData.ts';
+import { investmentFromRow, loadHistory, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from './investmentData.ts';
 import { demoPortfolio } from './demoInvestments.ts';
 import { createDemoService } from './demo.ts';
 import { signedPercent, termsLabel } from '../investments/labels.ts';
@@ -134,4 +134,19 @@ test('8: fixed income the bank stopped informing stays at the last value; a matu
   assert.match(facts, /sem atualização desde 2026-12-18/);
   assert.match(facts, /não calcular ganho/);
   assert.doesNotMatch(facts, /aplicado R\$/);
+});
+
+test('the history says which valuations are of fixed income, so a jump in them is not read as yield', async () => {
+  const rows = {
+    investments: [{ id: 'cdb', asset_class: 'fixed_income' }, { id: 'petr4', asset_class: 'stock' }],
+    investment_valuations: ['cdb', 'petr4'].flatMap((investment_id) => [['2026-12-01', 100000], ['2026-12-02', 60000]]
+      .map(([snapshot_on, value_cents]) => ({ investment_id, snapshot_on, value_cents }))),
+    investment_movements: [],
+  };
+  const db = { from: (table) => {
+    const query = { select: () => query, order: () => query, range: async () => ({ data: rows[table], error: null }) };
+    return query;
+  } };
+  const history = await loadHistory(db);
+  assert.equal(periodGain(history.valuations, history.flows, '').gain, -40000);
 });

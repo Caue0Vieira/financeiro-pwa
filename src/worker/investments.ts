@@ -233,12 +233,18 @@ type Existing = {
 /**
  * A quantity or a cost that arrives zeroed (or missing) doesn't erase what was known, while what is
  * held can be taken to be the same. Another quantity without a cost drops the old cost; a balance
- * that moved with no quantity (a partial sale looks like that) drops both: they would give a wrong
- * average and result.
+ * that looks like a partial sale with no quantity drops both: they would give a wrong average and
+ * result. A share or ETF price moves either way, so any change counts; other balances only grow on
+ * their own, so only a fall does (1% of slack).
  */
-function keepKnown<Row extends { quantity: number | null; bank_cost_cents: number | null; closed: boolean; value_cents: number }>(row: Row, before: Existing | undefined): Row {
+function keepKnown<Row extends { quantity: number | null; bank_cost_cents: number | null; closed: boolean; value_cents: number; pluggy_type: string }>(
+  row: Row, before: Existing | undefined,
+): Row {
   if (!before || row.closed) return row;
-  if (!row.quantity && row.value_cents > 0 && row.value_cents !== Number(before.value_cents)) return { ...row, quantity: null };
+  const moved = row.pluggy_type === "EQUITY" || row.pluggy_type === "ETF"
+    ? row.value_cents !== Number(before.value_cents)
+    : row.value_cents < Number(before.value_cents) * 0.99;
+  if (!row.quantity && row.value_cents > 0 && moved) return { ...row, quantity: null };
   const known = before.quantity === null ? null : Number(before.quantity);
   const same = !row.quantity || known === null || Math.abs(row.quantity - known) <= 1e-6;
   return { ...row, quantity: row.quantity || (known ?? row.quantity), bank_cost_cents: row.bank_cost_cents ?? (same ? before.bank_cost_cents : null) };
@@ -337,13 +343,15 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     .sort((a, b) => urgent(b) - urgent(a) || (known.get(a)?.movements_synced_at ?? "").localeCompare(known.get(b)?.movements_synced_at ?? ""))
     .slice(0, maxReads);
   const movements = new Map<string, MappedMovement[]>();
-  const gaps = new Set<string>();
+  /** Operations with units that this read can't save, by investment. */
+  const unsaved = new Map<string, string[]>();
   const read: string[] = [];
   await Promise.all(queue.map(async (id) => {
     try {
       const transactions = await pluggy.investmentTransactions(id);
       movements.set(id, transactions.map(mapMovement).filter((movement) => movement !== null));
-      if (transactions.some(leavesGap)) gaps.add(id);
+      const holes = transactions.filter(leavesGap).map((transaction) => transaction.id);
+      if (holes.length) unsaved.set(id, holes);
       read.push(id);
     } catch (failure) {
       if (failure instanceof PluggyError && failure.status >= 400 && failure.status < 500 && failure.status !== 401 && failure.status !== 429) {
@@ -372,6 +380,16 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     fail(valuations.error);
     saved.push(...((withdrawals.data ?? []) as Saved[]).map((row) => ({ ...row, amount_cents: Number(row.amount_cents) })));
     history.push(...(valuations.data ?? []) as typeof history);
+  }
+  // A bad reread of an operation an earlier sync saved in full is not a hole.
+  const gaps = new Set<string>();
+  if (unsaved.size) {
+    const stored = await db.from("investment_movements").select("external_id, quantity")
+      .eq("user_id", userId).in("external_id", [...unsaved.values()].flat().filter(Boolean));
+    fail(stored.error);
+    const complete = new Set(((stored.data ?? []) as { external_id: string; quantity: number | string | null }[])
+      .filter(({ quantity }) => Number(quantity) > 0).map(({ external_id }) => external_id));
+    for (const [id, holes] of unsaved) if (holes.some((hole) => !complete.has(hole))) gaps.add(id);
   }
   const isRedeemed = (row: Existing) => {
     const all = [...saved.filter((movement) => movement.investment_id === row.id), ...(movements.get(row.external_id) ?? [])];

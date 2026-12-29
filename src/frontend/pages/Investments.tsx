@@ -52,7 +52,9 @@ export default function Investments({ data, setModal, commands, onConnections }:
   const activityFrom = from || "1900-01-01";
   const activityKey = activityFrom + ":" + today;
   const movements = activity?.key === activityKey ? activity.rows : [];
-  const yielded = useMemo(() => history && periodGain(history.valuations, history.flows, from), [history, from]);
+  const measured = useMemo(() => history && periodGain(history.valuations, history.flows, from), [history, from]);
+  // "unsure": the balances moved in a way that can't be explained, so no result is shown at all.
+  const yielded = measured === "unsure" ? null : measured;
   const upcomingMaturities = data.investments.filter(({ maturesOn, value }) => value > 0 && maturesOn && maturesOn >= today && maturesOn <= addDays(today, 30))
     .sort((left, right) => left.maturesOn!.localeCompare(right.maturesOn!));
   useEffect(() => {
@@ -143,7 +145,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
               de rendimento
             </p>
           ) : (
-            contributed !== null && contributed > 0 && (
+            measured !== "unsure" && contributed !== null && contributed > 0 && (
               <p className={data.invested >= contributed ? "income" : "expense-change"}>
                 {money(data.invested - contributed)} sobre o valor aplicado
               </p>

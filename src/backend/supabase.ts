@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { encodeAvatar } from "./avatar";
-import { registerBank, syncBanks, type OnBankSync, type TrackedBankConnections } from "./bankSync";
+import { oneAtATime, registerBank, syncBanks, type TrackedBankConnections } from "./bankSync";
 import { prepareReceipt } from "./receiptFile";
 import { filterText, normalizeTags, tagTotals } from "../search";
 import { addDays, currentMonth, shiftMonth, todayInSaoPaulo } from "../date";
@@ -167,6 +167,12 @@ export function createSupabaseService(
   };
   const syncConnection = (itemId: string) =>
     api<{ inserted: number; warning?: string; partial?: boolean }>(`items/${encodeURIComponent(itemId)}/sync`);
+  /**
+   * One request per connection (a single Worker invocation can't import several banks at once),
+   * all of them side by side. Kept here, not on the screen, which can be left while it goes.
+   */
+  const syncAll = oneAtATime(async (onProgress) => syncBanks(await bankConnections.list(), syncConnection, onProgress));
+  let syncOwner: string | undefined;
   const bankConnections: TrackedBankConnections = {
     app: () => api("app", "GET"),
     saveApp: (clientId, clientSecret) => api<{ own: PluggyApp }>("app", "PUT", { clientId, clientSecret }).then((r) => r.own),
@@ -189,15 +195,8 @@ export function createSupabaseService(
       // Saved as Pluggy writes it, in lowercase; the pasted id may not be.
       () => syncConnection(itemId.toLowerCase()),
     ),
-    /**
-     * One request per connection (a single Worker invocation can't import several banks at once),
-     * all of them side by side.
-     */
-    sync: async (onProgress?: OnBankSync) => syncBanks(
-      await bankConnections.list(),
-      syncConnection,
-      onProgress,
-    ),
+    sync: syncAll.start,
+    running: syncAll.running,
     remove: (itemId) => api<void>(`items/${encodeURIComponent(itemId)}`, "DELETE"),
   };
   const rpc = async (name: string, args: Record<string, unknown>) => {
@@ -390,6 +389,10 @@ export function createSupabaseService(
       const { data } = db.auth.onAuthStateChange((event, s) => {
         if (event === "PASSWORD_RECOVERY") sessionStorage.setItem(passwordSetupKey, "recovery");
         if (event === "SIGNED_OUT") sessionStorage.removeItem(passwordSetupKey);
+        if (s?.user.id !== syncOwner) {
+          syncOwner = s?.user.id;
+          syncAll.reset();
+        }
         listener(s?.user.email ? { id: s.user.id, email: s.user.email } : null);
       });
       return () => data.subscription.unsubscribe();

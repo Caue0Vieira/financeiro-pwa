@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LazyMotion, MotionConfig } from "motion/react";
-import type { Action, Invoice, Recurrence, SubscriptionStatus } from "../contracts";
+import type { Action, Invoice, Recurrence, SameBill, SubscriptionStatus } from "../contracts";
 import { paidQueue, withAnswered, type Answered } from "./paidConfirm";
 import type { PanelDashboard as DashboardData } from "../backend/panel";
 import { useMatchActions, undoMs } from "./useMatchActions";
@@ -306,6 +306,10 @@ export default function FinanceApp({
     rule.detected!.key, "ignored", `${rule.description} não é mais contada como ${detectedKind(rule)}.`,
     () => restoreDetected(rule.detected!.key, rule.description),
   );
+  const separateDetected = (pair: SameBill) => void decideDetected(
+    `separada:${pair.key}`, "confirmed", `${pair.name} passou a ser contada à parte de ${pair.ruleName}.`,
+    () => void undoDetected.current(`separada:${pair.key}`, null, `${pair.name} e ${pair.ruleName} voltaram a contar uma vez.`),
+  );
   const cancelDetected = (rule: Recurrence) => void decideDetected(
     rule.detected!.key, "cancelled", `${rule.description} marcada como cancelada. Se cobrar de novo, o aviso aparece em Assinaturas.`,
     () => void undoDetected.current(rule.detected!.key, "confirmed", `${rule.description} voltou a ser contada.`),
@@ -425,6 +429,7 @@ export default function FinanceApp({
       <Planning
         key={planningTab}
         initialTab={planningTab}
+        onRetry={commands.refresh}
         placeholder={monthPending}
         summaries={commands.summaries}
         analyticsTop={(
@@ -515,14 +520,14 @@ export default function FinanceApp({
       />
     ),
     "commitment-detail": (
-      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} refresh={commands.refresh} confirmPaid={paid.confirm} onRestore={restoreDetected} />
+      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} refresh={commands.refresh} confirmPaid={paid.confirm} onRestore={restoreDetected} onSeparate={separateDetected} />
     ),
     investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} onChanged={commands.refresh} />,
     networth: <NetWorth data={data} navigate={navigate} />,
     goals: <Goals data={data} openEditor={openEditor} />,
     subscriptions: (
       <Subscriptions detector={commands.subscriptions} loadRules={commands.expenseRecurrences} rulesVersion={data.recurrences}
-        counted={data.countedSubscriptions} onEditRule={(item) => openEditor({ type: "recurrence", item })}
+        counted={data.countedSubscriptions} together={data.together} onEditRule={(item) => openEditor({ type: "recurrence", item })}
         showNotice={showNotice} onChanged={commands.refresh} />
     ),
     assistant: <Assistant data={data} commands={commands} showNotice={showNotice} />,

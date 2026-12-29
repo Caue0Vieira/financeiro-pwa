@@ -37,6 +37,7 @@ export default function Planning({
   monthControl,
   analyze,
   openEditor,
+  onRetry,
   onViewTransactions,
   initialTab = "budget",
   summaries,
@@ -52,6 +53,7 @@ export default function Planning({
   monthControl: ReactNode;
   analyze: FinanceService["analysis"];
   openEditor: OpenEditor;
+  onRetry: () => Promise<void>;
   onViewTransactions: () => void;
 }) {
   const id = useId();
@@ -292,7 +294,7 @@ export default function Planning({
                 inert={selected !== tab}
               >
                 {placeholder ? null : tab === "budget" ? (
-                  <Budget data={data} openEditor={openEditor} />
+                  <Budget data={data} openEditor={openEditor} onRetry={onRetry} />
                 ) : openedAnalytics && (
                   <>
                     {analyticsTop}

@@ -4,9 +4,9 @@
  * "it is not one" (table subscription_decisions). The rule throughout: a weak pattern is left out,
  * and in doubt whether it is the same as a typed bill, it is (never counted twice).
  */
-import type { DetectedSubscription, Entry, Recurrence, SubscriptionStatus } from './contracts.ts';
+import type { DetectedSubscription, Entry, Recurrence, SameBill, SubscriptionStatus } from './contracts.ts';
 import { addDays, dateInMonth, shiftMonth } from './date.ts';
-import { billClass } from './household.ts';
+import { billClass, isBillNotSubscription, isTransfer } from './household.ts';
 import { chargeInvoiceMonth, type CardDays } from './recurring.ts';
 import { detectSubscriptions, merchantKey } from './subscriptions.ts';
 import { descriptionKey } from './worker/categorize.ts';
@@ -18,9 +18,11 @@ export type PastEntry = Pick<Entry, 'date' | 'description' | 'amount' | 'kind' |
 type Charge = { date: string; amount: number };
 
 export interface Series {
-  /** What "it is not one" is remembered by. */
+  /** What "it is not one" is remembered by; one of two parts of a payee has its own. */
   key: string;
-  /** Unique in the list (one payer can pay twice a month). */
+  /** The payee, shared by its parts. */
+  payee: string;
+  /** Unique in the list (one payee can have two series). */
   id: string;
   name: string;
   kind: 'income' | 'expense';
@@ -138,7 +140,10 @@ function seriesOf(charges: Charge[], traits: Traits) {
   }
   if (members.length < 3) return null;
   const day = typicalDay(members);
-  if (members.filter((charge) => dayGap(dayOfMonth(charge.date), day) <= 5).length < 0.7 * members.length) return null;
+  const near = (days: number) => members.filter((charge) => dayGap(dayOfMonth(charge.date), day) <= days).length;
+  // Paid late for some months and back on the day: one charge every month still says it is a bill.
+  const oneAMonth = members.length >= 4 && new Set(members.map((charge) => charge.date.slice(0, 7))).size === members.length;
+  if (near(5) < 0.7 * members.length && !(oneAMonth && !variable && near(12) === members.length)) return null;
   const months = byMonth(members, day);
   const sorted = [...months.keys()].sort();
   let first = sorted.length - 1;
@@ -156,27 +161,88 @@ function seriesOf(charges: Charge[], traits: Traits) {
     amount: variable ? median(recent) : members.findLast(within(0.10))!.amount,
     months: new Map(run.map((month) => [month, months.get(month)!])),
     lastDate: members[members.length - 1].date,
+    members,
   };
 }
 
+type Part = NonNullable<ReturnType<typeof seriesOf>> & { tag: string };
+
+/** Charges of clearly different values (two bills at the same company). */
+function byValue(charges: Charge[]) {
+  const sorted = [...charges].sort((a, b) => a.amount - b.amount);
+  const groups: Charge[][] = [];
+  for (const charge of sorted) {
+    const group = groups[groups.length - 1];
+    if (group && charge.amount <= 1.15 * group[group.length - 1].amount) group.push(charge);
+    else groups.push([charge]);
+  }
+  return groups.map((group) => group.sort((a, b) => a.date.localeCompare(b.date)));
+}
+
+/** One payee can be two bills: two fixed days (salary advance and the rest) or two values side by side. */
+function partsOf(charges: Charge[], traits: Traits): Part[] {
+  const first = typicalDay(charges);
+  const near = charges.filter((charge) => dayGap(dayOfMonth(charge.date), first) <= 5);
+  const rest = charges.filter((charge) => !near.includes(charge));
+  if (rest.length >= 3) {
+    const [one, other] = [near, rest].map((group) => seriesOf(group, traits));
+    if (one && other) return [one, other].map((part) => ({ ...part, tag: `d${part.day}` }));
+  }
+  const whole = seriesOf(charges, traits);
+  if (whole) return [{ ...whole, tag: '' }];
+  const apart = byValue(charges).map((group) => seriesOf(group, traits)).filter((part) => part !== null);
+  // Both running in the same months, or it is one bill that changed price.
+  const together = apart.filter((part) => apart.some((other) => other !== part
+    && [...part.months.keys()].filter((month) => other.months.has(month)).length >= 2));
+  return together.map((part) => ({ ...part, tag: `v${part.amount}` }));
+}
+
+/**
+ * A charge of the same payee that the pattern left out (new price, a heavy month) still pays the
+ * month it falls in: the bill is never expected again on top of what was paid.
+ */
+function payWithOthers(parts: Part[], charges: Charge[], most: number) {
+  const used = new Set(parts.flatMap((part) => part.members));
+  for (const charge of charges.filter((item) => !used.has(item))) {
+    const open = parts.map((part) => ({ part, month: payingMonth(charge.date, part.day) }))
+      .filter(({ part, month }) => !part.months.has(month) && month > [...part.months.keys()].sort()[0]
+        && days(dateInMonth(month, part.day), charge.date) <= 20
+        && charge.amount >= 0.5 * part.amount && charge.amount <= most * part.amount)
+      .sort((a, b) => dayGap(dayOfMonth(charge.date), a.part.day) - dayGap(dayOfMonth(charge.date), b.part.day));
+    if (!open.length) continue;
+    const { part, month } = open[0];
+    part.months.set(month, charge);
+    if (charge.date > part.lastDate) part.lastDate = charge.date;
+  }
+  for (const part of parts) {
+    if (part.variable) continue;
+    const [before, latest] = [...part.months.keys()].sort().slice(-2).map((month) => part.months.get(month)!.amount);
+    // Twice in a row is the new price.
+    if (latest !== undefined && Math.abs(latest - before) <= 0.03 * before) part.amount = latest;
+  }
+}
+
 /** Money that left one of the user's accounts and arrived in another. */
-function ownTransfers(history: PastEntry[]) {
+function ownTransfers(history: PastEntry[], text: (description: string) => string) {
   const moved = /\b(pix|ted|doc|transferencia)\b/;
-  const byAmount = new Map<number, PastEntry[]>();
+  const arrivals = new Map<string, PastEntry[]>();
   for (const entry of history) {
-    if (!entry.accountId) continue;
-    const list = byAmount.get(Math.abs(entry.amount));
+    if (!entry.accountId || entry.amount <= 0) continue;
+    const key = `${entry.amount}:${entry.date}`;
+    const list = arrivals.get(key);
     if (list) list.push(entry);
-    else byAmount.set(Math.abs(entry.amount), [entry]);
+    else arrivals.set(key, [entry]);
   }
   const own = new Set<PastEntry>();
-  for (const list of byAmount.values()) {
-    for (const out of list) {
-      if (out.amount >= 0) continue;
-      const back = list.find((entry) => entry.amount > 0 && entry.accountId !== out.accountId && !own.has(entry)
-        && Math.abs(days(out.date, entry.date)) <= 1
-        && (moved.test(descriptionKey(entry.description)) || moved.test(descriptionKey(out.description))));
-      if (back) { own.add(out); own.add(back); }
+  for (const out of history) {
+    if (!out.accountId || out.amount >= 0) continue;
+    for (const offset of [0, 1, -1]) {
+      const back = arrivals.get(`${-out.amount}:${addDays(out.date, offset)}`)?.find((entry) => entry.accountId !== out.accountId
+        && !own.has(entry) && (moved.test(text(entry.description)) || moved.test(text(out.description))));
+      if (!back) continue;
+      own.add(out);
+      own.add(back);
+      break;
     }
   }
   return own;
@@ -184,51 +250,121 @@ function ownTransfers(history: PastEntry[]) {
 
 /** Words that say which bill it is, not how it was paid. */
 const generic = new Set([...noise, 'assinatura', 'mensalidade', 'plano', 'servicos', 'servico', 'brasil', 'mensal', 'cartao',
-  'deposito', 'lancamento', 'compras', 'fatura', 'parcela']);
+  'deposito', 'lancamento', 'compras', 'fatura', 'parcela', 'casa', 'apartamento']);
 const words = (text: string) => descriptionKey(text).split(' ').filter((word) => word.length >= 4 && !generic.has(word));
+const vague = new Set(['', 'transferencias', 'sem categoria', 'outros', 'receitas']);
 
 type Known = Pick<Recurrence, 'description' | 'amount' | 'kind' | 'category' | 'day'>;
+type Found = { name: string; kind: Known['kind']; amount: number; day: number; category: string };
 
-/** Whether a typed bill (or planned entry) and a detected one are the same. In doubt, they are. */
-export function sameBill(typed: Known, found: { name: string; kind: Known['kind']; amount: number; day: number; category: string }) {
-  if (typed.kind !== found.kind) return false;
+const sharesWord = (typed: Known, found: Found) => {
   const mine = words(typed.description);
-  if (words(found.name).some((word) => mine.includes(word))) return true;
-  const classOf = billClass(typed.description);
-  const off = Math.abs(Math.abs(typed.amount) - found.amount) / Math.max(1, Math.abs(typed.amount));
+  return words(found.name).some((word) => mine.includes(word));
+};
+const offBy = (typed: Known, found: Found) => Math.abs(Math.abs(typed.amount) - found.amount) / Math.max(1, Math.abs(typed.amount));
+
+/**
+ * Whether a typed bill and one found at the bank are the same. 'same': the names say so. 'maybe':
+ * the names don't tell, and value and day agree (counted once, and said on the screen). Names that
+ * say different kinds of bill are never the same.
+ */
+export function sameBill(typed: Known, found: Found): 'same' | 'maybe' | null {
+  if (typed.kind !== found.kind) return null;
+  const mine = billClass(typed.description);
+  const theirs = billClass(found.name);
+  if (mine && theirs && mine !== theirs) return null;
+  if (sharesWord(typed, found)) return 'same';
+  // The same kind of bill, unless the values are worlds apart (a second job, a second plan).
+  const ratio = found.amount / Math.max(1, Math.abs(typed.amount));
+  if (mine && mine === theirs) return ratio >= 0.4 && ratio <= 2.5 ? 'same' : null;
+  const off = offBy(typed, found);
   const apart = dayGap(typed.day, found.day);
-  // Salary comes under the employer's name; the others say what they are on both sides.
-  if (classOf === 'salario') return billClass(found.name) === 'salario' || (off <= 0.3 && apart <= 5);
-  if (classOf && classOf === billClass(found.name)) return true;
-  if (off <= 0.03 && apart <= 7) return true;
-  const category = descriptionKey(typed.category);
-  return category === descriptionKey(found.category) && !['transferencias', 'sem categoria', 'outros', 'receitas'].includes(category)
-    && off <= 0.15 && apart <= 5;
+  // Salary comes under the employer's name.
+  if (mine === 'salario') return off <= 0.3 && apart <= 5 ? 'maybe' : null;
+  // The bank says which bill it is and the typed one says nothing: only nearly the same value and day.
+  if (!mine && theirs) return off <= 0.03 && apart <= 3 ? 'maybe' : null;
+  return off <= 0.1 && apart <= 7 ? 'maybe' : null;
+}
+
+/** Each typed bill takes at most one of the found ones (the closest); a salary takes all its parts. */
+function matchTyped(rules: Recurrence[], series: Series[], decisions: Map<string, SubscriptionStatus>) {
+  const pairs = series.filter((item) => decisions.get(`separada:${item.key}`) !== 'confirmed')
+    .flatMap((item) => rules.flatMap((rule) => {
+      const level = sameBill(rule, item);
+      if (!level) return [];
+      const rank = level === 'maybe' ? 2 : sharesWord(rule, item) ? 0 : 1;
+      return [{ item, rule, level, rank }];
+    }))
+    .sort((a, b) => a.rank - b.rank || offBy(a.rule, a.item) - offBy(b.rule, b.item) || dayGap(a.rule.day, a.item.day) - dayGap(b.rule.day, b.item.day));
+  const matched = new Map<string, { rule: Recurrence; level: 'same' | 'maybe' }>();
+  const used = new Set<string>();
+  for (const { item, rule, level } of pairs) {
+    if (matched.has(item.id) || used.has(rule.id)) continue;
+    matched.set(item.id, { rule, level });
+    used.add(rule.id);
+    if (item.category !== 'Salário') continue;
+    for (const part of series) if (part.payee === item.payee && !matched.has(part.id)) matched.set(part.id, { rule, level });
+  }
+  return matched;
+}
+
+/** The decision that leaves this one out: the whole payee, or this part of it. */
+function ignoredBy(item: Series, decisions: Map<string, SubscriptionStatus>) {
+  if (decisions.get(item.payee) === 'ignored') return item.payee;
+  for (const [key, status] of decisions) {
+    if (status !== 'ignored' || !key.startsWith(`${item.payee}#`)) continue;
+    const value = Number(key.slice(item.payee.length + 2));
+    if (key[item.payee.length + 1] === 'd' ? dayGap(value, item.day) <= 5 : Math.abs(item.amount - value) <= 0.15 * value) return key;
+  }
+  return undefined;
 }
 
 /** The newest day the bank sent anything on each account or card: a silent bank stops nothing. */
 function lastSeen(history: PastEntry[]) {
   const seen = new Map<string, string>();
   for (const entry of history) {
+    // Only what the bank brought: an entry typed today says nothing about the bank.
+    if (!fromBank.has(entry.source)) continue;
     const source = entry.accountId ?? entry.cardId ?? '';
     if ((seen.get(source) ?? '') < entry.date) seen.set(source, entry.date);
   }
   return seen;
 }
 
-function fixedSeries(history: PastEntry[], taken: ReadonlySet<string>, today: string): Series[] {
-  const own = ownTransfers(history);
+/** The same description is read many times: normalise each one once. */
+function reader(read: (description: string) => string) {
+  const known = new Map<string, string>();
+  return (description: string) => {
+    let value = known.get(description);
+    if (value === undefined) known.set(description, value = read(description));
+    return value;
+  };
+}
+
+function fixedSeries(
+  history: PastEntry[],
+  /** Merchant keys of the subscriptions, and payees ("out:name") of the typed bills. */
+  taken: { merchants: ReadonlySet<string>; payees: ReadonlySet<string> },
+  today: string,
+): Series[] {
+  const text = reader(descriptionKey);
+  const payeeOf = reader(billKey);
+  const merchantOf = reader(merchantKey);
+  const own = ownTransfers(history, text);
   const seen = lastSeen(history);
   const payees = new Map<string, PastEntry[]>();
   for (const entry of history) {
     if (!fromBank.has(entry.source) || own.has(entry) || (entry.installmentCount ?? 1) > 1) continue;
     const kind = entry.amount < 0 ? 'out' : 'in';
     if (!(kind === 'out' ? entry.kind === 'expense' || entry.kind === 'uncategorized' : entry.kind === 'income' || entry.kind === 'uncategorized')) continue;
-    const category = descriptionKey(entry.category);
-    if (neverCategory.has(category) || neverBill.test(descriptionKey(entry.description))) continue;
+    const category = text(entry.category);
+    // A bill the bank put under "Assinaturas" is still a bill: it must be listed somewhere.
+    if (neverCategory.has(category) && !(category === 'assinaturas' && isBillNotSubscription(entry.description))) continue;
+    if (neverBill.test(text(entry.description))) continue;
     if (shopping.has(category) && !billClass(entry.description)) continue;
-    const payee = billKey(entry.description);
-    if (payee.length < 3 || taken.has(merchantKey(entry.description))) continue;
+    const payee = payeeOf(entry.description);
+    if (payee.length < 3 || taken.payees.has(`${kind}:${payee}`)) continue;
+    if (!isTransfer(entry.description) && taken.merchants.has(merchantOf(entry.description))) continue;
     const key = `fixa:${kind}:${payee}`;
     const list = payees.get(key);
     if (list) list.push(entry);
@@ -236,41 +372,37 @@ function fixedSeries(history: PastEntry[], taken: ReadonlySet<string>, today: st
   }
 
   const found: Series[] = [];
-  for (const [key, all] of payees) {
+  for (const [payee, all] of payees) {
     all.sort((a, b) => a.date.localeCompare(b.date));
     const latest = all[all.length - 1];
     const entries = all.filter((entry) => entry.date >= addDays(latest.date, -200));
     // Bought from often: a store, not a bill.
     if (entries.length > 2 * new Set(entries.map((entry) => entry.date.slice(0, 7))).size + 1) continue;
-    const salary = latest.amount > 0 && (billClass(latest.description) === 'salario' || descriptionKey(latest.category) === 'salario');
+    const category = text(latest.category);
+    const salary = latest.amount > 0 && (billClass(latest.description) === 'salario' || category === 'salario');
     const kindOfBill = billClass(latest.description);
-    const household = latest.amount < 0 && (Boolean(kindOfBill && kindOfBill !== 'salario') || descriptionKey(latest.category) === 'moradia');
-    const person = !salary && !household
-      && (/^(pix|ted|doc|transferencia)\b/.test(descriptionKey(latest.description)) || descriptionKey(latest.category) === 'transferencias');
-    const traits = { household, salary, person };
+    const household = latest.amount < 0 && (Boolean(kindOfBill && kindOfBill !== 'salario') || category === 'moradia');
+    const person = !salary && !household && (isTransfer(latest.description) || category === 'transferencias');
     const charges = entries.map((entry) => ({ date: entry.date, amount: Math.abs(entry.amount) }));
+    const parts = partsOf(charges, { household, salary, person });
+    // A bill can come much dearer; an extra Pix to a person or a bonus is not this month's payment.
+    payWithOthers(parts, charges, person || latest.amount > 0 ? 1.6 : 3);
 
-    // Two fixed days a month (salary advance and the rest) are two series.
-    const first = typicalDay(charges);
-    const near = charges.filter((charge) => dayGap(dayOfMonth(charge.date), first) <= 5);
-    const rest = charges.filter((charge) => !near.includes(charge));
-    const split = rest.length >= 3 && [near, rest].map((part) => seriesOf(part, traits));
-    const series = split && split.every(Boolean) ? split : [seriesOf(charges, traits)];
-
-    series.forEach((item, index) => {
-      if (!item) return;
+    parts.forEach((item) => {
       const source = latest.accountId ?? latest.cardId ?? '';
       const newest = addDays(seen.get(source) ?? today, 3);
       const asOf = newest < today ? newest : today;
       const next = shiftMonth([...item.months.keys()].sort().at(-1)!, 1);
       // Stopped: the next one is well overdue (or nothing for a long time, whatever the bank did).
       if (asOf > addDays(dateInMonth(next, item.day), 20) || days(item.lastDate, today) > 100) return;
+      const key = item.tag ? `${payee}#${item.tag}` : payee;
       found.push({
         key,
-        id: index ? `${key}#${index + 1}` : key,
+        payee,
+        id: key,
         name: billName(latest.description),
         kind: latest.amount < 0 ? 'expense' : 'income',
-        category: salary ? 'Salário' : household && ['transferencias', 'sem categoria'].includes(descriptionKey(latest.category))
+        category: salary ? 'Salário' : household && ['transferencias', 'sem categoria', 'assinaturas'].includes(category)
           ? 'Moradia' : latest.category,
         cadence: 'monthly',
         day: item.day,
@@ -285,17 +417,18 @@ function fixedSeries(history: PastEntry[], taken: ReadonlySet<string>, today: st
 }
 
 /** The detector's subscriptions (yearly plans in installments stay with the installments). */
-function subscriptionSeries(history: PastEntry[], list: DetectedSubscription[]): Series[] {
+function subscriptionSeries(byMerchant: Map<string, PastEntry[]>, list: DetectedSubscription[]): Series[] {
   return list.filter((item) => !item.installments && item.status !== 'cancelled').map((item) => {
-    const charges = history
-      .filter((entry) => entry.kind === 'expense' && entry.amount < 0 && merchantKey(entry.description) === item.key
-        && Math.abs(-entry.amount - item.amount) <= 0.25 * item.amount)
+    const mine = byMerchant.get(item.key) ?? [];
+    const charges = mine
+      .filter((entry) => Math.abs(-entry.amount - item.amount) <= 0.25 * item.amount)
       .map((entry) => ({ date: entry.date, amount: -entry.amount }))
       .sort((a, b) => a.date.localeCompare(b.date));
     const day = dayOfMonth(item.lastDate);
-    const latest = history.filter((entry) => merchantKey(entry.description) === item.key && entry.date === item.lastDate)[0];
+    const latest = mine.find((entry) => entry.date === item.lastDate);
     return {
       key: item.key,
+      payee: item.key,
       id: item.key,
       name: item.name,
       kind: 'expense' as const,
@@ -316,23 +449,75 @@ export function detectSeries(history: PastEntry[], decisions: Map<string, Subscr
   const mine = history.filter((entry) => entry.date <= today);
   // Entries recognised as a typed bill belong to it, ended or not: ending one must not bring it back.
   const free = mine.filter((entry) => !entry.recurrenceId);
-  const typed = new Set(mine.filter((entry) => entry.recurrenceId && running.has(entry.recurrenceId))
-    .map((entry) => merchantKey(entry.description)).filter(Boolean));
+  const linked = mine.filter((entry) => entry.recurrenceId && running.has(entry.recurrenceId));
+  // A Pix starts with the same words for everyone: it is only the typed bill's by the whole payee.
+  const typed = new Set(linked.filter((entry) => !isTransfer(entry.description)).map((entry) => merchantKey(entry.description)).filter(Boolean));
+  const payees = new Set(linked.map((entry) => `${entry.amount < 0 ? 'out' : 'in'}:${billKey(entry.description)}`));
 
+  const merchantOf = reader(merchantKey);
   const groups = new Map<string, [string, number][]>();
+  const byMerchant = new Map<string, PastEntry[]>();
+  const inCategory = new Set<string>();
   for (const entry of free) {
-    if (entry.kind !== 'expense' || entry.amount >= 0 || (entry.installmentCount ?? 1) > 1) continue;
+    if (entry.kind !== 'expense' || entry.amount >= 0) continue;
+    const merchant = merchantOf(entry.description);
+    const same = byMerchant.get(merchant);
+    if (same) same.push(entry);
+    else byMerchant.set(merchant, [entry]);
+    if (descriptionKey(entry.category) === 'assinaturas') inCategory.add(merchant);
+    if ((entry.installmentCount ?? 1) > 1) continue;
     const list = groups.get(entry.description);
     if (list) list.push([entry.date, -entry.amount]);
     else groups.set(entry.description, [[entry.date, -entry.amount]]);
   }
-  const subscriptions = detectSubscriptions([...groups].map(([description, charges]) => ({ description, charges })), decisions, today);
+  const subscriptions = detectSubscriptions([...groups].map(([description, charges]) => ({ description, charges })), decisions, today)
+    // Outside "Assinaturas", two equal purchases are not one yet: it takes a third.
+    .filter((item) => item.status !== 'suggested' || item.cadence === 'yearly' || item.charges >= 3 || inCategory.has(item.key));
   // Whatever the user said about a subscription, it is not offered again as a fixed bill.
-  const taken = new Set([...subscriptions.map((item) => item.key), ...typed]);
+  const merchants = new Set([...subscriptions.map((item) => item.key), ...typed]);
   return [
-    ...subscriptionSeries(free, subscriptions.filter((item) => item.status !== 'ignored' && !typed.has(item.key))),
-    ...fixedSeries(free, taken, today),
+    ...subscriptionSeries(byMerchant, subscriptions.filter((item) => item.status !== 'ignored' && !typed.has(item.key))),
+    ...fixedSeries(free, { merchants, payees }, today),
   ];
+}
+
+/**
+ * What the bank already shows of each typed bill, month by month. Half of the value or more is the
+ * bill (it came cheaper or dearer). A salary in parts leaves the rest to come.
+ */
+function stillToCome(matched: ReturnType<typeof matchTyped>, series: Series[], expected: Map<string, number>) {
+  const paid = new Map<string, { rule: Recurrence; sum: number; parts: number }>();
+  const parts = new Map<string, number>();
+  for (const item of series) {
+    const rule = matched.get(item.id)?.rule;
+    if (!rule) continue;
+    parts.set(rule.id, (parts.get(rule.id) ?? 0) + 1);
+    for (const [month, charge] of item.months) {
+      const key = `${rule.id}:${month}`;
+      const known = paid.get(key);
+      paid.set(key, { rule, sum: (known?.sum ?? 0) + charge.amount, parts: (known?.parts ?? 0) + 1 });
+    }
+  }
+  for (const [key, { rule, sum }] of paid) {
+    const whole = Math.abs(rule.amount);
+    if (sum >= 0.85 * whole) expected.set(key, 0);
+    else if ((parts.get(rule.id) ?? 0) > 1) expected.set(key, whole - sum);
+    else if (sum >= 0.5 * whole) expected.set(key, 0);
+  }
+}
+
+/**
+ * The typed bills' planned charges, without what the bank already shows (never paid and to pay).
+ * `asked`: "rule:month" with a bank match of its own, which keeps its way of being answered.
+ */
+export function withoutPaid(entries: Entry[], expected: Map<string, number>, asked: ReadonlySet<string> = new Set()) {
+  return entries.flatMap((entry) => {
+    if (entry.status !== 'planned' || entry.source !== 'recurrence' || !entry.recurrenceId) return [entry];
+    const key = `${entry.recurrenceId}:${entry.date.slice(0, 7)}`;
+    const left = expected.get(key);
+    if (left === undefined || asked.has(key)) return [entry];
+    return left ? [{ ...entry, amount: Math.sign(entry.amount) * left }] : [];
+  });
 }
 
 export interface DetectedMonth {
@@ -341,8 +526,12 @@ export interface DetectedMonth {
   planned: Entry[];
   /** Found, but the user said it is not one. */
   dismissed: { key: string; name: string; income: boolean }[];
-  /** Merchant keys of the subscription series, whatever the month. */
+  /** Merchant keys of the subscription series the bills count, whatever the month. */
   subscriptions: string[];
+  /** Counted once with a typed bill although the names don't tell (said on the screen). */
+  together: SameBill[];
+  /** "rule:month" → what is still to come of a typed bill the bank already shows (0: all of it came). */
+  expected: Map<string, number>;
 }
 
 /**
@@ -361,27 +550,42 @@ export function detectedInMonth({ series, decisions, rules, monthEntries, month,
 }): DetectedMonth {
   const period = month.slice(0, 7);
   const current = today.slice(0, 7);
-  const result: DetectedMonth = {
-    recurrences: [], planned: [], dismissed: [],
-    subscriptions: series.filter((item) => !item.key.startsWith('fixa:')).map((item) => item.key),
-  };
+  const result: DetectedMonth = { recurrences: [], planned: [], dismissed: [], subscriptions: [], together: [], expected: new Map() };
   const typed = monthEntries.filter((entry) => !entry.recurrenceId && (entry.source === 'manual' || entry.source === 'installment')
     && (entry.kind === 'expense' || entry.kind === 'income'));
-  for (const item of series) {
-    if (decisions.get(item.key) === 'ignored') {
-      if (!result.dismissed.some(({ key }) => key === item.key)) {
-        result.dismissed.push({ key: item.key, name: item.name, income: item.kind === 'income' });
-      }
-      continue;
+  const kept = series.filter((item) => {
+    const key = ignoredBy(item, decisions);
+    if (key && !result.dismissed.some((other) => other.key === key)) {
+      result.dismissed.push({ key, name: item.name, income: item.kind === 'income' });
     }
-    if (rules.some((rule) => (!rule.endMonth || rule.endMonth >= period) && sameBill(rule, item))) continue;
+    return !key;
+  });
+  const matched = matchTyped(rules.filter((rule) => !rule.endMonth || rule.endMonth >= period), kept, decisions);
+  stillToCome(matched, kept, result.expected);
+  for (const item of kept) {
     const paid = item.months.get(period);
     const months = [...item.months.keys()].sort();
     const comes = !paid && period >= current && period > months[months.length - 1]
       && (item.cadence === 'monthly' || item.renews === period);
+    const match = matched.get(item.id);
+    if (match) {
+      const { rule, level } = match;
+      if (level === 'maybe' && (paid || comes)) {
+        result.together.push({
+          key: item.key, name: item.name, amount: paid?.amount ?? item.amount, ruleId: rule.id, ruleName: rule.description,
+          income: item.kind === 'income', subscription: item.category === 'Assinaturas',
+        });
+      }
+      continue;
+    }
+    if (!item.key.startsWith('fixa:')) result.subscriptions.push(item.key);
     if (!paid && !comes) continue;
-    if (comes && typed.some((entry) => sameBill(
-      { description: entry.description, amount: entry.amount, kind: entry.kind as Recurrence['kind'], category: entry.category, day: dayOfMonth(entry.date) }, item))) continue;
+    // A typed entry covers it when the names say so, or it is the very same value, day and category.
+    if (comes && typed.some((entry) => {
+      const known = { description: entry.description, amount: entry.amount, kind: entry.kind as Recurrence['kind'], category: entry.category, day: dayOfMonth(entry.date) };
+      return sameBill(known, item) === 'same' || (known.kind === item.kind && offBy(known, item) <= 0.005 && dayGap(known.day, item.day) <= 3
+        && !vague.has(descriptionKey(entry.category)) && descriptionKey(entry.category) === descriptionKey(item.category));
+    })) continue;
 
     const id = `detected:${item.id}`;
     const sign = item.kind === 'expense' ? -1 : 1;

@@ -111,6 +111,7 @@ export function detectSubscriptions(
       lastDate: last.date,
       nextDate: dateInMonth(shiftMonth(last.date.slice(0, 7), months), Number(last.date.slice(8, 10))),
       charges: series.length,
+      recent: series.slice(-3).reverse(),
       // New: it started charging in the last two months and the user hasn't decided yet.
       isNew: !decision && charges[0].date >= addDays(today, -62),
       status: decision ?? 'suggested',

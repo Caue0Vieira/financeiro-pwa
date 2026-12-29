@@ -725,6 +725,9 @@
 .commitment-dismissed li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .commitment-dismissed li + li { border-top: 1px solid var(--line); }
 .commitment-dismissed li > span { min-width: 0; overflow-wrap: anywhere; }
+.commitment-dismissed p, .commitment-dismissed li > span { font-size: .8rem; }
+.commitment-dismissed li > button { flex: 0 0 auto; }
+.commitment-dismissed p { margin: 8px 0 0; }
 .detected-amount { margin: 0; font-size: 1.35rem; font-weight: 720; }
 .detected-charges { margin: 0 0 12px; padding: 0; list-style: none; }
 .detected-charges li { display: flex; justify-content: space-between; gap: 10px; padding-block: 8px; }

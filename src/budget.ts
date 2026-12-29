@@ -1,7 +1,9 @@
 /**
  * The month's budget without typing: the month's own value; else the last one the user set; else a
  * reference from the usual spending. The reference is the median of the last complete months (up to
- * 6, at least 3), rounded to R$ 10: one month out of the ordinary doesn't move it.
+ * 6, at least 3), rounded to R$ 10: one month out of the ordinary doesn't move it. Zero saved is a
+ * value too (no limit). A month already gone never takes a value set for another one: editing an old
+ * month doesn't change those that went by.
  */
 import type { BudgetSource, Entry } from './contracts.ts';
 import { median } from './detected.ts';
@@ -31,15 +33,21 @@ export function typicalSpending(history: Pick<Entry, 'date' | 'amount' | 'kind'>
 
 export function monthBudget({ month, own, lastSet, history, today }: {
   month: string;
-  /** Saved for this month (0 or absent: none). */
-  own: number;
-  /** The newest value saved for an earlier month. */
+  /** Saved for this month; absent when nothing was. */
+  own?: number;
+  /** The newest value saved for an earlier month (zero included). */
   lastSet?: { month: string; amount: number } | null;
   history: Pick<Entry, 'date' | 'amount' | 'kind'>[];
   today: string;
 }): { budget: number; budgetSource?: BudgetSource } {
-  if (own > 0) return { budget: own };
-  if (lastSet && lastSet.amount > 0) return { budget: lastSet.amount, budgetSource: { kind: 'carried', month: lastSet.month.slice(0, 7) } };
+  const period = month.slice(0, 7);
+  if (own !== undefined) return own > 0 ? { budget: own } : { budget: 0, budgetSource: { kind: 'removed', month: period } };
+  if (lastSet && period >= today.slice(0, 7)) {
+    const since = lastSet.month.slice(0, 7);
+    return lastSet.amount > 0
+      ? { budget: lastSet.amount, budgetSource: { kind: 'carried', month: since } }
+      : { budget: 0, budgetSource: { kind: 'removed', month: since } };
+  }
   const usual = typicalSpending(history, month, today);
   return usual ? { budget: usual.amount, budgetSource: { kind: 'estimate', months: usual.months } } : { budget: 0 };
 }

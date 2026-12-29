@@ -1,6 +1,7 @@
 /**
- * Words that tell what kind of household bill a description is. Used to keep rent, power, water and
- * the like out of the subscriptions, and to tell that a typed bill and a detected one are the same.
+ * Words that tell what kind of bill a description is. Two readings: `billClass` compares a typed
+ * bill with one found at the bank (two different classes are never the same bill), and
+ * `isBillNotSubscription` keeps what can only be a bill out of the subscriptions.
  */
 import { descriptionKey } from './worker/categorize.ts';
 
@@ -10,10 +11,14 @@ const classes: [string, RegExp][] = [
   ['luz', /\b(energia|eletric\w*|luz|enel|cemig|copel|cpfl|coelce|coelba|celpe|cosern|equatorial|neoenergia|energisa|light)\b/],
   ['agua', /\b(agua|saneamento|sabesp|cagece|caern|copasa|sanepar|embasa|compesa|cedae|saneago|corsan)\b/],
   ['gas', /\b(comgas|ultragaz|liquigas|gas natural|gas encanado)\b/],
-  ['internet', /\b(internet|banda larga|fibra|telefonia|telefone|vivo|claro|tim|brisanet|unifique|desktop)\b/],
-  ['escola', /\b(escola|colegio|faculdade|universidade|creche)\b/],
-  ['saude', /\b(plano de saude|unimed|hapvida|amil|sulamerica|odontoprev)\b/],
   ['seguro', /\bseguros?\b/],
+  ['financiamento', /\b(financiamento|financeira|consorcio|emprestimo)\b/],
+  // Carrier names (Vivo, Claro, Tim) also sell TV and streaming: they say nothing about which bill.
+  ['internet', /\b(internet|banda larga|fibra|brisanet|unifique)\b/],
+  ['telefone', /\b(telefonia|telefone|celular)\b/],
+  ['escola', /\b(escola|colegio|faculdade|universidade|creche|curso)\b/],
+  ['saude', /\b(plano de saude|unimed|hapvida|amil|sulamerica|odontoprev)\b/],
+  ['diarista', /\b(diarista|faxina|faxineira|domestica)\b/],
   ['academia', /\b(academia|smart ?fit|bluefit|bio ?ritmo|selfit)\b/],
   ['salario', /\b(salario|proventos|remuneracao|pro labore|folha|inss|aposentadoria|beneficio)\b/],
 ];
@@ -23,12 +28,15 @@ export const billClass = (description: string) => {
   return classes.find(([, match]) => match.test(text))?.[0];
 };
 
+/** Paid by Pix, transfer or boleto: the first words say how, not to whom. */
+export const isTransfer = (description: string) =>
+  /^(pix|ted|doc|transferencia|boleto|pagamento de boleto)\b/.test(descriptionKey(description));
+
 /**
- * A monthly charge that is a bill and not a subscription: household bills, and anything paid by
- * Pix, transfer or boleto. Gyms stay out: a fixed gym fee is listed with the subscriptions.
+ * Only what cannot be a subscription. Whatever could be both (a carrier, an insurance, "desktop",
+ * a gym) stays in the subscriptions, where it was listed before.
  */
-export function isBillNotSubscription(description: string) {
-  if (/^(pix|ted|doc|transferencia|boleto|pagamento de boleto)\b/.test(descriptionKey(description))) return true;
-  const kind = billClass(description);
-  return Boolean(kind) && kind !== 'academia' && kind !== 'salario';
-}
+const onlyBills = /\b(aluguel|aluguer|imobiliaria|condominio|conta de luz|conta de agua|energia eletrica|eletrica|enel|cemig|copel|cpfl|coelce|coelba|celpe|cosern|equatorial|neoenergia|energisa|saneamento|sabesp|cagece|caern|copasa|sanepar|embasa|compesa|cedae|saneago|corsan|comgas|ultragaz|liquigas|gas natural|gas encanado|internet|banda larga|fibra|brisanet|unifique|escola|colegio|faculdade|universidade|creche|plano de saude|unimed|hapvida|amil|sulamerica|odontoprev|financiamento|consorcio|emprestimo|diarista|faxina)\b/;
+
+export const isBillNotSubscription = (description: string) =>
+  isTransfer(description) || onlyBills.test(descriptionKey(description));

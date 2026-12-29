@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { Invoice } from "../../contracts";
+import type { Invoice, SameBill } from "../../contracts";
 import type { PanelDashboard as Dashboard } from "../../backend/panel";
 import { MatchQuestion, MatchSheets, OldDataNotice, PartError, type MatchSheet } from "../components/BankNumbers";
 import { failed, matchFor, paidBills, questions, shortDay, toPayNow } from "../numbers";
@@ -300,6 +300,7 @@ export function CommitmentDetail({
   refresh,
   confirmPaid,
   onRestore,
+  onSeparate,
 }: {
   view: CommitmentView;
   data: Dashboard;
@@ -313,6 +314,8 @@ export function CommitmentDetail({
   confirmPaid: ConfirmPaid;
   /** Counts again something the user had said is not a fixed bill or income. */
   onRestore: (key: string, name: string) => void;
+  /** A typed bill and a found one counted once are in fact two. */
+  onSeparate: (pair: SameBill) => void;
 }) {
   const online = useOnline();
   const [sheet, setSheet] = useState<MatchSheet | null>(null);
@@ -323,6 +326,8 @@ export function CommitmentDetail({
   const byHand = mode && view !== "oneOff" && bankConnected(data);
   const dismissed = view === "fixed" || view === "income"
     ? (data.dismissedBills ?? []).filter((item) => item.income === (view === "income")) : [];
+  const together = view === "fixed" || view === "subscriptions" || view === "income"
+    ? (data.together ?? []).filter((pair) => (pair.income ? "income" : pair.subscription ? "subscriptions" : "fixed") === view) : [];
   if (placeholder) return (
     <>
       <PageHeading title={title} />
@@ -404,6 +409,22 @@ export function CommitmentDetail({
           </section>
         )}
         <section className="panel screen-list commitment-section">{body}</section>
+        {together.length > 0 && (
+          <details className="panel commitment-dismissed">
+            <summary>Somadas uma vez só ({together.length})</summary>
+            <p className="subtle">Parecem a mesma conta pelo valor e pelo dia, então entram uma vez no total.</p>
+            <ul>
+              {together.map((pair) => (
+                <li key={pair.key}>
+                  <span>{pair.ruleName} (cadastrada) e {pair.name} (banco, {money(pair.amount)})</span>
+                  <button type="button" className="text-button" disabled={!online} onClick={() => onSeparate(pair)}>
+                    São duas contas
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
         {dismissed.length > 0 && (
           <details className="panel commitment-dismissed">
             <summary>Não contadas ({dismissed.length})</summary>
@@ -465,6 +486,7 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, o
             item={item}
             cardName={cardName(item.rule.cardId)}
             month={data.month}
+            joined={data.together?.filter((pair) => pair.ruleId === item.rule.id).map((pair) => pair.name)}
             state={state}
             proof={Boolean(sheet)}
             onOpen={() => (sheet ? matches.open(sheet) : setModal({ type: "recurrence", item: item.rule }))}
@@ -597,6 +619,7 @@ function RecurringRow({
   item,
   cardName,
   month,
+  joined,
   state,
   proof,
   onOpen,
@@ -604,6 +627,8 @@ function RecurringRow({
   item: RecurringItem;
   cardName?: string;
   month: string;
+  /** Bills found at the bank that this typed one is counted together with. */
+  joined?: string[];
   state: ReturnType<typeof billState>;
   /** The tap opens what happened, not the editor. */
   proof: boolean;
@@ -626,6 +651,7 @@ function RecurringRow({
     pending && rule.autoRecord && "lança sozinho",
     laterInvoice && `fatura de ${monthOnly(laterInvoice)}`,
     rule.endMonth && `até ${shortMonth(rule.endMonth)}`,
+    joined?.length && `somada uma vez com ${joined.join(" e ")}`,
   ].filter(Boolean).join(" · ");
   const amount = money(Math.abs(state?.kind === "paid" ? state.match.entry.amount : rule.amount));
   const said = state?.kind === "paid" ? `${income ? "Recebido" : "Paga"} sozinha em ${shortDay(state.match.entry.date)}`

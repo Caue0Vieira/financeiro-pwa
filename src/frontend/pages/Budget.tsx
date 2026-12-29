@@ -1,4 +1,5 @@
 import type { Dashboard } from "../../contracts";
+import { PartError } from "../components/BankNumbers";
 import { Spending } from "../components/charts";
 import { money, monthName } from "../format";
 import { Icon } from "../components/common";
@@ -8,18 +9,25 @@ import type { OpenEditor } from "../types";
 export default function Budget({
   data,
   openEditor,
+  onRetry,
 }: {
   data: Dashboard;
   openEditor: OpenEditor;
+  onRetry: () => Promise<void>;
 }) {
   const spent = Math.max(0, data.expenses);
   const remaining = data.budget - spent;
   const used = data.budget > 0 ? (spent / data.budget) * 100 : 0;
   const source = data.budgetSource;
   // Said when the user did not set it for this month.
-  const origin = source?.kind === "estimate" ? `Calculado pelo app: gasto típico dos últimos ${source.months} meses completos.`
-    : source?.kind === "carried" ? `Repetido de ${monthName(source.month)}, o último que você definiu.`
-      : !data.budget ? "Aparece quando houver três meses completos de gastos no banco." : null;
+  const unread = data.failedParts?.includes("budget");
+  const origin = unread ? null
+    : source?.kind === "estimate" ? `Calculado pelo app: gasto típico dos últimos ${source.months} meses completos.`
+      : source?.kind === "carried" ? `Repetido de ${monthName(source.month)}, o último que você definiu.`
+        : source?.kind === "removed" ? `Você tirou o limite em ${monthName(source.month)}.`
+          : !data.budget ? "Aparece quando houver três meses completos de gastos no banco." : null;
+  const title = data.budget ? money(data.budget)
+    : unread ? "—" : source?.kind === "removed" ? "Sem limite" : "Sem histórico suficiente";
 
   return (
     <div className="screen-stack budget-layout">
@@ -27,13 +35,14 @@ export default function Budget({
         <div className="panel-head">
           <div>
             <span>Planejamento e limite do mês</span>
-            <strong>{data.budget ? money(data.budget) : "Sem histórico suficiente"}</strong>
+            <strong>{title}</strong>
             {origin && <small>{origin}</small>}
           </div>
           <button className="feature-button" onClick={() => openEditor({ type: "budget" })}>
             {data.budget ? "Editar" : "Definir"}
           </button>
         </div>
+        {unread && <PartError onRetry={onRetry}>O limite deste mês não veio.</PartError>}
         {data.budget > 0 && (
           <>
             <progress aria-label="Limite mensal usado" value={Math.min(100, used)} max={100} />

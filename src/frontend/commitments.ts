@@ -29,10 +29,10 @@ export function listedSubscriptions(
   return {
     typed: running.filter((rule) => rule.kind === "expense" && isSubscription(rule.category)),
     found: found.filter((item) => (item.status === "suggested" || item.status === "confirmed")
-      && (item.installments || !counted || counted.includes(item.key))
-      && !running.some((rule) => sameBill(rule, {
+      // The bills already say which ones they count; without them (and for yearly plans) the names say it.
+      && (counted && !item.installments ? counted.includes(item.key) : !running.some((rule) => sameBill(rule, {
         name: item.name, kind: "expense", amount: item.amount, day: Number(item.lastDate.slice(8, 10)), category: SUBSCRIPTION_CATEGORY,
-      }))),
+      }) === "same"))),
   };
 }
 

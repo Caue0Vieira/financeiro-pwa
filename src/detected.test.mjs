@@ -152,12 +152,12 @@ test('a planned entry typed by hand covers the expected one', () => {
 
 test('same amount and day is the same bill; a different one is not', () => {
   const typed = { description: 'Parcela do carro', amount: -90000, kind: 'expense', category: 'Transporte', day: 15 };
-  assert.equal(sameBill(typed, { name: 'Banco Exemplo Financiamento', kind: 'expense', amount: 90500, day: 16, category: 'Sem categoria' }), true);
-  assert.equal(sameBill(typed, { name: 'Condominio', kind: 'expense', amount: 45000, day: 15, category: 'Moradia' }), false);
-  assert.equal(sameBill(typed, { name: 'Empresa', kind: 'income', amount: 90000, day: 15, category: 'Salário' }), false);
+  assert.equal(sameBill(typed, { name: 'Banco Exemplo Financiamento', kind: 'expense', amount: 90500, day: 16, category: 'Sem categoria' }), 'maybe');
+  assert.equal(sameBill(typed, { name: 'Condominio', kind: 'expense', amount: 45000, day: 15, category: 'Moradia' }), null);
+  assert.equal(sameBill(typed, { name: 'Empresa', kind: 'income', amount: 90000, day: 15, category: 'Salário' }), null);
 });
 
-test('salary paid in two parts is two incomes under one dismissal', () => {
+test('salary paid in two parts is two incomes, each dismissed on its own', () => {
   const history = [
     ...alive,
     ...monthly('TED EMPRESA EXEMPLO', [208000, 208000, 208000, 208000], 20, { category: 'Salário' }, '2026-11'),
@@ -166,11 +166,11 @@ test('salary paid in two parts is two incomes under one dismissal', () => {
   ];
   const result = run(history);
   assert.deepEqual(result.recurrences.map((rule) => [rule.day, rule.amount]).sort(), [[20, 208000], [5, 312000]]);
-  assert.equal(new Set(result.recurrences.map((rule) => rule.detected.key)).size, 1);
+  assert.equal(new Set(result.recurrences.map((rule) => rule.detected.key)).size, 2);
   // The December bonus is not next month's pay.
   assert.equal(run(history, { month: '2027-01' }).planned.length, 2);
   const dismissed = run(history, { decisions: new Map([[result.recurrences[0].detected.key, 'ignored']]) });
-  assert.deepEqual([dismissed.recurrences.length, dismissed.planned.length, dismissed.dismissed.length], [0, 0, 1]);
+  assert.deepEqual([dismissed.recurrences.length, dismissed.dismissed.length], [1, 1]);
 });
 
 test('subscriptions count without being confirmed, once, and leave when dismissed', () => {
@@ -217,14 +217,14 @@ test('without three complete months there is no number', () => {
   // A month with nothing is a hole in the data, not a cheap month.
   const hole = [entry('2026-08-01', 'Gasto', -300000), entry('2026-09-10', 'Gasto', -300000), entry('2026-11-10', 'Gasto', -300000)];
   assert.deepEqual(typicalSpending(hole, '2026-12', today), { amount: 300000, months: 3 });
-  assert.deepEqual(monthBudget({ month: '2026-12', own: 0, history: spending([300000]), today }), { budget: 0 });
+  assert.deepEqual(monthBudget({ month: '2026-12', history: spending([300000]), today }), { budget: 0 });
 });
 
 test('the month\'s own value wins, then the last one set, then the reference', () => {
   const history = spending([300000, 300000, 300000]);
   assert.deepEqual(monthBudget({ month: '2026-12', own: 250000, history, today }), { budget: 250000 });
-  assert.deepEqual(monthBudget({ month: '2026-12', own: 0, lastSet: { month: '2026-08-01', amount: 270000 }, history, today }),
+  assert.deepEqual(monthBudget({ month: '2026-12', lastSet: { month: '2026-08-01', amount: 270000 }, history, today }),
     { budget: 270000, budgetSource: { kind: 'carried', month: '2026-08' } });
-  assert.deepEqual(monthBudget({ month: '2026-12', own: 0, history, today }),
+  assert.deepEqual(monthBudget({ month: '2026-12', history, today }),
     { budget: 300000, budgetSource: { kind: 'estimate', months: 3 } });
 });

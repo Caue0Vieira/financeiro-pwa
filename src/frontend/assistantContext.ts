@@ -234,7 +234,7 @@ export function assistantFacts(data: Dashboard, topics: readonly AssistantTopic[
   const sections: Record<AssistantTopic, () => string> = {
     budget: () => "Orçamento " + data.month + ": recebido " + money(data.received) +
       ", gastos " + money(data.expenses) + ", a pagar " + money(data.toPay) + (failed(data, "invoices") ? " (sem as faturas)" : "") +
-      ", sobra prevista " + money(data.projectedSurplus) + ", limite " + money(data.budget) +
+      ", sobra prevista " + money(data.projectedSurplus) + (data.budget ? ", limite " + money(data.budget) : ", sem limite definido") +
       (data.budgetSource?.kind === "estimate" ? " (referência calculada pelo app, não definida pelo usuário)" : "") +
       ". Categorias: " + rows(data.categories, (item) => item.name + " " + money(item.amount)),
     bills: () => "Faturas " + data.month + ": " + (failed(data, "invoices") ? invoicesNotLoaded

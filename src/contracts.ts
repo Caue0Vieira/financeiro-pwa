@@ -157,7 +157,20 @@ export interface Recurrence {
   };
 }
 /** Where the month's budget came from when the user didn't set it for that month (src/budget.ts). */
-export type BudgetSource = { kind: 'carried'; month: string } | { kind: 'estimate'; months: number };
+export type BudgetSource = { kind: 'carried'; month: string } | { kind: 'estimate'; months: number }
+  /** The user took the limit out (saved as zero) in this month or an earlier one. */
+  | { kind: 'removed'; month: string };
+/** A bill found at the bank counted once with a typed one, although the names don't say they are the same. */
+export interface SameBill {
+  /** The detected bill's key: "separada:<key>" remembers that they are two. */
+  key: string;
+  name: string;
+  amount: number;
+  ruleId: string;
+  ruleName: string;
+  income: boolean;
+  subscription: boolean;
+}
 export interface Invoice {
   cardId: string;
   month: string;
@@ -294,6 +307,8 @@ export interface Dashboard {
    * screen lists the same ones. Absent when the detection failed.
    */
   countedSubscriptions?: string[];
+  /** Typed and found bills counted once by value and day; said on the screen. */
+  together?: SameBill[];
   targets: SavingsTarget[];
   valuations: Valuation[];
   saved: number;
@@ -325,7 +340,7 @@ export interface Dashboard {
   /** Parts that could not be read: show them as failed, never as empty, and don't total them. */
   failedParts?: DashboardPart[];
 }
-export type DashboardPart = 'invoices' | 'bills' | 'matches' | 'recurrences' | 'banks' | 'detected';
+export type DashboardPart = 'invoices' | 'bills' | 'matches' | 'recurrences' | 'banks' | 'detected' | 'budget';
 
 export interface MonthlySummaryNumbers {
   income: number;
@@ -504,6 +519,8 @@ export interface DetectedSubscription {
   nextDate: string;
   /** Charges in the series. */
   charges: number;
+  /** The last of them, newest first: what the detection is based on. */
+  recent?: { date: string; amount: number }[];
   /** Started in the last two months and not reviewed yet. */
   isNew: boolean;
   status: SubscriptionStatus | 'suggested';

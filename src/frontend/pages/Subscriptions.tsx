@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { DetectedSubscription, Recurrence, SubscriptionDetector, SubscriptionStatus } from "../../contracts";
+import type { DetectedSubscription, Recurrence, SameBill, SubscriptionDetector, SubscriptionStatus } from "../../contracts";
 import { currentMonth } from "../../date";
 import { subscriptionTotals } from "../../subscriptions";
 import { listedSubscriptions } from "../commitments";
@@ -23,6 +23,7 @@ export default function Subscriptions({
   loadRules,
   rulesVersion,
   counted,
+  together = [],
   onEditRule,
   showNotice,
   onChanged,
@@ -33,6 +34,7 @@ export default function Subscriptions({
   /** Changes when the panel is read again, after a rule was edited. */
   rulesVersion: unknown;
   counted?: string[];
+  together?: SameBill[];
   onEditRule: (rule: Recurrence) => void;
   showNotice: (message: string, kind?: "success" | "error") => void;
   /** The panel's forecast counts these: read it again after a change. */
@@ -120,9 +122,14 @@ export default function Subscriptions({
   const next = (item: DetectedSubscription) => item.installments
     ? `Plano anual em ${item.installments.count}× · renova por volta de ${day(item, item.nextDate)}`
     : `Próxima por volta de ${day(item, item.nextDate)}`;
-  const typedNext = (rule: Recurrence) => rule.startMonth > month
-    ? `Cadastrada à mão · começa em ${monthName(rule.startMonth)}`
-    : `Cadastrada à mão · todo dia ${rule.day}`;
+  const typedNext = (rule: Recurrence) => {
+    const joined = together.filter((pair) => pair.ruleId === rule.id).map((pair) => pair.name);
+    return [
+      "Cadastrada à mão",
+      rule.startMonth > month ? `começa em ${monthName(rule.startMonth)}` : `todo dia ${rule.day}`,
+      joined.length > 0 && `somada uma vez com ${joined.join(" e ")}`,
+    ].filter(Boolean).join(" · ");
+  };
   const badge = (item: DetectedSubscription) => item.priceChange > 0 ? <span className="badge warning">Subiu {money(item.priceChange)}</span>
     : item.isNew ? <span className="badge">Nova</span>
       : item.priceChange < 0 ? <span className="badge">Caiu {money(-item.priceChange)}</span> : null;
@@ -227,7 +234,7 @@ export default function Subscriptions({
             ? `Plano anual em ${chosen.installments.count}× de ${money(chosen.installments.amount)} no cartão, contratado em ${day(chosen, chosen.lastDate)}.`
             : `${chosen.cadence === "monthly" ? `${money(chosen.yearlyCost)} por ano` : `${money(chosen.monthlyCost)} por mês`}. ${next(chosen)}.`
               + (chosen.priceChange > 0 ? ` Antes era ${money(chosen.previousAmount ?? 0)}.` : "")}
-          charges={chosen.installments ? [] : [{ date: chosen.lastDate, amount: chosen.amount }]}
+          charges={chosen.installments ? [] : chosen.recent ?? [{ date: chosen.lastDate, amount: chosen.amount }]}
           kind="assinatura"
           yearly={chosen.cadence === "yearly"}
           busy={busy === chosen.key}

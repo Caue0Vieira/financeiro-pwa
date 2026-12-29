@@ -11,7 +11,7 @@ import { summaryFrom } from "../summary";
 import { buildInvoices, cardDaysOf, invoicesToPay, loadBills, loadInvoices, loadProjected, pendingCardCharges, readBills, withBankGap, type DateOverride } from "./invoices";
 import { investmentFromRow, keptRatesSince, loadHistory, loadMarketData, loadMovements, loadPerformance, noMarketData, ratesNeededSince, redeemedRecently, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
-import { detectedInMonth, detectSeries } from "../detected";
+import { detectedInMonth, detectSeries, withoutPaid } from "../detected";
 import { monthBudget } from "../budget";
 import { loadPastEntries } from "./history";
 import { endSession } from "../frontend/signOut";
@@ -990,7 +990,8 @@ export function createSupabaseService(
         db.from("pluggy_items").select(itemColumns),
         recentFailures(),
         db.from("subscription_decisions").select("merchant_key, status"),
-        db.from("monthly_budgets").select("month, amount_cents").lt("month", first(month)).gt("amount_cents", 0)
+        // This month's own value (zero included) or the newest one before it.
+        db.from("monthly_budgets").select("month, amount_cents").lte("month", first(month))
           .order("month", { ascending: false }).limit(1),
       ]);
       fail(error);
@@ -1000,6 +1001,12 @@ export function createSupabaseService(
       const { budget, targets, valuations } = planning.data as {
         budget: number; targets: SavingsTarget[]; valuations: Valuation[];
       };
+      const period = month.slice(0, 7);
+      const saved = lastBudget.data?.[0] && {
+        month: String(lastBudget.data[0].month).slice(0, 7), amount: Number(lastBudget.data[0].amount_cents),
+      };
+      // Without the read, a zero saved for this month can't be told from nothing saved.
+      const own = saved?.month === period ? saved.amount : lastBudget.error && Number(budget) > 0 ? Number(budget) : undefined;
       const {
         profile,
         accounts,
@@ -1030,8 +1037,7 @@ export function createSupabaseService(
         | "trend",
         any[]
       >;
-      const entries: Entry[] = rows.map(entry);
-      const period = month.slice(0, 7);
+      let entries: Entry[] = rows.map(entry);
       const cardDays = cardDaysOf(cards);
       // Charges already recorded as transactions, by rule and month; the RPC adds the two months before.
       const recorded = new Set([
@@ -1088,7 +1094,9 @@ export function createSupabaseService(
         series: detectSeries(past, decided, today, typedRules), decisions: decided, rules: typedRules,
         monthEntries: entries, month: period, today, cards: cardDays,
       });
-      if (detected) entries.push(...detected.planned);
+      // A typed bill the bank shows as paid is not expected again (one with a question of its own is left to it).
+      const asked = new Set((bankMatches.data ?? []).map((row: any) => `${row.recurring_rule_id}:${String(row.month).slice(0, 7)}`));
+      if (detected) entries = [...withoutPaid(entries, detected.expected, asked), ...detected.planned];
       const sum = (items: Entry[]) => items.reduce((a, e) => a + e.amount, 0);
       const confirmed = entries.filter((e) => e.status === "confirmed");
       const income = entries.filter((e) => e.kind === "income");
@@ -1137,9 +1145,10 @@ export function createSupabaseService(
         );
       // Card charges of recurring rules not recorded yet still count in the invoice they are billed in,
       // including those from earlier months (after their closing day).
+      const pending = pendingCardCharges(rules, recorded, cardDays, period).map(({ rule, date }) => ruleCharge(rule, date));
       const invoiceEntries: Entry[] = [
         ...invoice_rows.map(entry),
-        ...pendingCardCharges(rules, recorded, cardDays, period).map(({ rule, date }) => ruleCharge(rule, date)),
+        ...(detected ? withoutPaid(pending, detected.expected, asked) : pending),
       ];
       const paid = new Map<string, number>(invoices.map((i: any) => [i.card_id, payments
         .filter((p: any) => p.invoice_id === i.id)
@@ -1181,7 +1190,14 @@ export function createSupabaseService(
         errors: { data: (bankFailures.data ?? []) as ErrorRow[], error: bankFailures.error },
       });
       // Both the bills and the bank reads can leave parts out: one list, or one would erase the other.
-      const failedParts = [...billsFailed, ...gapFailed, ...extras.failed, ...(detectedFailed ? ["detected" as const] : [])];
+      // Without the saved value (or the history it is calculated from), no number is made up.
+      const limit = monthBudget({ month: period, own, lastSet: saved, history: past ?? [], today });
+      const carried = saved && period >= today.slice(0, 7);
+      const budgetFailed = own === undefined && (Boolean(lastBudget.error) || (!past && !carried));
+      const failedParts = [
+        ...billsFailed, ...gapFailed, ...extras.failed,
+        ...(detectedFailed ? ["detected" as const] : []), ...(budgetFailed ? ["budget" as const] : []),
+      ];
       return {
         matches: extras.matches,
         banks: extras.banks.map((bank) => ({ ...bank, lastEntryOn: lastEntries.get(bank.itemId) ?? null })),
@@ -1195,10 +1211,7 @@ export function createSupabaseService(
         goal: Number(
           goals.find((g) => g.month === first(month))?.amount_cents ?? 0,
         ),
-        ...monthBudget({
-          month: period, own: Number(budget), history: past ?? [], today,
-          lastSet: lastBudget.data?.[0] && { month: lastBudget.data[0].month, amount: Number(lastBudget.data[0].amount_cents) },
-        }),
+        ...(budgetFailed ? { budget: 0 } : limit),
         targets: targets.map(({ amount, saved, ...target }) => ({ ...target, amount: Number(amount), saved: Number(saved) })),
         valuations: valuations.map(({ date, value }) => ({ date, value: Number(value) })),
         saved: -sum(confirmed.filter((e) => e.kind === "saving")),
@@ -1248,7 +1261,7 @@ export function createSupabaseService(
         redeemedInvestments: redeemedRecently(investments, today),
         recurrences: [...typedRules, ...(detected?.recurrences ?? [])],
         dismissedBills: detected?.dismissed ?? [],
-        ...(detected && { countedSubscriptions: detected.subscriptions }),
+        ...(detected && { countedSubscriptions: detected.subscriptions, together: detected.together }),
         invoices: invoiceList,
         ...(failedParts.length && { failedParts }),
         projectedInstallments: projected,

@@ -64,6 +64,7 @@ export default function Editor({
     if (type === "card") removeAction = { type: "archiveCard", id: item.id };
     if (type === "category-budget") removeAction = { type: "saveCategoryBudget", category: item.category, amount: 0 };
   }
+  if (type === "budget" && data.budget > 0) removeAction = { type: "saveBudget", month, amount: 0 };
   const today = todayInSaoPaulo();
   const entryDate = (type === "entry" && item?.date) || (today.startsWith(month) ? today : `${month}-01`);
   const investmentBalanceHint = useId();
@@ -995,7 +996,7 @@ export default function Editor({
           )}
           {removeAction && !remove && (
             <button type="button" className="button danger" disabled={busy} onClick={() => setRemove(true)}>
-              {type === "recurrence" ? "Encerrar" : type === "card" ? "Excluir cartão" : "Excluir"}
+              {type === "recurrence" ? "Encerrar" : type === "card" ? "Excluir cartão" : type === "budget" ? "Tirar limite" : "Excluir"}
             </button>
           )}
         </div>
@@ -1006,7 +1007,7 @@ export default function Editor({
                 ? "Encerrar esta recorrência neste mês?"
                 : type === "card"
                   ? `Excluir este cartão? As compras e faturas registradas continuam no histórico.${movedToAccount}`
-                  : "Excluir este item? Esta ação não pode ser desfeita."}
+                  : type === "budget" ? "Deixar este mês sem limite?" : "Excluir este item? Esta ação não pode ser desfeita."}
             </p>
             <button
               type="button"
@@ -1014,7 +1015,7 @@ export default function Editor({
               disabled={busy}
               onClick={() => void mutate(removeAction)}
             >
-              Confirmar {type === "recurrence" ? "encerramento" : "exclusão"}
+              Confirmar {type === "recurrence" ? "encerramento" : type === "budget" ? "retirada" : "exclusão"}
             </button>
           </div>
         )}

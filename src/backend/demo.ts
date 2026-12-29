@@ -2,7 +2,7 @@ import type { Account, Assistant, Card, Coverage, Dashboard, Entry, FinanceServi
 import { normalizePreferences } from '../notices.ts';
 import { buildSummary, fallbackText } from '../summary.ts';
 import { detectSubscriptions, lookbackDays } from '../subscriptions.ts';
-import { detectedInMonth, detectSeries, type PastEntry } from '../detected.ts';
+import { detectedInMonth, detectSeries, withoutPaid, type PastEntry } from '../detected.ts';
 import { monthBudget } from '../budget.ts';
 import { prepareReceipt } from './receiptFile.ts';
 import { matchesSearch, normalizeTags, tagTotals } from '../search.ts';
@@ -252,9 +252,9 @@ export function createDemoService(): FinanceService {
         series: detectSeries(past, subscriptionDecisions, now, recurrences), decisions: subscriptionDecisions, rules: recurrences,
         monthEntries: all, month: period, today: now, cards: new Map(cards.map((card) => [card.id, card])),
       });
-      all.push(...detected.planned);
+      all.splice(0, all.length, ...withoutPaid(all, detected.expected), ...detected.planned);
       const income = all.filter((entry) => entry.kind === 'income').reduce((sum, entry) => sum + entry.amount, 0);
-      const lastSet = [...budgets].filter(([set, amount]) => set < period && amount > 0).sort(([a], [b]) => b.localeCompare(a))[0];
+      const lastSet = [...budgets].filter(([set]) => set < period).sort(([a], [b]) => b.localeCompare(a))[0];
       const cash = confirmed.filter((entry) => !entry.cardId);
       const upcoming = all.filter((entry) => entry.status === 'planned').sort((a, b) => a.date.localeCompare(b.date));
       const categoryTotals = new Map<string, number>();
@@ -273,7 +273,7 @@ export function createDemoService(): FinanceService {
         projectedSurplus: income + all.filter(isExpense).reduce((sum, entry) => sum + entry.amount, 0),
         goal: goals.get(period) ?? 0,
         ...monthBudget({
-          month: period, own: budgets.get(period) ?? 0, history: past, today: now,
+          month: period, own: budgets.get(period), history: past, today: now,
           lastSet: lastSet && { month: lastSet[0], amount: lastSet[1] },
         }),
         targets: targets.map((target) => ({ ...target })),
@@ -297,6 +297,7 @@ export function createDemoService(): FinanceService {
         recurrences: [...recurrences, ...detected.recurrences],
         dismissedBills: detected.dismissed,
         countedSubscriptions: detected.subscriptions,
+        together: detected.together,
         redeemedInvestments: [...redeemed.values()].map(({ id, name }) => ({ id, name, redeemedOn: today })),
         invoices: monthInvoices, coverage: coverage.filter((item) => item.month === period),
         summary: dismissedSummaries.has(lastMonth()) ? null : summaryOf(lastMonth()),

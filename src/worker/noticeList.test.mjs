@@ -46,6 +46,16 @@ async function setup(t, options) {
     },
   });
   env.sql = supabase.query;
+  env.supabaseFetch = async (input, init) => {
+    const request = new Request(input, init);
+    env.requests.push(`${request.method} ${new URL(request.url).pathname}`);
+    // O push passa pelo mesmo orçamento e não é do banco.
+    if (!request.url.startsWith('http://supabase.ficticio')) return globalThis.fetch(input, init);
+    return supabase.fetch(new URL(request.url), request.method, request.headers, await request.text());
+  };
+  env.clientWith = (fetcher) => createClient('http://supabase.ficticio', 'service-ficticia', {
+    auth: { persistSession: false, autoRefreshToken: false }, db: { retry: false }, global: { fetch: fetcher },
+  });
   await env.sql('insert into auth.users(id) values ($1)', [other]);
   const [account] = await env.sql("insert into public.accounts(user_id,name) values ($1,'Banco') returning id", [owner]);
   await env.sql(`insert into public.transactions(user_id,account_id,occurred_on,description,amount_cents,kind,category,status)
@@ -245,4 +255,38 @@ test('a limpeza do registro de envio não apaga nenhuma linha de diagnóstico', 
     ($1,'diag_invest','000','2026-01-01'), ($1,'diag_faturas','001','2026-01-01'), ($1,'bill_due','velha','2026-01-01'), ($1,'bill_due','nova','2026-12-29')`, [owner]);
   await pruneLog(env.db, noon);
   assert.deepEqual((await env.sql('select ref from public.notification_log order by ref')).map((row) => row.ref), ['000', '001', 'nova']);
+});
+
+const purchase = (env, userId, account, key, cents, occurred, created = '2026-12-30T14:00:00Z') => env.sql(
+  `insert into public.transactions(user_id,account_id,occurred_on,description,amount_cents,kind,category,status,source,external_id,created_at)
+   values ($1,$2,$3,$4,$5,'expense','Casa','confirmed','pluggy',$4,$6)`, [userId, account, occurred, key, cents, created]);
+
+test('conexão nova: compra antiga importada hoje não entra na lista como novidade', async (t) => {
+  const env = await setup(t);
+  await purchase(env, owner, env.account, 'antiga', -250000, '2026-03-10');
+  await purchase(env, owner, env.account, 'atrasada', -250000, '2026-12-24');
+  await env.run({ userId: owner, kinds: ['large_expense'] });
+  assert.equal((await env.listed()).length, 1);
+});
+
+for (const room of [7, 8, 10]) {
+  test(`webhook com ${room} chamadas livres: o push sai na hora`, async (t) => {
+    const env = await setup(t);
+    await env.device(phone);
+    await purchase(env, owner, env.account, 'tv', -250000, '2026-12-30');
+    const budget = new SubrequestBudget(room, env.supabaseFetch);
+    const result = await runNotices(env.clientWith(budget.fetch), budget, vapid, { now: noon, userId: owner, kinds: ['large_expense'] });
+    assert.equal(result.sent, 1, env.requests.join('\n'));
+    assert.equal(await env.logged(), 1);
+  });
+}
+
+test('no cron, o histórico de outra conta sem aparelho não tira o push de quem tem', async (t) => {
+  const env = await setup(t);
+  await env.device(phone);
+  await purchase(env, owner, env.account, 'tv', -60000, '2026-12-30');
+  const [account] = await env.sql("insert into public.accounts(user_id,name) values ($1,'Banco') returning id", [other]);
+  for (let i = 0; i < 100; i++) await purchase(env, other, account.id, `velha${i}`, -900000 - i, '2026-04-01');
+  await env.run();
+  assert.equal((await env.sql("select count(*)::int as n from public.notification_log where kind='large_expense'"))[0].n, 1);
 });

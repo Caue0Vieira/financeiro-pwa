@@ -953,6 +953,18 @@ test('3: an operation with units and no value marks the history as holed, for go
   assert.deepEqual([leavesGap(transfer), leavesGap(bought(1)), leavesGap({ id: 'x', date: '2026-04-02', type: 'INTEREST', quantity: 5, amount: 0 })], [true, false, false]);
 });
 
+test('N2: a bad reread of an operation already saved in full does not hole the history', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const sync = (transactions) => syncInvestments(db, pluggyFake({ investments: [stock], transactions: { 'inv-petr4': transactions } }), user, item);
+  await sync([bought(100)]);
+  await sync([{ ...bought(100), value: null, amount: 0 }]);
+  assert.equal(db.tables().investments[0].history_gap, null);
+  assert.equal(db.tables().investment_movements[0].amount_cents, 300000);
+  // One never saved still does.
+  await sync([{ ...bought(100), value: null, amount: 0 }, { ...bought(5), id: 'op-new', amount: 0 }]);
+  assert.equal(db.tables().investments[0].history_gap, true);
+});
+
 // D1: outside shares and ETFs a cost only holds for the reading that brought it.
 const fixedCases = [['CDB sem quantidade', cdb], ['CDB com quantidade 1', { ...cdb, quantity: 1 }],
   ['fundo sem quantidade', fund], ['fundo com quantidade 1', { ...fund, quantity: 1 }]];

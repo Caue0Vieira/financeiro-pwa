@@ -172,9 +172,10 @@ export async function loadPerformance(db: SupabaseClient): Promise<MonthlyReturn
 }
 
 async function performanceOf(db: SupabaseClient): Promise<MonthlyReturn[]> {
-  const { data, error } = await db.from("investments").select("id").eq("source", "pluggy");
+  const { data, error } = await db.from("investments").select("id, asset_class").eq("source", "pluggy");
   fail(error);
-  const ids = ((data ?? []) as { id: string }[]).map(({ id }) => id);
+  const imported = (data ?? []) as AssetRow[];
+  const ids = imported.map(({ id }) => id);
   if (!ids.length) return [];
   const [valuations, movements] = await Promise.all([
     allRows<ValuationRow>((from, to) => db.from("investment_valuations")
@@ -185,24 +186,31 @@ async function performanceOf(db: SupabaseClient): Promise<MonthlyReturn[]> {
   if (valuations.length < 2) return [];
   const since = valuations.reduce((first, row) => (row.snapshot_on < first ? row.snapshot_on : first), valuations[0].snapshot_on);
   const market = await loadMarketData(db, since);
-  return monthlyReturns(valuations.map(valuationFromRow), movements.map(flowFromRow), market.rates);
+  return monthlyReturns(valuations.map(valuationFromRow(imported)), movements.map(flowFromRow), market.rates);
 }
 
 type ValuationRow = { investment_id: string; snapshot_on: string; value_cents: number | string; gross_cents?: number | string | null };
 type FlowRow = { investment_id: string; occurred_on: string; kind: Flow["kind"]; amount_cents: number | string };
-const valuationFromRow = (row: ValuationRow): Valuation => ({
-  investmentId: row.investment_id, date: row.snapshot_on, value: Number(row.value_cents),
-  ...(row.gross_cents != null && { gross: Number(row.gross_cents) }),
-});
+type AssetRow = { id: string; asset_class?: string | null };
+/** The assets say which valuations are of fixed income (see periodGain). */
+function valuationFromRow(assets: readonly AssetRow[]) {
+  const fixed = new Set(assets.filter(({ asset_class }) => asset_class === "fixed_income").map(({ id }) => id));
+  return (row: ValuationRow): Valuation => ({
+    investmentId: row.investment_id, date: row.snapshot_on, value: Number(row.value_cents),
+    ...(row.gross_cents != null && { gross: Number(row.gross_cents) }),
+    ...(fixed.has(row.investment_id) && { fixed: true }),
+  });
+}
 const flowFromRow = (row: FlowRow): Flow => ({ investmentId: row.investment_id, date: row.occurred_on, kind: row.kind, amount: Number(row.amount_cents) });
 
 /** Valuations and movements of every investment, imported or hand-typed (see periodGain). */
 export async function loadHistory(db: SupabaseClient): Promise<{ valuations: Valuation[]; flows: Flow[] }> {
-  const [valuations, movements] = await Promise.all([
+  const [valuations, movements, assets] = await Promise.all([
     allRows<ValuationRow>((from, to) => db.from("investment_valuations")
       .select("investment_id, snapshot_on, value_cents").order("snapshot_on").order("investment_id").range(from, to)),
     allRows<FlowRow>((from, to) => db.from("investment_movements")
       .select("investment_id, occurred_on, kind, amount_cents").order("occurred_on").order("id").range(from, to)),
+    allRows<AssetRow>((from, to) => db.from("investments").select("id, asset_class").order("id").range(from, to)),
   ]);
-  return { valuations: valuations.map(valuationFromRow), flows: movements.map(flowFromRow) };
+  return { valuations: valuations.map(valuationFromRow(assets)), flows: movements.map(flowFromRow) };
 }

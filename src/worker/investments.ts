@@ -377,13 +377,15 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
       || (known.get(a)?.movements_synced_at ?? "").localeCompare(known.get(b)?.movements_synced_at ?? ""))
     .slice(0, maxReads);
   const movements = new Map<string, MappedMovement[]>();
-  const gaps = new Set<string>();
+  /** Operations with units that this read can't save, by investment. */
+  const unsaved = new Map<string, string[]>();
   const read: string[] = [];
   await Promise.all(queue.map(async (id) => {
     try {
       const transactions = await pluggy.investmentTransactions(id);
       movements.set(id, transactions.map(mapMovement).filter((movement) => movement !== null));
-      if (transactions.some(leavesGap)) gaps.add(id);
+      const holes = transactions.filter(leavesGap).map((transaction) => transaction.id);
+      if (holes.length) unsaved.set(id, holes);
       read.push(id);
     } catch (failure) {
       if (failure instanceof PluggyError && failure.status >= 400 && failure.status < 500 && failure.status !== 401 && failure.status !== 429) {
@@ -412,6 +414,16 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     fail(valuations.error);
     saved.push(...((withdrawals.data ?? []) as Saved[]).map((row) => ({ ...row, amount_cents: Number(row.amount_cents) })));
     history.push(...(valuations.data ?? []) as typeof history);
+  }
+  // A bad reread of an operation an earlier sync saved in full is not a hole.
+  const gaps = new Set<string>();
+  if (unsaved.size) {
+    const stored = await db.from("investment_movements").select("external_id, quantity")
+      .eq("user_id", userId).in("external_id", [...unsaved.values()].flat().filter(Boolean));
+    fail(stored.error);
+    const complete = new Set(((stored.data ?? []) as { external_id: string; quantity: number | string | null }[])
+      .filter(({ quantity }) => Number(quantity) > 0).map(({ external_id }) => external_id));
+    for (const [id, holes] of unsaved) if (holes.some((hole) => !complete.has(hole))) gaps.add(id);
   }
   const isRedeemed = (row: Existing) => {
     const all = [...saved.filter((movement) => movement.investment_id === row.id), ...(movements.get(row.external_id) ?? [])];

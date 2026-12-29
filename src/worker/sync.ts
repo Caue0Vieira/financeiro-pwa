@@ -174,6 +174,7 @@ const closing = 4;
 type Held = {
   id?: string; external_id: string | null; kind: string; category: string; source: string;
   occurred_on: string; amount_cents: number; description: string;
+  status?: string; installment_number?: number | null; installment_count?: number | null;
 };
 
 /** What an account or card already holds since `since`, from any source. */
@@ -181,7 +182,7 @@ async function heldRows(db: SupabaseClient, userId: string, target: Target, sinc
   const held: Held[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await db.from("transactions")
-      .select("id, external_id, kind, category, source, occurred_on, amount_cents, description")
+      .select("id, external_id, kind, category, source, occurred_on, amount_cents, description, status, installment_number, installment_count")
       .eq("user_id", userId).eq(target.column, target.id).gte("occurred_on", since).order("id").range(from, from + 999);
     fail(error);
     held.push(...(data ?? []) as Held[]);
@@ -257,6 +258,8 @@ export async function syncItem(
   const done = new Set<string>();
   // Settled after every account is in: the payments that reveal a card's closing day are on the bank side.
   const cycles: Record<string, unknown>[] = [];
+  /** Planned installments the bank now reports as made: saved by the closing call. */
+  const arrived: Record<string, unknown>[] = [];
   budget?.hold(closing);
   for (const account of queue) {
     const link = links.get(account.id)!;
@@ -334,6 +337,7 @@ export async function syncItem(
       }
 
       let fresh = rows.filter((row) => !known.has(row.external_id));
+      fresh = arrivedInstallments(rows, fresh, there, arrived);
       if (!readAt(account) && fresh.length) {
         const own = new Set(rows.map((row) => row.external_id));
         fresh = skipAlreadyThere(fresh, there.filter((row) => !row.external_id || !own.has(row.external_id)));
@@ -373,6 +377,7 @@ export async function syncItem(
       synced: done.has(account.id),
     })),
     p_cycles: cycles,
+    p_arrived: arrived,
   });
   if (settled.error) {
     console.error("sync settle", itemId, settled.error.message);
@@ -448,6 +453,38 @@ export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: 
   });
 }
 
+type Installment = Fingerprinted & { external_id: string; status: string; installment_number: number | null; installment_count: number | null };
+/** Cents an installment may differ between what the bank announced and what it charged (rounding). */
+const installmentRounding = 5;
+
+/**
+ * Planned installments that were charged: the same id now confirmed, or a new id for the same
+ * number of the same purchase. They update the planned row instead of counting twice. Fills
+ * `arrived` and returns what is still new.
+ */
+export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[], held: Held[], arrived: Record<string, unknown>[]) {
+  const planned = held.filter((row) => row.source === "pluggy" && row.status === "planned" && row.id);
+  if (!planned.length) return fresh;
+  const sent = new Map(rows.map((row) => [row.external_id, row]));
+  const settle = (old: Held, row: T) => {
+    arrived.push({ id: old.id, external_id: row.external_id, status: row.status, occurred_on: row.occurred_on, amount_cents: row.amount_cents });
+    Object.assign(old, { external_id: row.external_id, status: row.status });
+  };
+  for (const old of planned) {
+    const row = sent.get(old.external_id!);
+    if (row && row.status === "confirmed") settle(old, row);
+  }
+  return fresh.filter((row) => {
+    if (!row.installment_number) return true;
+    const old = planned.find((candidate) => candidate.status === "planned" && !sent.has(candidate.external_id!)
+      && candidate.installment_number === row.installment_number && candidate.installment_count === row.installment_count
+      && candidate.description === row.description && Math.abs(Number(candidate.amount_cents) - row.amount_cents) <= installmentRounding);
+    if (!old) return true;
+    settle(old, row);
+    return false;
+  });
+}
+
 /**
  * Inserts rows not imported yet. When a concurrent sync of the same item inserted some of them
  * first, the batch fails on the unique external id; the rows already there are then skipped.
@@ -505,10 +542,10 @@ export async function updateTransactions(db: SupabaseClient, pluggy: Pluggy, use
   if (!event.itemId || !event.accountId || !event.transactionIds?.length) return 0;
   const ids = event.transactionIds.slice(0, 500);
   const { data: existing, error } = await db.from("transactions")
-    .select("id, external_id, card_id, occurred_on, description, amount_cents, installment_count, invoice_month, invoice_month_source")
+    .select("id, external_id, card_id, occurred_on, description, amount_cents, installment_count, invoice_month, invoice_month_source, status")
     .eq("user_id", userId).eq("source", "pluggy").in("external_id", ids);
   fail(error);
-  type Stored = { id: string; external_id: string; card_id: string | null; occurred_on: string; description: string; amount_cents: number; installment_count: number | null; invoice_month: string | null; invoice_month_source?: string | null };
+  type Stored = { id: string; external_id: string; card_id: string | null; occurred_on: string; description: string; amount_cents: number; installment_count: number | null; invoice_month: string | null; invoice_month_source?: string | null; status?: string };
   const stored = new Map(((existing ?? []) as Stored[]).map((row) => [row.external_id, row]));
   if (!stored.size) return 0;
 
@@ -532,6 +569,7 @@ export async function updateTransactions(db: SupabaseClient, pluggy: Pluggy, use
     if (amount !== old.amount_cents) change.amount_cents = amount;
     // Installments keep the month they were spread to (see spreadInstallments).
     const date = saoPauloDate(tx.date);
+    if (old.status === "planned" && (tx.status !== "PENDING" || date <= saoPauloDate(new Date().toISOString()))) change.status = "confirmed";
     if ((old.installment_count ?? 1) < 2 && date !== old.occurred_on) {
       change.occurred_on = date;
       const card = old.card_id ? cards.get(old.card_id) : undefined;

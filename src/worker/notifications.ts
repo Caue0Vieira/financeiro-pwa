@@ -188,7 +188,7 @@ async function loadItems(db: SupabaseClient, devices: Device[], kinds: NoticeKin
     const wanting = usersWanting("large_expense");
     const min = Math.min(...devices.filter(({ prefs }) => prefs.largeExpense).map(({ prefs }) => prefs.largeExpenseMin));
     const rows = await db.from("transactions").select("id, user_id, description, amount_cents, occurred_on")
-      .in("user_id", wanting).eq("source", "pluggy").eq("kind", "expense").lte("amount_cents", -min)
+      .in("user_id", wanting).eq("source", "pluggy").eq("kind", "expense").eq("status", "confirmed").lte("amount_cents", -min)
       .gte("created_at", new Date(now.getTime() - 26 * 3_600_000).toISOString())
       .order("amount_cents").limit(100);
     fail(rows.error);

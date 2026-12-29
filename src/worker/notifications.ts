@@ -322,8 +322,6 @@ export async function runNotices(
 
 /** Old log rows are no longer needed to avoid repeats (dates and months have passed). */
 export async function pruneLog(db: SupabaseClient, now = new Date()) {
-  // The bills diagnostic rows stay: without them it would run again.
-  const { error } = await db.from("notification_log").delete().neq("kind", "diag_faturas")
-    .lt("sent_at", new Date(now.getTime() - 120 * 86_400_000).toISOString());
+  const { error } = await db.from("notification_log").delete().lt("sent_at", new Date(now.getTime() - 120 * 86_400_000).toISOString());
   if (error) console.error("notification log prune", error.message);
 }

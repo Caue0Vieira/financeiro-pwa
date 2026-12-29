@@ -321,7 +321,7 @@ export default function Investments({ data, setModal, commands, onConnections, o
         </p>}
       </section>}
       {opened && (
-        <PositionSheet item={opened} onClose={() => setOpenAsset("")}>
+        <PositionSheet item={opened} onClose={() => { setOpenAsset(""); setFocusNext(`position:${opened.id}`); }}>
           {opened.bankSilentSince && <div className="position-redeem">{redeemButton(opened)}{errorOf(opened.id)}</div>}
         </PositionSheet>
       )}

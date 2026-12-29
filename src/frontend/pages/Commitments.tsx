@@ -370,7 +370,7 @@ function Collapsible({
 }) {
   const { title, all } = views[view];
   return (
-    <details className="panel commitment-section commitment-collapsible" data-opens="commitment-detail">
+    <details className="panel commitment-section commitment-collapsible">
       <summary>
         <span className="commitment-collapsible-title">
           <strong>{title}</strong>

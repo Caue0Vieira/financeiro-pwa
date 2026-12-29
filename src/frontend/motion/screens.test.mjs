@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { redirected, springAt } from "./screens.ts";
+import { changeBetween, redirected, springAt } from "./screens.ts";
 
 test("a mola sai de onde o dedo soltou e assenta na tela escolhida", () => {
   assert.equal(springAt(0, 0.4, 1, 0), 0.4);
@@ -18,4 +18,33 @@ test("trocar de destino no meio não move o que está na tela", () => {
   assert.deepEqual([...redirected(metas, 0.5, "profile", -1)], [["home", 0], ["analytics", 1], ["profile", -1]]);
   assert.deepEqual([...redirected(inicio, 0, "goals", 1)], [["home", 0], ["goals", 1]], "tela que nem apareceu cede o lugar");
   assert.deepEqual([...redirected(inicio, 0, "profile", -1, "analytics")], [["home", 0], ["analytics", 1], ["profile", -1]]);
+});
+
+const abas = ["home", "analytics", "goals", "profile"];
+const como = (from, to, back, origin) => {
+  const { direction, scroll } = changeBetween(from, to, back, abas, origin);
+  return [direction, scroll];
+};
+
+test("entrar vem da direita e voltar cai no ponto em que a pessoa estava", () => {
+  assert.deepEqual(como("home", "investments", false), [1, 0]);
+  assert.deepEqual(como("investments", "home", true, { from: "home", scroll: 320 }), [-1, 320]);
+  assert.deepEqual(como("cards", "more", true, { from: "more", scroll: 80 }), [-1, 80], "volta de um atalho do Mais");
+  assert.deepEqual(como("more", "home", true, { from: "home", scroll: 210 }), [-1, 210]);
+  assert.deepEqual(como("home", "assistant", false), [1, 0], "o chat entra como as outras telas");
+  assert.deepEqual(como("assistant", "cards", true, { from: "cards", scroll: 90 }), [-1, 90]);
+  assert.deepEqual(como("assistant", "cards", false, { from: "cards", scroll: 90 }), [-1, 90], "sair do chat para onde estava é voltar");
+  assert.deepEqual(como("assistant", "investments", false, { from: "cards", scroll: 90 }), [1, 0], "do chat para outra tela é entrar");
+  assert.deepEqual(como("investments", "home", false, { from: "home", scroll: 150 }), [-1, 150], "ir ao Início por onde veio");
+  assert.deepEqual(como("investments", "home", false, { from: "more", scroll: 150 }), [-1, 0], "Início sempre volta, do topo se veio de outra");
+  assert.deepEqual(como("commitments", "cards", false, { from: "home", scroll: 150 }), [1, 0]);
+  assert.deepEqual(como("commitments", "cards", true, { from: "home", scroll: 150 }), [-1, 0], "voltar para outra tela não herda rolagem");
+});
+
+test("as abas de baixo deslizam na ordem delas e abrem do topo", () => {
+  assert.deepEqual(como("home", "analytics", false), [1, 0]);
+  assert.deepEqual(como("profile", "goals", false), [-1, 0]);
+  assert.deepEqual(como("goals", "home", false, { from: "home", scroll: 400 }), [-1, 0], "toque na aba abre do topo");
+  assert.deepEqual(como("goals", "profile", true, { from: "profile", scroll: 40 }), [1, 40], "a ordem das abas vale também ao voltar");
+  assert.deepEqual(como("profile", "home", true, { from: "home", scroll: 260 }), [-1, 260], "o botão voltar devolve a rolagem");
 });

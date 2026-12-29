@@ -99,8 +99,8 @@ export default function Dashboard({
           </section>
           <div className="home-quick-actions" aria-label="Ações rápidas">
             {actions.map(({ icon, label, page }) => (
-              <button key={label} data-opens={page} onClick={() => navigate(page)}>
-                <span data-grows="">
+              <button key={label} onClick={() => navigate(page)}>
+                <span>
                   <Icon name={icon} size={22} />
                 </span>
                 {label}

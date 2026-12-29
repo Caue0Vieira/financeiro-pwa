@@ -2,13 +2,8 @@
 .screens { position: relative; }
 .screens[data-moving] { isolation: isolate; overflow-x: clip; }
 .screens[data-moving] > .screen { position: relative; width: 100%; left: 0; }
-/* The glass that grows from the card, over the screen being left and under the one arriving. */
-.screen-surface { display: none; }
-.screens[data-moving] > .screen-surface:not(:empty) {
-  position: fixed;
-  inset: 0;
-  z-index: 1;
-  display: block;
-  pointer-events: none;
-  background: linear-gradient(var(--mat-regular), var(--mat-regular)), var(--bg-raised);
+/* A sliding layer holds its fixed children: the message box of the chat (fixed only on phones) is
+   pushed back to the edges of the window while it moves. */
+@media (max-width: 820px) {
+  .screens[data-moving] .assistant-composer { margin: 0 var(--pin-right) var(--pin-bottom) var(--pin-left); }
 }

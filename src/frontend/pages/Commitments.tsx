@@ -76,7 +76,19 @@ export default function Commitments({
   const { groups, plans, oneOff, otherCardEntries } = commitmentData(data);
   const breakdown = monthBreakdown(data);
   const breakdownTotal = parts.reduce((sum, { id }) => sum + breakdown[id], 0);
-  if (placeholder) return <PendingMonth title="Contas a pagar" monthControl={monthControl} placeholder={placeholder} />;
+  // The selector keeps its place in the tree, here and below, so the keyboard focus stays on it.
+  if (placeholder) return (
+    <>
+      <PageHeading title="Contas a pagar" />
+      <div className="screen-stack commitments">
+        <section className="panel commitments-summary" aria-label="Resumo do mês">
+          <div><h2>A pagar no mês</h2></div>
+          {monthControl}
+        </section>
+        {placeholder}
+      </div>
+    </>
+  );
   const rows = rowRenderers(data, setModal);
   // Rules that only start in a later month are left for the full screen.
   const started = (items: RecurringItem[]) => items.filter((item) => item.started);
@@ -224,7 +236,15 @@ export function CommitmentDetail({
   const { groups, plans, oneOff, otherCardEntries } = commitmentData(data);
   const rows = rowRenderers(data, setModal);
   const { title, addLabel, mode } = views[view];
-  if (placeholder) return <PendingMonth title={title} monthControl={monthControl} placeholder={placeholder} />;
+  if (placeholder) return (
+    <>
+      <PageHeading title={title} />
+      <div className="screen-stack commitments">
+        <div className="commitment-detail-month">{monthControl}</div>
+        {placeholder}
+      </div>
+    </>
+  );
 
   let detail: string | undefined;
   let body: ReactNode;
@@ -291,19 +311,6 @@ export function CommitmentDetail({
       <div className="screen-stack commitments">
         <div className="commitment-detail-month">{monthControl}</div>
         <section className="panel screen-list commitment-section">{body}</section>
-      </div>
-    </>
-  );
-}
-
-/** The screen while the month chosen is not here: its title, the selector and why. */
-function PendingMonth({ title, monthControl, placeholder }: { title: string; monthControl: ReactNode; placeholder: ReactNode }) {
-  return (
-    <>
-      <PageHeading title={title} />
-      <div className="screen-stack commitments">
-        <div className="commitment-detail-month">{monthControl}</div>
-        {placeholder}
       </div>
     </>
   );

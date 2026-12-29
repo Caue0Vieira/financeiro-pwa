@@ -603,3 +603,181 @@ test('rates: the BCB 404 "Value(s) not found" of a window without a new value is
   await refreshMarketData(other, async () => new Response('not here', { status: 404 }), now);
   assert.equal(other.tables().market_refresh_log.find((row) => row.source === 'market_rates').ok, false, 'a 404 without the BCB message stays an error');
 });
+
+// Connecting the bank again: the same assets can come back under new ids, and must not count twice.
+const unit = { ...reit, quantity: 10 };
+const portfolio = [cdb, lci, treasury, stock, unit, fund];
+const renamed = (list) => list.map((investment) => ({ ...investment, id: `${investment.id}-2` }));
+const total = (db) => db.tables().investments.reduce((sum, row) => sum + (row.closed ? 0 : row.value_cents), 0);
+const open = (db) => db.tables().investments.filter((row) => !row.closed).map((row) => row.external_id).sort();
+const connections = (status = 'UPDATED') => [{ item_id: 'item-1', user_id: user, status }, { item_id: 'item-2', user_id: user, status: 'UPDATED' }];
+const partial = [{ executionStatus: 'PARTIAL_SUCCESS' }, { status: 'UPDATING' }];
+const sync = (db, investments, over = {}) => syncInvestments(db, pluggyFake({ investments, transactions: {} }), user, { ...item, ...over });
+/** The bank stopped informing everything some days ago: the positions keep their last value, marked. */
+async function quietPortfolio(list = portfolio, days = 4) {
+  const db = memoryDb({ pluggy_items: connections() });
+  await sync(db, list);
+  await sync(db, list.map(withdrawn));
+  for (const row of db.tables().investments) row.bank_silent_since = dayAgo(days);
+  return db;
+}
+const sorted = (list) => list.map((investment) => investment.id).sort();
+
+test('connected again, first sync halfway: nothing counts twice and the held ones come in with the first complete sync', async () => {
+  for (const unhealthy of partial) {
+    const db = await quietPortfolio();
+    const before = total(db);
+    const first = await sync(db, renamed(portfolio).slice(0, 3), unhealthy);
+    assert.equal(total(db), before, JSON.stringify(unhealthy));
+    assert.equal(first.held, 3);
+    const second = await sync(db, renamed(portfolio));
+    assert.equal(total(db), before);
+    assert.equal(second.held, undefined);
+    assert.deepEqual(open(db), sorted(renamed(portfolio)));
+  }
+});
+
+test('connected again from positions still informed, first sync halfway: not counted twice either', async () => {
+  const db = memoryDb({ pluggy_items: connections() });
+  await sync(db, portfolio);
+  const before = total(db);
+  await sync(db, renamed(portfolio), partial[0]);
+  assert.equal(total(db), before);
+  await sync(db, renamed(portfolio));
+  assert.equal(total(db), before);
+  assert.deepEqual(open(db), sorted(renamed(portfolio)));
+});
+
+test('connected again, some ids kept and some new: the certain replacements swap, the doubtful ones are held', async () => {
+  const db = await quietPortfolio();
+  const before = total(db);
+  const result = await sync(db, [lci, ...renamed([cdb, treasury, stock, unit, fund])]);
+  assert.equal(total(db), before);
+  // Same ticker and quantity, or same issue date: certain. Without either, the old one stays and the new one waits.
+  assert.deepEqual(open(db), ['inv-cdb-2', 'inv-fii-2', 'inv-fund', 'inv-lci', 'inv-petr4-2', 'inv-tesouro']);
+  assert.equal(result.held, 2);
+});
+
+test('new ids next to old ones listed with nothing: held, nothing closed by likeness', async () => {
+  const db = await quietPortfolio();
+  const before = total(db);
+  const rest = portfolio.filter((investment) => investment.id !== 'inv-lci');
+  const result = await sync(db, [lci, ...rest.map(withdrawn), ...renamed(rest)]);
+  assert.equal(total(db), before);
+  assert.deepEqual(open(db), sorted(portfolio));
+  assert.equal(result.held, 5);
+});
+
+test('connected again with other prices: shares and real estate funds pair by quantity', async () => {
+  const db = await quietPortfolio([stock, unit]);
+  await sync(db, renamed([{ ...stock, balance: 4_550, amount: 4_550 }, { ...unit, balance: 800, amount: 800 }]));
+  assert.equal(total(db), 535_000);
+  assert.deepEqual(open(db), ['inv-fii-2', 'inv-petr4-2']);
+});
+
+test('a price or quantity too different to be sure: the old one stays and the new one is held, never both', async () => {
+  const db = await quietPortfolio([cdb, stock]);
+  const before = total(db);
+  const result = await sync(db, renamed([{ ...cdb, balance: 13_000, amount: 13_000 }, { ...stock, quantity: 150, balance: 5_250, amount: 5_250 }]));
+  assert.equal(total(db), before);
+  assert.deepEqual(open(db), ['inv-cdb', 'inv-petr4']);
+  assert.equal(result.held, 2);
+});
+
+test('another connection while the old one still informs one position: nothing counts twice, nothing closes', async () => {
+  const db = memoryDb({ pluggy_items: connections() });
+  await sync(db, portfolio);
+  await sync(db, [fund, ...portfolio.filter((investment) => investment !== fund).map(withdrawn)]);
+  const before = total(db);
+  const result = await sync(db, renamed(portfolio), { id: 'item-2' });
+  assert.equal(total(db), before);
+  assert.deepEqual(open(db), sorted(portfolio));
+  assert.equal(result.held, 6);
+  // The owner disconnects the old one (its positions go with it): the new connection's come in.
+  db.tables().investments = db.tables().investments.filter((row) => row.pluggy_item_id !== 'item-1');
+  await sync(db, renamed(portfolio), { id: 'item-2' });
+  assert.deepEqual(open(db), sorted(renamed(portfolio)));
+  assert.equal(total(db), before);
+});
+
+test('another connection while the old one asks to be connected again, with nothing marked yet: not counted twice', async () => {
+  for (const status of ['LOGIN_ERROR', 'OUTDATED', 'WAITING_USER_INPUT', 'ERROR']) {
+    const db = memoryDb({ pluggy_items: connections(status) });
+    await sync(db, portfolio);
+    const before = total(db);
+    await sync(db, renamed(portfolio), { id: 'item-2' });
+    assert.equal(total(db), before, status);
+  }
+});
+
+test('the same assets in a second healthy connection, or at another institution, are other money and count', async () => {
+  const healthy = memoryDb({ pluggy_items: connections() });
+  await sync(healthy, [cdb, stock]);
+  await sync(healthy, renamed([cdb, stock]), { id: 'item-2' });
+  assert.equal(total(healthy), 2 * (1_045_033 + 350_000));
+
+  const elsewhere = await quietPortfolio([stock]);
+  await sync(elsewhere, [{ ...stock, id: 'inv-petr4-other', institution: { name: 'Corretora Fictícia' } }], { id: 'item-2' });
+  assert.equal(total(elsewhere), 700_000);
+});
+
+const twins = [{ ...cdb, id: 'inv-twin-a' }, { ...cdb, id: 'inv-twin-b' }];
+
+test('two applications alike in everything both count, and both pair when they come back under new ids', async () => {
+  const db = await quietPortfolio(twins);
+  assert.equal(total(db), 2 * 1_045_033);
+  await sync(db, renamed(twins));
+  assert.equal(total(db), 2 * 1_045_033);
+  assert.deepEqual(open(db), sorted(renamed(twins)));
+});
+
+test('two quiet applications alike and a single new one: which is which is unknown, so neither closes', async () => {
+  const db = await quietPortfolio(twins, 0);
+  const result = await sync(db, [{ ...cdb, id: 'inv-twin-new' }]);
+  assert.deepEqual(open(db), ['inv-twin-a', 'inv-twin-b']);
+  assert.equal(total(db), 2 * 1_045_033);
+  assert.equal(result.held, 1);
+});
+
+test('a really new purchase of the same asset counts and does not close the quiet one', async () => {
+  const bought = { ...cdb, id: 'inv-cdb-bought', issueDate: '2026-12-28' };
+  for (const list of [[stock, bought], [withdrawn(cdb), stock, bought]]) {
+    const db = memoryDb({ pluggy_items: connections() });
+    await sync(db, [cdb, stock]);
+    await sync(db, list);
+    assert.deepEqual(open(db), ['inv-cdb', 'inv-cdb-bought', 'inv-petr4']);
+    assert.equal(total(db), 2 * 1_045_033 + 350_000);
+  }
+});
+
+test('two lookalikes of a quiet position with no date to tell them apart both wait: any of them may be it', async () => {
+  const db = await quietPortfolio([fund, stock]);
+  const result = await sync(db, [stock, withdrawn(fund), { ...fund, id: 'inv-fund-2' }, { ...fund, id: 'inv-fund-3', balance: 500, amount: 500 }]);
+  assert.deepEqual(open(db), ['inv-fund', 'inv-petr4']);
+  assert.equal(result.held, 2);
+});
+
+test('a connection that never completes: the held ones are reported every time and the old ones get marked', async () => {
+  const db = memoryDb({ pluggy_items: connections() });
+  await sync(db, [cdb, stock]);
+  const before = total(db);
+  for (let run = 0; run < 3; run++) {
+    const result = await sync(db, renamed([cdb, stock]), partial[0]);
+    assert.deepEqual([result.status, result.imported, result.held], ['synced', 0, 2]);
+  }
+  assert.equal(total(db), before);
+  assert.deepEqual(db.tables().investments.map((row) => [row.closed, row.bank_silent_since]), [[false, today], [false, today]]);
+  // Confirming the old one as redeemed is the way out: the new one comes in on the next sync.
+  Object.assign(db.tables().investments[0], { closed: true, value_cents: 0, bank_silent_since: null });
+  await sync(db, renamed([cdb, stock]), partial[0]);
+  assert.deepEqual(open(db), ['inv-cdb-2', 'inv-petr4']);
+});
+
+test('held positions do not take the movement reads from the others', async () => {
+  const db = await quietPortfolio([stock, unit]);
+  const pluggy = pluggyFake({ investments: [cdb, lci, ...renamed([stock, unit])], transactions: {} });
+  for (let run = 0; run < 2; run++) {
+    await syncInvestments(db, pluggy, user, { ...item, ...partial[0] }, { maxMovementReads: 2 });
+  }
+  assert.deepEqual(pluggy.calls.transactions, ['inv-cdb', 'inv-lci', 'inv-cdb', 'inv-lci']);
+});

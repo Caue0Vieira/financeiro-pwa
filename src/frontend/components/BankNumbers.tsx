@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import type { PanelDashboard, PanelMatch } from "../../backend/panel";
 import { money } from "../format";
 import {
-  entryDetail, isIncomeMatch, matchName, oldBank, oldBankText, questionTitle, shortDay, whyText, type PaidBill,
+  entryDetail, isIncomeMatch, matchName, oldBank, oldBankText, questionTitle, receiptTitle, shortDay, whyText, type PaidBill,
 } from "../numbers";
 import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
@@ -125,7 +125,7 @@ export function MatchSheets({ data, sheet, bills, actions, open }: {
                 <span className="transaction-info">
                   <strong>{bill.name}</strong>
                   <span>
-                    {bill.match ? "Paga sozinha" : "Paga"}{bill.date ? ` em ${shortDay(bill.date)}` : " neste mês"}
+                    {bill.partial ? "Paga em parte" : bill.match ? "Paga sozinha" : "Paga"}{bill.date ? ` em ${shortDay(bill.date)}` : " neste mês"}
                   </span>
                 </span>
                 <span className="transaction-amount">{money(bill.amount)}</span>
@@ -148,14 +148,15 @@ export function MatchSheets({ data, sheet, bills, actions, open }: {
   const match = data.matches?.find((item) => item.id === sheet.id);
   if (!match) return null;
   const name = matchName(data, match);
+  const income = isIncomeMatch(data, match);
 
   if (sheet.kind === "undone") {
     return (
-      <Overlay title="Voltou para a pagar" onClose={close}>
+      <Overlay title={income ? "Voltou para a receber" : "Voltou para a pagar"} onClose={close}>
         <p className="subtle">A Cintila não vai juntar de novo este lançamento com {name}.</p>
         <MatchEntry data={data} match={match} />
         <div className="evo-actions">
-          <button type="button" className="button secondary" disabled={disabled} onClick={() => { close(); void actions.redo(match, name); }}>
+          <button type="button" className="button secondary" disabled={disabled} onClick={() => { close(); void actions.redo(match, name, income); }}>
             Era esse mesmo
           </button>
           <button type="button" className="button" onClick={close}>Fechar</button>
@@ -165,12 +166,12 @@ export function MatchSheets({ data, sheet, bills, actions, open }: {
   }
 
   return (
-    <Overlay title={match.kind === "invoice_payment" ? `${name} está paga` : `${name}: ${isIncomeMatch(data, match) ? "recebido" : "pago"}`} onClose={close}>
+    <Overlay title={receiptTitle(data, match)} onClose={close}>
       <p className="evo-label">Lançamento que comprova</p>
       <MatchEntry data={data} match={match} />
       <p className="evo-source"><Icon name="info" size={14} /> {whyText(match)}</p>
       <div className="evo-actions">
-        <button type="button" className="button secondary" disabled={disabled} onClick={() => { close(); void actions.undo(match, name); }}>
+        <button type="button" className="button secondary" disabled={disabled} onClick={() => { close(); void actions.undo(match, name, income); }}>
           <Icon name="undo" size={16} /> Desfazer
         </button>
         <button type="button" className="button" disabled={disabled && !match.confirmedAt} onClick={() => { close(); void actions.confirm(match); }}>

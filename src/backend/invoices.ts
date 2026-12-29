@@ -12,7 +12,9 @@ type CardRow = { id: string; closing_day: number | null; due_day: number | null;
 type RuleRow = { id: string; starts_on: string; ends_on: string | null; day_of_month: number; card_id: string | null };
 type RecordedRow = { recurring_rule_id: string; occurred_on: string; status: string };
 type ChargeRow = { card_id: string; kind: EntryKind; amount_cents: number | string };
-type PaidRow = { card_id: string; invoice_payments: { amount_cents: number | string }[] | null };
+type PaidRow = { card_id: string; invoice_payments: { amount_cents: number | string; transaction_id: string }[] | null };
+/** A payment linked to the month's invoice of a card. */
+export type PaymentLink = { card_id: string; transaction_id: string };
 export type DateOverride = { card_id: string; closing_on: string | null; due_on: string | null };
 
 export type BillRow = {
@@ -131,6 +133,26 @@ export function buildInvoices({ month, cards, charges, paid, overrides, bills, p
   });
 }
 
+/**
+ * Where the bank charges more than the purchases: what the server accepts to link (before the
+ * migration, still only the purchases) and what the payments already linked have free.
+ */
+export function withBankGap(db: SupabaseClient, invoices: Invoice[], links: PaymentLink[]): Promise<Invoice[]> {
+  return Promise.all(invoices.map(async (invoice) => {
+    if (!invoice.bill || invoice.bill.total <= invoice.total) return invoice;
+    const limit = await db.rpc("invoice_link_limit", { p_card_id: invoice.cardId, p_month: firstDay(invoice.month) });
+    const linkLimit = limit.error ? invoice.total : Number(limit.data);
+    const ids = links.filter((link) => link.card_id === invoice.cardId).map((link) => link.transaction_id);
+    if (!ids.length) return { ...invoice, linkLimit };
+    const read = await db.from("transactions").select("id, amount_cents, allocated_amount_cents").in("id", ids);
+    if (read.error) throw read.error;
+    const spare = (read.data as { id: string; amount_cents: number | string; allocated_amount_cents: number | string | null }[])
+      .map((row) => ({ paymentId: row.id, amount: -Number(row.amount_cents) - Number(row.allocated_amount_cents ?? 0) }))
+      .filter((item) => item.amount > 0);
+    return { ...invoice, linkLimit, ...(spare.length && { spare }) };
+  }));
+}
+
 /** Only the invoices of a month: the same figures as the dashboard's, without loading the rest of it. */
 export async function loadInvoices(db: SupabaseClient, month: string): Promise<Invoice[]> {
   const start = firstDay(month);
@@ -149,7 +171,7 @@ export async function loadInvoices(db: SupabaseClient, month: string): Promise<I
     allRows<RecordedRow>((from, to) => db.from("transactions").select("recurring_rule_id, occurred_on, status")
       .not("recurring_rule_id", "is", null).gte("occurred_on", earliest).lt("occurred_on", next)
       .order("id").range(from, to)),
-    allRows<PaidRow>((from, to) => db.from("invoices").select("card_id, invoice_payments(amount_cents)")
+    allRows<PaidRow>((from, to) => db.from("invoices").select("card_id, invoice_payments(amount_cents, transaction_id)")
       .eq("month", start).order("id").range(from, to)),
     db.from("card_invoice_dates").select("card_id, closing_on, due_on").eq("month", start),
     loadBills(db),
@@ -159,7 +181,7 @@ export async function loadInvoices(db: SupabaseClient, month: string): Promise<I
   const recorded = new Set(recordedRows
     .filter((row) => row.occurred_on < start || row.status !== "review")
     .map((row) => `${row.recurring_rule_id}:${row.occurred_on.slice(0, 7)}`));
-  return buildInvoices({
+  return withBankGap(db, buildInvoices({
     month,
     cards,
     charges: [
@@ -171,5 +193,5 @@ export async function loadInvoices(db: SupabaseClient, month: string): Promise<I
     overrides: dates.error ? [] : dates.data as DateOverride[],
     bills,
     projected,
-  });
+  }), paid.flatMap((row) => (row.invoice_payments ?? []).map(({ transaction_id }) => ({ card_id: row.card_id, transaction_id }))));
 }

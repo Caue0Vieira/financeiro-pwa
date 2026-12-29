@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import type { CardBill, Entry, FinanceService } from "../../contracts";
+import type { CardBill, Entry, FinanceService, Invoice } from "../../contracts";
+import { linkable } from "../invoiceAmounts";
 import type { PanelDashboard } from "../../backend/panel";
 import { addDays, todayInSaoPaulo } from "../../date";
 import { billCosts, billPurchases, billSituation, costsByBank, feeLabel } from "../bill";
@@ -22,6 +23,7 @@ export default function BillView({
   month,
   commands,
   openEditor,
+  confirmPaid,
   matchActions,
   unavailable,
 }: {
@@ -31,6 +33,8 @@ export default function BillView({
   month: string;
   commands: Pick<FinanceCommands, "bankNumbers" | "refresh"> & { search: FinanceService["search"] };
   openEditor: OpenEditor;
+  /** "Já paguei": links what the payment still has free to the difference. */
+  confirmPaid: (invoice: Invoice) => void;
   matchActions: MatchActions;
   /** Why the invoice's month is not coming (no internet, failed read), when that is the case. */
   unavailable?: ReactNode;
@@ -109,14 +113,21 @@ export default function BillView({
                 {head(situation.chip)}
                 <span className="evo-label">
                   {situation.paid ? (applied ? `Paga em ${shortDay(applied.entry.date)}` : "Paga")
-                    : situation.official ? "Falta pagar" : situation.unsure ? "Soma das compras" : "Pelas compras, até agora"}
+                    : situation.unconfirmed ? "Sem confirmação" : situation.official ? "Falta pagar"
+                    : situation.unsure ? "Soma das compras" : "Pelas compras, até agora"}
                 </span>
-                <strong className="evo-big">{money(situation.paid ? situation.total : situation.left)}</strong>
+                <strong className="evo-big">{money(situation.paid ? situation.total : situation.unconfirmed || situation.left)}</strong>
+                {situation.unconfirmed > 0 && (
+                  <p className="evo-source">
+                    <Icon name="info" size={14} />
+                    O banco cobra mais que as compras, e o pagamento que você ligou ainda cobre essa diferença.
+                  </p>
+                )}
                 {situation.official ? (
                   <>
                     <dl className="summary-totals">
                       <div><dt>Fatura</dt><dd>{money(situation.total)}</dd></div>
-                      <div><dt>Mínimo</dt><dd>{situation.official.minimumPayment == null ? "—" : money(situation.official.minimumPayment)}</dd></div>
+                      {situation.official.minimumPayment != null && <div><dt>Mínimo</dt><dd>{money(situation.official.minimumPayment)}</dd></div>}
                       <div><dt>Já pago</dt><dd>{money(situation.paidAmount)}</dd></div>
                     </dl>
                     <p className="evo-source">
@@ -127,7 +138,8 @@ export default function BillView({
                 ) : (
                   <p className="evo-source">
                     <Icon name="info" size={14} />
-                    {situation.unsure ? "Não sei se esta fatura foi paga: o banco não mandou o número dela e nenhum pagamento foi ligado."
+                    {situation.empty ? "Nenhuma compra nesta fatura."
+                      : situation.unsure ? "Não sei se esta fatura foi paga: o banco não mandou o número dela e nenhum pagamento foi ligado."
                       : noBill ? "Este banco ainda não informou nenhuma fatura. O valor é a soma das compras e pode mudar."
                       : "O banco ainda não mandou o valor oficial. Este é a soma das compras e pode mudar."}
                   </p>
@@ -136,7 +148,11 @@ export default function BillView({
                   <button type="button" className="text-button evo-link" onClick={() => setSheet({ kind: "receipt", id: applied.id })}>
                     Ver o pagamento <Icon name="chevronRight" size={15} />
                   </button>
-                ) : situation.left > 0 && invoice.total > invoice.paid && (
+                ) : situation.unconfirmed > 0 ? linkable(invoice) > 0 && (
+                  <button type="button" className="button evo-tap" disabled={!online} onClick={() => confirmPaid(invoice)}>
+                    <Icon name="check" size={16} /> Já paguei
+                  </button>
+                ) : situation.left > 0 && linkable(invoice) > 0 && (
                   <button type="button" className="text-button evo-link" disabled={!online} onClick={() => openEditor({ type: "settle", item: invoice })}>
                     Já paguei: vincular pagamento <Icon name="chevronRight" size={15} />
                   </button>

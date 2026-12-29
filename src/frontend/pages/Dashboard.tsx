@@ -244,7 +244,8 @@ export default function Dashboard({
               </button>
             </header>
             {data.upcoming.slice(0, 3).map((entry) => (
-              entry.recurrenceId && matchFor(data, { ruleId: entry.recurrenceId }, "suggested") ? (
+              entry.recurrenceId && matchFor(data, { ruleId: entry.recurrenceId }, "suggested")
+                && !matchActions.hidden.has(matchFor(data, { ruleId: entry.recurrenceId }, "suggested")!.id) ? (
                 <button type="button" className="transaction card-row" key={entry.id} data-opens="commitments" onClick={() => navigate("commitments")}>
                   <EntryBadge entry={entry} />
                   <span className="transaction-info">

@@ -4,18 +4,23 @@ import { invoiceAmounts } from './invoiceAmounts.ts';
 /** What the "Fatura do banco" screen shows of one invoice; amounts in cents. */
 export function billSituation(invoice: Invoice, today: string) {
   const official = invoice.bill ?? null;
-  const { total, paid: paidAmount, left } = invoiceAmounts(invoice);
+  const { total, paid: paidAmount, left, unconfirmed } = invoiceAmounts(invoice);
   const { dueDate } = invoice; // already the adjusted, bank's or card's date (buildInvoices)
-  const paid = total > 0 && left === 0;
+  const paid = total > 0 && left === 0 && unconfirmed === 0;
   const open = !official && Boolean(invoice.closingDate && invoice.closingDate >= today);
-  // No number from the bank and no payment linked: after the due date the app just doesn't know.
-  const unsure = !official && !open && !paid && invoice.paid === 0 && Boolean(dueDate && dueDate < today);
-  return { official, total, paidAmount, left, dueDate, paid, open, unsure, chip: chip() };
+  // Nothing was bought and the bank sent no number: there is nothing to be paid or not.
+  const empty = total <= 0 && paidAmount === 0;
+  // The app just doesn't know: the linked payment may cover the difference the bank charged, or
+  // there is no number from the bank, no payment linked and the due date has passed.
+  const unsure = unconfirmed > 0
+    || (!official && !open && !empty && invoice.paid === 0 && Boolean(dueDate && dueDate < today));
+  return { official, total, paidAmount, left, unconfirmed, dueDate, paid, open, empty, unsure, chip: chip() };
 
   function chip(): { text: string; tone: 'ok' | 'warn' | 'danger' | 'neutral' } {
     if (paid) return { text: 'Paga', tone: 'ok' };
     if (unsure) return { text: 'Sem confirmação', tone: 'neutral' };
     if (open) return { text: 'Fatura aberta', tone: 'warn' };
+    if (empty) return { text: 'Sem valor a pagar', tone: 'neutral' };
     if (!dueDate) return { text: 'A pagar', tone: 'warn' };
     const days = Math.round((Date.parse(`${dueDate}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000);
     if (days < 0) return { text: `Venceu há ${-days} ${days === -1 ? 'dia' : 'dias'}`, tone: 'danger' };
@@ -42,7 +47,8 @@ export function billCosts(bill: CardBill | null | undefined) {
 
 /**
  * What each bank charged, from the bills and from the entries the bank marks as charges. A charge is
- * never counted twice: when a bill informs its charges, the marked entries of that bill are ignored.
+ * never counted twice: when a bill informs its charges, the marked entries of that bill are ignored,
+ * and so are those of the same card and month when it lists any charge.
  */
 export function costsByBank(bills: CardBill[], entries: Entry[], cards: { id: string; accountId?: string }[]) {
   const totals = new Map<string, number>();
@@ -51,13 +57,17 @@ export function costsByBank(bills: CardBill[], entries: Entry[], cards: { id: st
     if (bank) totals.set(bank, (totals.get(bank) ?? 0) + amount);
   };
   const informed = new Set<string>();
+  // Invoices whose bill lists charges: a marked entry of theirs may be one of those, linked or not.
+  const charged = new Set<string>();
   for (const bill of bills) {
     if (!bill.financeCharges) continue;
     informed.add(bill.id);
+    if (bill.financeCharges.some((line) => line.amount !== 0)) charged.add(`${bill.cardId}:${bill.month}`);
     add(bankOf(bill.cardId), bill.financeCharges.reduce((sum, line) => sum + line.amount, 0));
   }
   for (const entry of entries) {
     if (!entry.bankFee || (entry.billId && informed.has(entry.billId))) continue;
+    if (entry.cardId && charged.has(`${entry.cardId}:${entry.invoiceMonth ?? entry.date.slice(0, 7)}`)) continue;
     // A charge is money out (negative); a refunded charge comes back and lowers the total.
     add(bankOf(entry.cardId, entry.accountId), -entry.amount);
   }

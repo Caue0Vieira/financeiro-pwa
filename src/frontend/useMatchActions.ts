@@ -61,13 +61,16 @@ export function useMatchActions(numbers: BankNumbers | undefined, refresh: () =>
 
   const reject = (id: string) => write((numbers) => numbers.rejectMatch(id));
   const accept = (id: string) => write((numbers) => numbers.acceptMatch(id));
+  // An invoice payment may not cover the whole bill: it is noted, not called paid.
+  const noted = (match: PanelMatch, name: string, income: boolean) => (match.kind === "invoice_payment"
+    ? `Pagamento da ${name} anotado.` : `${name}: marcado como ${income ? "recebido" : "pago"}.`);
 
   return {
     hidden,
     busy,
     accept: (match: PanelMatch, name: string, income = false) => write(
       (numbers) => numbers.acceptMatch(match.id),
-      () => latest.current.notify(`${name}: marcado como ${income ? "recebido" : "pago"}.`, "success", () => void reject(match.id)),
+      () => latest.current.notify(noted(match, name, income), "success", () => void reject(match.id)),
     ),
     deny(match: PanelMatch, income = false) {
       hide(match.id, true);
@@ -78,16 +81,16 @@ export function useMatchActions(numbers: BankNumbers | undefined, refresh: () =>
         if (waiting.current.delete(match.id)) hide(match.id, false);
       });
     },
-    undo: (match: PanelMatch, name: string) => write(
+    undo: (match: PanelMatch, name: string, income = false) => write(
       (numbers) => numbers.rejectMatch(match.id),
-      () => latest.current.notify(`Desfeito. ${name} voltou para a pagar.`, "success", () => void accept(match.id)),
+      () => latest.current.notify(`Desfeito. ${name} voltou para a ${income ? "receber" : "pagar"}.`, "success", () => void accept(match.id)),
     ),
     async confirm(match: PanelMatch) {
       if (!match.confirmedAt) await write((numbers) => numbers.acceptMatch(match.id), () => latest.current.notify("Anotado.", "success"));
     },
-    redo: (match: PanelMatch, name: string) => write(
+    redo: (match: PanelMatch, name: string, income = false) => write(
       (numbers) => numbers.acceptMatch(match.id),
-      () => latest.current.notify(`${name}: marcado como pago.`, "success", () => void reject(match.id)),
+      () => latest.current.notify(noted(match, name, income), "success", () => void reject(match.id)),
     ),
   };
 }

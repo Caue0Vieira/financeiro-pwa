@@ -6,7 +6,8 @@ import { failed, matchFor, paidBills, questions, shortDay, toPayNow } from "../n
 import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
 import { BankIcon } from "../components/BankIcon";
-import { invoiceAmounts, invoicesSummary } from "../invoiceAmounts";
+import { billSituation } from "../bill";
+import { invoiceAmounts, invoicesSummary, linkable } from "../invoiceAmounts";
 import { EntryBadge, Entries, Icon, LeftOfTotal, PageHeading } from "../components/common";
 import {
   installmentPlans,
@@ -75,6 +76,7 @@ export default function Commitments({
   matchActions,
   refresh,
   openBill,
+  confirmPaid,
 }: {
   data: Dashboard;
   /** Set while `data` is not the month chosen: shown in place of its numbers. */
@@ -85,6 +87,7 @@ export default function Commitments({
   matchActions: MatchActions;
   refresh: () => Promise<void>;
   openBill: OpenBill;
+  confirmPaid: ConfirmPaid;
 }) {
   const online = useOnline();
   const [sheet, setSheet] = useState<MatchSheet | null>(null);
@@ -111,7 +114,7 @@ export default function Commitments({
       </div>
     </>
   );
-  const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden }, openBill);
+  const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden }, openBill, confirmPaid, online);
   // Open when there is something to look at: paid by itself, to confirm or undone.
   const hasMatches = data.matches?.some((match) => match.month === data.month && match.recurrenceId);
   // Rules that only start in a later month are left for the full screen.
@@ -166,7 +169,7 @@ export default function Commitments({
                 )}
               </ul>
             </div>
-          ) : nothingListed(data, data.month) ? (
+          ) : nothingListed(data, data.month) && !toPay.incomplete ? (
             <EmptyScene kind="con"><p className="commitments-clear">Nada pendente neste mês. Contas e faturas aparecem sozinhas quando o banco manda os lançamentos.</p></EmptyScene>
           ) : toPay.incomplete ? null : (
             <p className="commitments-clear">Nada pendente neste mês.</p>
@@ -282,6 +285,7 @@ export function CommitmentDetail({
   matchActions,
   openBill,
   refresh,
+  confirmPaid,
 }: {
   view: CommitmentView;
   data: Dashboard;
@@ -292,10 +296,12 @@ export function CommitmentDetail({
   matchActions: MatchActions;
   openBill: OpenBill;
   refresh: () => Promise<void>;
+  confirmPaid: ConfirmPaid;
 }) {
+  const online = useOnline();
   const [sheet, setSheet] = useState<MatchSheet | null>(null);
   const { groups, plans, oneOff, otherCardEntries } = commitmentData(data);
-  const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden }, openBill);
+  const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden }, openBill, confirmPaid, online);
   const { title, addLabel, mode } = views[view];
   if (placeholder) return (
     <>
@@ -335,7 +341,7 @@ export function CommitmentDetail({
     );
   } else if (view === "invoices") {
     const { valued, left, paid } = invoicesSummary(data.invoices);
-    detail = valued.length ? `${money(left)} a pagar${paid > 0 ? ` · ${money(paid)} já pago` : ""}` : undefined;
+    detail = valued.length && !failed(data, "invoices") ? `${money(left)} a pagar${paid > 0 ? ` · ${money(paid)} já pago` : ""}` : undefined;
     body = failed(data, "invoices") ? <PartError onRetry={refresh}>As faturas do cartão não vieram.</PartError> : (
       <>
         {data.invoices.length ? rows.invoices(data.invoices) : <div className="empty">Nenhuma fatura neste mês.</div>}
@@ -382,6 +388,7 @@ export function CommitmentDetail({
 
 type Matches = { open: (sheet: MatchSheet) => void; hidden: ReadonlySet<string> };
 type OpenBill = (cardId: string, month: string) => void;
+type ConfirmPaid = (invoice: Invoice) => void;
 
 /** What the bank says about one bill of the month: paid by itself, to confirm or undone. */
 function billState(data: Dashboard, item: RecurringItem, matches: Matches) {
@@ -397,7 +404,7 @@ function billState(data: Dashboard, item: RecurringItem, matches: Matches) {
   return rejected ? { kind: "undone" as const, match: rejected } : null;
 }
 
-function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, openBill: OpenBill) {
+function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, openBill: OpenBill, confirmPaid: ConfirmPaid, online: boolean) {
   const cardName = (id?: string) => data.cards.find((card) => card.id === id)?.name;
   return {
     /** On "Contas a pagar" (`proof`) a paid or undone bill opens what happened; elsewhere, the editor. */
@@ -436,7 +443,8 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, o
         const applied = matchFor(data, { cardId: i.cardId }, "applied");
         const suggested = matchFor(data, { cardId: i.cardId }, "suggested");
         const amounts = invoiceAmounts(i);
-        const settled = amounts.total > 0 && amounts.left === 0;
+        const settled = amounts.total > 0 && amounts.left === 0 && amounts.unconfirmed === 0;
+        const unsure = billSituation(i, todayInSaoPaulo()).unsure;
         const paidAlone = applied && settled;
         const estimated = card?.closingDaySource === "estimate" && !i.adjusted;
         const row = (
@@ -457,7 +465,8 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, o
                   {[
                     card?.archived && "Cartão excluído",
                     !compact && i.closingDate && `Fecha ${dateLabel(i.closingDate)}${estimated ? " (estimado)" : ""}`,
-                    i.dueDate && `Vence ${dateLabel(i.dueDate)}`,
+                    amounts.unconfirmed > 0 ? `Sem confirmação de ${money(amounts.unconfirmed)}`
+                      : unsure ? "Sem confirmação" : i.dueDate && `Vence ${dateLabel(i.dueDate)}`,
                     !compact && i.adjusted && "Datas ajustadas",
                     amounts.paid > 0 && `${money(amounts.paid)} já pago`,
                   ].filter(Boolean).join(" · ")}
@@ -477,7 +486,12 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, o
                     <Icon name="calendar" size={15} /> Editar datas
                   </button>
                 )}
-                {amounts.left > 0 && (
+                {amounts.unconfirmed > 0 && linkable(i) > 0 && (
+                  <button className="text-button" disabled={!online} onClick={() => confirmPaid(i)}>
+                    <Icon name="check" size={15} /> Já paguei
+                  </button>
+                )}
+                {amounts.left > 0 && linkable(i) > 0 && (
                   <button className="text-button" onClick={() => setModal({ type: "settle", item: i })}>
                     Vincular pagamento
                   </button>
@@ -569,7 +583,8 @@ function RecurringRow({
   const amount = money(Math.abs(state?.kind === "paid" ? state.match.entry.amount : rule.amount));
   const said = state?.kind === "paid" ? `${income ? "Recebido" : "Paga"} sozinha em ${shortDay(state.match.entry.date)}`
     : state?.kind === "ask" ? `${income ? "Parece recebida" : "Parece paga"} · confirmar${proof ? "" : " acima"}`
-    : state?.kind === "undone" && pending ? `${pending.date < todayInSaoPaulo() ? "Venceu" : "Vence"} ${shortDay(pending.date)} · você disse que não é`
+    : state?.kind === "undone" && pending ? `${income ? (pending.date < todayInSaoPaulo() ? "Era para" : "Entra")
+      : pending.date < todayInSaoPaulo() ? "Venceu" : "Vence"} ${shortDay(pending.date)} · você disse que não é`
     : null;
   return (
     <button

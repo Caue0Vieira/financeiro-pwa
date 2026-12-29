@@ -336,6 +336,8 @@ export async function syncItem(
   // Only a complete answer says an announced installment is gone.
   const whole = item.status === "UPDATED" && (!item.executionStatus || item.executionStatus === "SUCCESS")
     && !staleProducts(item).some((product) => product === "creditCards" || product === "transactions");
+  /** Stored entries that already stood for an incoming one in this run: each does it for one only. */
+  const spoken = new Set<Fingerprinted>();
   /** Every id each card's accounts sent in this run. */
   const sentByCard = new Map<string, Set<string>>();
   const oversized: PluggyAccount[] = [];
@@ -469,7 +471,7 @@ export async function syncItem(
         // requests, also when they wait for the next run.
         const looking = new Set(fresh.map(fingerprint));
         const others = feeding(target.id).filter((other) => other.id !== account.id);
-        if (others.length && before.some((row) => row.external_id && !olderThanIt(row) && looking.has(fingerprint(row)))) {
+        if (others.length && before.some((row) => row.external_id && !spoken.has(row) && !olderThanIt(row) && looking.has(fingerprint(row)))) {
           const sent = new Set<string>();
           for (const other of others) {
             // From the earlier of the two windows, so the read also serves that account's own turn.
@@ -477,7 +479,7 @@ export async function syncItem(
           }
           before = before.filter((row) => !row.external_id || !sent.has(row.external_id));
         }
-        fresh = skipAlreadyThere(fresh, before);
+        fresh = skipAlreadyThere(fresh, before, spoken);
       }
       const toInsert = fresh
         .map((row) => ({
@@ -600,20 +602,23 @@ const fingerprint = (row: { occurred_on: string; amount_cents: number; descripti
  * transaction ids, so the external id can't tell what is already there. Skips as many rows per
  * (date, amount, description) as the target already holds, so two identical purchases of one day
  * still come in twice when only one was there. `existing` must not include rows whose external id
- * the bank still sends, or an earlier run of the same item would eat its own rows.
+ * the bank still sends, or an earlier run of the same item would eat its own rows. A row that
+ * stood for one entry is added to `used` and skips no other, also for a sibling account.
  */
 type Fingerprinted = { occurred_on: string; amount_cents: number; description: string };
-export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: Fingerprinted[]) {
-  const held = new Map<string, number>();
-  for (const row of existing) held.set(fingerprint(row), (held.get(fingerprint(row)) ?? 0) + 1);
-  return fresh.filter((row) => {
+export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: Fingerprinted[], used = new Set<Fingerprinted>()) {
+  const held = new Map<string, Fingerprinted[]>();
+  for (const row of existing) {
+    if (used.has(row)) continue;
     const key = fingerprint(row);
-    const left = held.get(key) ?? 0;
-    if (left > 0) {
-      held.set(key, left - 1);
-      return false;
-    }
-    return true;
+    const same = held.get(key);
+    if (same) same.push(row);
+    else held.set(key, [row]);
+  }
+  return fresh.filter((row) => {
+    const match = held.get(fingerprint(row))?.pop();
+    if (match) used.add(match);
+    return !match;
   });
 }
 

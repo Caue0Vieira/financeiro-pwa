@@ -676,3 +676,76 @@ test('what was stored before the connection was registered never asks the siblin
   assert.deepEqual([first.partial, first.inserted], [true, 0]);
   assert.deepEqual(rowsOf(db), before);
 });
+
+/** Duas contas do banco que caem na mesma conta do app. */
+const both = (itemId, transactions) => ({ ...pluggyItem(itemId, transactions), accounts: async () => [
+  { id: 'pa-bank', type: 'BANK', name: 'Conta', balance: 100 },
+  { id: 'pa-savings', type: 'BANK', name: 'Poupança', balance: 100 },
+] });
+const readBoth = async (db, itemId, transactions) => (await syncItem(db, both(itemId, transactions), user, itemId)).inserted;
+
+test('on the first read, an identical entry in each sibling account is two entries', async () => {
+  const db = memoryDb();
+  link(db, 'item-1');
+  const history = {
+    'pa-bank': [on(2, 'c1', 'MERCADO', -40), on(1, 'c2', 'TARIFA', -5)],
+    'pa-savings': [on(3, 's1', 'RENDA', 2), on(1, 's2', 'TARIFA', -5)],
+  };
+  assert.equal(await readBoth(db, 'item-1', history), 4);
+  assert.equal(await readBoth(db, 'item-1', history), 0);
+  assert.equal(db.tables().transactions.length, 4);
+});
+
+/** Banco com uma compra antiga, desligado e ligado de novo com corrente e poupança na mesma conta. */
+async function oneOldTwoAccounts() {
+  const db = memoryDb();
+  link(db, 'item-old');
+  await readBoth(db, 'item-old', { 'pa-bank': [on(1, 'o1', 'TARIFA', -5)] });
+  disconnect(db, 'item-old');
+  link(db, 'item-new');
+  db.tables().pluggy_items.find((row) => row.item_id === 'item-new').created_at = '999999';
+  return db;
+}
+/** O lançamento antigo volta com id novo e a outra conta traz um novo, idêntico. */
+const oldAgainAndNew = { 'pa-bank': [on(1, 'n1', 'TARIFA', -5)], 'pa-savings': [on(1, 's1', 'TARIFA', -5)] };
+
+test('after a reconnection, one old entry holds back only one entry of the sibling accounts', async () => {
+  const db = await oneOldTwoAccounts();
+  for (let reading = 1; reading <= 3; reading++) {
+    assert.equal(await readBoth(db, 'item-new', oldAgainAndNew), reading === 1 ? 1 : 0, `read ${reading}`);
+    assert.equal(db.tables().transactions.length, 2, `read ${reading}`);
+  }
+});
+
+test('one old entry holds back only one, also when the accounts change order between reads', async () => {
+  const db = await oneOldTwoAccounts();
+  assert.equal(await readBoth(db, 'item-new', oldAgainAndNew), 1);
+  for (const [first, second] of [['pa-bank', 'pa-savings'], ['pa-savings', 'pa-bank']]) {
+    const links = db.tables().pluggy_accounts;
+    links.find((row) => row.pluggy_account_id === first).synced_at = '2026-01-01T00:00:00.000Z';
+    links.find((row) => row.pluggy_account_id === second).synced_at = '2026-01-02T00:00:00.000Z';
+    db.tables().pluggy_items.find((row) => row.item_id === 'item-new').last_synced_at = new Date().toISOString();
+    assert.equal(await readBoth(db, 'item-new', oldAgainAndNew), 0, `${first} first`);
+    assert.equal(db.tables().transactions.length, 2, `${first} first`);
+  }
+});
+
+test('two old entries hold back the two that come back, one in each sibling account', async () => {
+  const db = memoryDb();
+  link(db, 'item-old');
+  assert.equal(await readBoth(db, 'item-old', { 'pa-bank': [on(1, 'o1', 'TARIFA', -5)], 'pa-savings': [on(1, 'o2', 'TARIFA', -5)] }), 2);
+  disconnect(db, 'item-old');
+  link(db, 'item-new');
+  assert.equal(await readBoth(db, 'item-new', oldAgainAndNew), 0);
+  assert.equal(db.tables().transactions.length, 2);
+});
+
+test('a partial run followed by a whole one still ends with the old entry and the new one', async () => {
+  const db = await oneOldTwoAccounts();
+  const { bank, budget } = metered('item-new', oldAgainAndNew, 3);
+  const cut = await syncItem(db, bank, user, 'item-new', { budget });
+  assert.deepEqual([cut.partial, cut.inserted], [true, 0]);
+  const rest = metered('item-new', oldAgainAndNew, 99);
+  assert.equal((await syncItem(db, rest.bank, user, 'item-new', { budget: rest.budget })).inserted, 1);
+  assert.equal(db.tables().transactions.length, 2);
+});

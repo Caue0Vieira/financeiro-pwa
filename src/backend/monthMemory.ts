@@ -37,7 +37,8 @@ export function rememberMonths(service: FinanceService, now = Date.now) {
     async dashboard(month) {
       const started = generation;
       const data = await service.dashboard(month);
-      if (started === generation) months.set(month, { data, at: now() });
+      // A panel with a part that failed to load is read again next time.
+      if (started === generation && !data.failedParts?.length) months.set(month, { data, at: now() });
       return data;
     },
     invoices(month) {

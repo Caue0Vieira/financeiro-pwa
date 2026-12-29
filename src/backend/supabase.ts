@@ -674,9 +674,14 @@ export function createSupabaseService(
         case "confirmInvestmentRedeemed":
           fail((await db.rpc("confirm_investment_redeemed", { p_id: action.id })).error);
           break;
-        case "undoInvestmentRedeemed":
-          fail((await db.rpc("undo_investment_redeemed", { p_id: action.id })).error);
+        case "undoInvestmentRedeemed": {
+          const { error } = await db.rpc("undo_investment_redeemed", { p_id: action.id });
+          // CT001: the database refuses with the reason (another position took its place). Thrown as
+          // an Error so that the screen shows it.
+          if (error?.code === "CT001") throw Object.assign(new Error(error.message), { code: error.code });
+          fail(error);
           break;
+        }
         case "saveInvestmentMovement": {
           const movement = action.movement;
           const { error } = await db.from("investment_movements").upsert({

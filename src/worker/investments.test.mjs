@@ -813,6 +813,9 @@ test('the same ids under another connection move there: the total is right from 
     assert.deepEqual(open(db), sorted(list));
     await sync(db, list, { id: 'item-2' });
     assert.equal(total(db), before);
+    // A position that only moved was never closed: its history has no zero.
+    const moved = db.tables().investments.filter((row) => !row.external_id.endsWith('-2') && !row.closed).map((row) => row.id);
+    assert.deepEqual(db.tables().investment_valuations.filter((entry) => moved.includes(entry.investment_id) && entry.value_cents === 0), []);
   }
 });
 

@@ -293,17 +293,20 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     || list.some((investment) => investment.id === row.external_id && investment.status === "TOTAL_WITHDRAWAL"
       && (investment.balance ?? investment.amount ?? null) === null)));
   // Open positions of every connection: an id new here may be one of them, after connecting the bank again.
-  type Open = Asset & { id: string; pluggy_item_id: string; institution: string; bank_silent_since: string | null };
+  type Open = Asset & { id: string; external_id: string; pluggy_item_id: string; institution: string; bank_silent_since: string | null };
   let open: Open[] = [];
   if (list.some((investment) => !known.has(investment.id) && (investment.balance ?? investment.amount ?? 0) > 0)) {
     const found = await db.from("investments")
-      .select("id, pluggy_item_id, institution, name, matures_on, asset_code, issued_on, quantity, value_cents, bank_silent_since")
+      .select("id, external_id, pluggy_item_id, institution, name, matures_on, asset_code, issued_on, quantity, value_cents, bank_silent_since")
       .eq("user_id", userId).eq("source", "pluggy").eq("closed", false);
     fail(found.error);
     open = ((found.data ?? []) as Open[]).filter((row) => Number(row.value_cents) > 0);
   }
+  /** Ids another connection holds: the same position moving here, not a new one. */
+  const elsewhere = new Set(open.map((row) => row.external_id));
+  const isNew = (externalId: string) => !known.has(externalId) && !elsewhere.has(externalId);
   /** New ids that may end up held are read last: never saved, they would stay first in the queue. */
-  const mayWait = new Set(list.filter((investment) => !known.has(investment.id)
+  const mayWait = new Set(list.filter((investment) => isNew(investment.id)
     && open.some((row) => row.name === investment.name?.trim() && row.matures_on === day(investment.dueDate))).map((investment) => investment.id));
   /** Had money and the bank now says nothing or zero: it needs its movements to know why. */
   const emptied = new Set([
@@ -375,7 +378,7 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
 
   // The same asset under a new id (transferred, re-created, or the bank connected again): the old
   // position leaves only when that is clear; in doubt the new one waits, so nothing counts twice.
-  const fresh = mapped.filter((row) => !known.has(row.external_id) && !row.closed && row.value_cents > 0);
+  const fresh = mapped.filter((row) => isNew(row.external_id) && !row.closed && row.value_cents > 0);
   const listed = new Set(list.map((investment) => investment.id));
   // A new id stands for an old one only right after the old one goes quiet, or when the bank stopped
   // informing everything the connection had (connected again). Later, next to positions still informed,
@@ -436,7 +439,7 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   for (const row of leaving) left.add(row.external_id);
 
   // The bank connected again as another connection: what the old one stopped informing moved here.
-  const others = open.filter((row) => row.pluggy_item_id !== item.id);
+  const others = open.filter((row) => row.pluggy_item_id !== item.id && !listed.has(row.external_id));
   // Only from a connection that informs nothing anymore.
   const alive = new Set(others.filter((row) => !row.bank_silent_since).map((row) => row.pluggy_item_id));
   const dead = new Set(others.filter((row) => !alive.has(row.pluggy_item_id)));
@@ -460,19 +463,19 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   const held = new Set(waiting.map((row) => row.external_id));
   const kept = rows.filter((row) => !held.has(row.external_id));
 
-  const ids = new Map([...known].map(([externalId, row]) => [externalId, row.id]));
-  for (let i = 0; i < kept.length; i += 200) {
-    const upserted = await db.from("investments").upsert(kept.slice(i, i + 200), { onConflict: "user_id,external_id" }).select("id, external_id");
-    fail(upserted.error);
-    for (const { id, external_id } of (upserted.data ?? []) as { id: string; external_id: string }[]) ids.set(external_id, id);
-  }
-
+  // Old out before new in: a failure in between leaves a gap the next sync fills, never both counted.
   const closing = [...leaving, ...moved].map((row) => row.id);
   if (closing.length) {
     const closed = await db.from("investments")
       .update({ closed: true, value_cents: 0, gross_cents: 0, as_of: today, bank_silent_since: null, synced_at: new Date().toISOString() })
       .eq("user_id", userId).in("id", closing);
     fail(closed.error);
+  }
+  const ids = new Map([...known].map(([externalId, row]) => [externalId, row.id]));
+  for (let i = 0; i < kept.length; i += 200) {
+    const upserted = await db.from("investments").upsert(kept.slice(i, i + 200), { onConflict: "user_id,external_id" }).select("id, external_id");
+    fail(upserted.error);
+    for (const { id, external_id } of (upserted.data ?? []) as { id: string; external_id: string }[]) ids.set(external_id, id);
   }
   // A partial answer that brought the lookalike of a position it left out: that one is marked too, so
   // it shows even if the connection never completes.

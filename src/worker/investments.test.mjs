@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { appliedFrom, leavesGap, assetClassOf, mapInvestment, mapMovement, movementKindOf, syncInvestments, yieldTerms } from './investments.ts';
+import { investmentFromRow, noMarketData, withAnalysis } from '../backend/investmentData.ts';
 import { marketRefreshDue, refreshMarketData, refreshMarketRates, refreshTreasuryPrices } from './marketData.ts';
 import { saoPauloDate } from './mapping.ts';
 import { PluggyError } from './pluggy.ts';
@@ -370,6 +371,26 @@ test('positions that all come without a balance, on a connection made without in
   assert.equal((await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, without)).status, 'synced');
 });
 
+test('recovered positions sent again as fully withdrawn, with no redemption in the movements, keep the value and ask to connect again', async () => {
+  const without = { ...item, products: ['ACCOUNTS', 'TRANSACTIONS'] };
+  const all = [{ ...lci, dueDate: '2031-09-01' }, reit, stock, { ...stock, id: 'inv-buys', name: 'Ação Fictícia', code: 'FICT3' }];
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: all }), user, item);
+  // As the recovery leaves them: open, with the last value and its date, marked days ago.
+  for (const row of db.tables().investments) Object.assign(row, { bank_silent_since: dayAgo(4), quantity: null });
+  const before = state(db);
+  // No movement at all for three of them; the last one only has recent buys.
+  const zeroed = pluggyFake({ investments: all.map(withdrawn), transactions: { 'inv-buys': [buy('tx-b1', dayAgo(20), 100), buy('tx-b2', dayAgo(10), 100)] } });
+  for (let run = 0; run < 2; run++) {
+    assert.equal((await syncInvestments(db, zeroed, user, without)).status, 'reconnect');
+    assert.deepEqual(state(db), before);
+  }
+  // Past maturity the money is back: it leaves.
+  db.tables().investments[0].matures_on = today;
+  await syncInvestments(db, zeroed, user, without);
+  assert.deepEqual(state(db)['inv-lci'].slice(0, 2), [true, 0]);
+});
+
 test('a position the owner confirmed as redeemed does not come back empty', async () => {
   const db = memoryDb({ pluggy_items: seedItem() });
   await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, item);
@@ -705,4 +726,28 @@ test('N2: a bad reread of an operation already saved in full does not hole the h
   // One never saved still does.
   await sync([{ ...bought(100), value: null, amount: 0 }, { ...bought(5), id: 'op-new', amount: 0 }]);
   assert.equal(db.tables().investments[0].history_gap, true);
+});
+
+test('D1: a new application read without the bank cost does not keep the old one', async () => {
+  const cases = [['CDB sem quantidade', cdb], ['CDB com quantidade 1', { ...cdb, quantity: 1 }],
+    ['fundo sem quantidade', fund], ['fundo com quantidade 1', { ...fund, quantity: 1 }]];
+  for (const [name, asset] of cases) {
+    const db = memoryDb({ pluggy_items: seedItem() });
+    const first = buy('op-1', '2026-06-01', 1_000);
+    const sync = (sent, transactions) => syncInvestments(db,
+      pluggyFake({ investments: [{ ...asset, ...sent }], transactions: { [asset.id]: transactions } }), user, item);
+    await sync({ amountOriginal: 1_000, balance: 1_100, amount: 1_100 }, [first]);
+    const added = { amountOriginal: null, balance: 6_100, amount: 6_100 };
+    const transactions = [first, buy('op-2', '2026-12-17', 5_000)];
+    // Twice: the old cost must not come back on the next reading either.
+    for (let run = 0; run < 2; run++) {
+      await sync(added, transactions);
+      const [row] = db.tables().investments;
+      assert.equal(row.bank_cost_cents, null, name);
+      // What the sheet shows: R$ 100 of gain or no result, never the application as gain.
+      const movements = db.tables().investment_movements.map((movement) => ({ date: movement.occurred_on, kind: movement.kind, amount: movement.amount_cents }));
+      const { position } = withAnalysis(investmentFromRow(row), noMarketData(), '2026-12-29', movements);
+      assert.ok([undefined, 10_000].includes(position.gain), `${name}: ${position.gain}`);
+    }
+  }
 });

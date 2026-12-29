@@ -103,7 +103,7 @@ test('imported investments are keyed by the Pluggy id, isolated per owner, and t
   await db.close();
 });
 
-// Migration 20261229150000_investment_redeem_confirm: "já resgatei" and its undo, only by the owner of a marked position.
+// Migration 20261229145000_investment_redeem_confirm: "já resgatei" and its undo, only by the owner of a marked position.
 test('the owner confirms a position the bank stopped informing as redeemed, and can undo it', async () => {
   const db = await migrated();
   const [ana, bia] = ['00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b2'];

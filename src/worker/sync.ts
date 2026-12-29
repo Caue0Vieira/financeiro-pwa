@@ -278,6 +278,24 @@ export async function syncItem(
     return holdings.get(target.id)!;
   };
 
+  // Installments charged before what a card's read reaches: asked once for all cards, and only when needed.
+  let earlier: (Slotted & { card_id: string })[] | undefined;
+  const earlierOf = async (cardId: string, since: string) => {
+    if (!earlier) {
+      const cardAccounts = accounts.filter((account) => links.get(account.id)!.card_id);
+      const { data, error } = await db.from("transactions")
+        .select("card_id, occurred_on, amount_cents, description, status, installment_number, installment_count")
+        .eq("user_id", userId).in("card_id", cardAccounts.map((account) => links.get(account.id)!.card_id!)).eq("source", "pluggy")
+        .gt("installment_count", 1).neq("status", "planned")
+        .lt("occurred_on", cardAccounts.map((account) => marginOf(dateFromOf(account))).sort().at(-1)!)
+        // The newest ones: what one answer holds. Anything older counts as unknown, which hides rather than repeats.
+        .order("occurred_on", { ascending: false }).limit(1000);
+      fail(error);
+      earlier = (data ?? []) as (Slotted & { card_id: string })[];
+    }
+    return earlier.filter((row) => row.card_id === cardId && row.occurred_on < since);
+  };
+
   let inserted = 0;
   const done = new Set<string>();
   // Settled after every account is in: the payments that reveal a card's closing day are on the bank side.
@@ -402,15 +420,12 @@ export async function syncItem(
       }
 
       let fresh = rows.filter((row) => !known.has(row.external_id));
-      // Rare: the installments from before the window say whether two equal purchases are in play.
-      const doubt = namesInDoubt([...there, ...fresh]);
-      const older = doubt.length
-        ? await db.from("transactions").select("occurred_on, amount_cents, description, status, installment_number, installment_count")
-          .eq("user_id", userId).eq(target.column, target.id).eq("source", "pluggy").gt("installment_count", 1)
-          .in("description", doubt).lt("occurred_on", marginOf(dateFrom))
-        : { data: [], error: null };
-      fail(older.error);
-      fresh = arrivedInstallments(rows, fresh, there, arrived, (older.data ?? []) as Slotted[]);
+      // Rare: what was charged before the window says whether a new announcement was already paid (early, say)
+      // or whether two equal purchases are in play.
+      const older = link.card_id && (inDoubt([...there, ...fresh]) || (readAt(account) && maybeCharged(fresh, since)))
+        ? await earlierOf(link.card_id, since)
+        : [];
+      fresh = arrivedInstallments(rows, fresh, there, arrived, older);
       if (!readAt(account) && fresh.length) {
         const own = new Set(rows.map((row) => row.external_id));
         fresh = skipAlreadyThere(fresh, there.filter((row) => !row.external_id || !own.has(row.external_id)));
@@ -556,32 +571,42 @@ const installmentRounding = 5;
 const samePurchase = (a: Slotted, b: Slotted) => a.description === b.description && a.installment_count === b.installment_count
   && Math.abs(Number(a.amount_cents) - Number(b.amount_cents)) <= installmentRounding;
 const sameSlot = (a: Slotted, b: Slotted) => a.installment_number === b.installment_number && samePurchase(a, b);
-/** Month the purchase of an installment began in, as a number. */
-const startOf = (row: Slotted) => Number(row.occurred_on.slice(0, 4)) * 12 + Number(row.occurred_on.slice(5, 7)) - row.installment_number!;
+const dayNumber = (date: string) => Date.parse(`${date}T00:00:00Z`) / 86_400_000;
+/** The day the purchase of an installment began: its date, one month back for each installment before it. */
+const startOf = (row: Slotted) => {
+  const date = new Date(`${row.occurred_on}T00:00:00Z`);
+  date.setUTCMonth(date.getUTCMonth() - (row.installment_number! - 1));
+  return date.getTime() / 86_400_000;
+};
+/** Days the bank's dates may slide between installments of one purchase (weekends, short months). */
+const sameStart = (a: Slotted, b: Slotted) => Math.abs(startOf(a) - startOf(b)) <= 15;
 
 /**
- * Whether a charge and an announced installment of the same number belong to two equal purchases,
- * told apart by what else was charged: a charge can't come before an earlier installment of the
- * announced one's purchase, and two purchases each with a history of their own stay two.
+ * Whether a charge and an announced installment of the same number belong to two equal purchases.
+ * Only when each is seen on its own: the announced one with another installment charged on its
+ * rhythm, the charge with the first installment on its own. Anything less certain counts as one (an
+ * early payment looks like an older purchase), so nothing counts twice; a hidden installment comes
+ * back when the bank charges it.
  */
 function ofAnother(a: Slotted, b: Slotted, known: Slotted[]) {
   if ((a.status === "planned") === (b.status === "planned")) return false;
   const [charge, planned] = a.status === "planned" ? [b, a] : [a, b];
-  const start = startOf(planned);
-  if (startOf(charge) === start) return false;
+  if (sameStart(charge, planned)) return false;
   const kin = known.filter((row) => row.status !== "planned" && samePurchase(row, planned) && row.installment_number !== planned.installment_number);
-  const own = kin.filter((row) => startOf(row) === start);
-  return own.some((row) => row.installment_number! < planned.installment_number! && row.occurred_on > charge.occurred_on)
-    || (own.length > 0 && kin.some((row) => startOf(row) === startOf(charge)));
+  return kin.some((row) => sameStart(row, planned))
+    && kin.some((row) => row.installment_number === 1 && sameStart(row, charge) && !sameStart(row, planned));
 }
 
-/** Purchases with an announced installment and a charge of its number that began in another month: one purchase or two? */
-function namesInDoubt(rows: (Slotted & { source?: string })[]) {
+/** An announced installment and a charge of its number that began at another time: one purchase or two? */
+function inDoubt(rows: (Slotted & { source?: string })[]) {
   const numbered = rows.filter((row) => row.installment_number && (row.source ?? "pluggy") === "pluggy");
   const charges = numbered.filter((row) => row.status !== "planned");
-  return [...new Set(numbered.filter((row) => row.status === "planned"
-    && charges.some((charge) => sameSlot(charge, row) && startOf(charge) !== startOf(row))).map((row) => row.description))];
+  return numbered.some((row) => row.status === "planned" && charges.some((charge) => sameSlot(charge, row) && !sameStart(charge, row)));
 }
+
+/** A newly announced installment of a purchase that began before `since` may have been charged before it. */
+const maybeCharged = (fresh: Slotted[], since: string) =>
+  fresh.some((row) => row.status === "planned" && row.installment_number && startOf(row) < dayNumber(since) + 3);
 
 /**
  * The installments the bank announced (planned rows) against what it sends now, so none counts
@@ -589,7 +614,7 @@ function namesInDoubt(rows: (Slotted & { source?: string })[]) {
  * an announcement of a number already there (the bank still sends it after charging, say) is left
  * out; and a planned row left over beside its charge leaves. Fills `arrived` with the planned rows
  * to update or remove and returns what is still new. `older` are installments from before what was
- * read, only to tell equal purchases apart (see namesInDoubt).
+ * read: they tell equal purchases apart, and one already charged still takes its announcement's place.
  */
 export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[], held: Held[], arrived: Record<string, unknown>[], older: Slotted[] = []) {
   const bank: (Held | T)[] = held.filter((row) => row.source === "pluggy" && row.installment_number);
@@ -606,6 +631,11 @@ export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[]
   };
   const evidence = [...all, ...older];
   const sameInstallment = (a: Slotted, b: Slotted) => sameSlot(a, b) && !ofAnother(a, b, evidence);
+  // Never more entries under a number than there are equal purchases; one proven apart adds to the count.
+  const room = (row: Slotted, slot: Slotted[]) => Math.max(copies(row), slot.some((other) => ofAnother(other, row, evidence)) ? 2 : 1);
+  const under = (row: Slotted) => bank.filter((other) => sameSlot(other, row));
+  // Charged before what was read, after this purchase began: it may be the one announced.
+  const paidBefore = (row: Slotted) => older.filter((other) => sameSlot(other, row) && dayNumber(other.occurred_on) >= startOf(row) - 15);
   for (const old of planned()) {
     const row = sent.get(old.external_id!);
     if (row && row.status === "confirmed") settle(old, row);
@@ -619,9 +649,11 @@ export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[]
       settle(quiet, row);
       continue;
     }
-    const full = bank.filter((other) => sameInstallment(other, row)).length >= copies(row);
-    if (full && row.status === "planned") continue;
-    if (full && waiting.length) {
+    if (row.status === "planned") {
+      const slot = [...under(row), ...paidBefore(row)];
+      if (slot.length >= room(row, slot)) continue;
+    }
+    if (waiting.length && bank.filter((other) => sameInstallment(other, row)).length >= copies(row)) {
       settle(waiting[0], row);
       continue;
     }
@@ -629,8 +661,8 @@ export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[]
     added.add(row);
   }
   for (const old of planned()) {
-    const slot = bank.filter((other) => sameInstallment(other, old));
-    if (slot.some((other) => other.status !== "planned") && slot.length > copies(old)) {
+    const slot = under(old);
+    if (slot.some((other) => other.status !== "planned") && slot.length > room(old, slot)) {
       arrived.push({ id: old.id, gone: true });
       bank.splice(bank.indexOf(old), 1);
       held.splice(held.indexOf(old), 1);

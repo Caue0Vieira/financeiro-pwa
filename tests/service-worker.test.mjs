@@ -82,7 +82,6 @@ async function offlineWorker(files) {
   const cache = {
     match: async (key) => stored.get(path(key))?.clone(),
     put: async (key, response) => { stored.set(path(key), response); },
-    add: async (key) => { stored.set(path(key), await fetch(key)); },
   };
   vm.runInNewContext(script, {
     self: { location: { origin }, addEventListener: (event, handler) => handlers.set(event, handler) },
@@ -124,6 +123,13 @@ test('does not keep a page whose files did not all arrive', async () => {
   const sw = await offlineWorker(files);
   const online = await sw.navigate('/');
   assert.equal(online.status, 200);
+  assert.ok(!sw.stored.has('/'));
+});
+
+test('never keeps the page in place of one of its files', async () => {
+  const sw = await offlineWorker({ ...appFiles, '/assets/index-a.js': ['text/html', '<h1>página</h1>'] });
+  await sw.navigate('/');
+  assert.ok(!sw.stored.has('/assets/index-a.js'));
   assert.ok(!sw.stored.has('/'));
 });
 

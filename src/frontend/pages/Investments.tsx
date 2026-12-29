@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import type { BankConnection, Dashboard, FinanceService, InvestmentMovement, InvestmentPlan } from "../../contracts";
-import { periodGain, type MonthlyReturn } from "../../investments/analysis";
+import { leftOut, periodGain, type MonthlyReturn } from "../../investments/analysis";
 import { signedPercent, termsLabel } from "../../investments/labels";
 import { addDays, shiftMonth, todayInSaoPaulo } from "../../date";
 import { Icon, PageHeading } from "../components/common";
@@ -55,6 +55,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
   const measured = useMemo(() => history && periodGain(history.valuations, history.flows, from), [history, from]);
   // "unsure": the balances moved in a way that can't be explained, so no result is shown at all.
   const yielded = measured === "unsure" ? null : measured;
+  const excluded = yielded ? leftOut(data.investments, yielded) : 0;
   const upcomingMaturities = data.investments.filter(({ maturesOn, value }) => value > 0 && maturesOn && maturesOn >= today && maturesOn <= addDays(today, 30))
     .sort((left, right) => left.maturesOn!.localeCompare(right.maturesOn!));
   useEffect(() => {
@@ -151,6 +152,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
               </p>
             )
           )}
+          {excluded > 0 && <p className="stale-total">Não inclui {excluded} {excluded === 1 ? "ativo" : "ativos"}</p>}
           {stale && <p className="stale-total">{stale}</p>}
         </header>
         <HistoryChart series={series} name="Patrimônio" empty="Registre avaliações em datas diferentes para ver a evolução." />

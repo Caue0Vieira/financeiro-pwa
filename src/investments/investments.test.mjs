@@ -4,7 +4,7 @@ import { businessDaysBetween, interestDays, isBusinessDay, dayNumber } from './c
 import { cdiReturn, curveFactor, incomeTaxRate, isTaxExempt, taxOnRedemption } from './curve.ts';
 import { emptyRates, ratesFromRows } from './rates.ts';
 import { findBond, parseTreasuryCsv, treasuryMarketValue } from './treasury.ts';
-import { analyzeInvestment, monthlyReturns, periodGain } from './analysis.ts';
+import { analyzeInvestment, leftOut, monthlyReturns, periodGain } from './analysis.ts';
 
 const near = (actual, expected, tolerance = 1e-9) => assert.ok(Math.abs(actual - expected) <= tolerance, `${actual} is not near ${expected}`);
 
@@ -369,4 +369,45 @@ test('a share that really fell keeps showing the fall, also next to a sale', () 
 test('a stretch left out does not take the other investments with it', () => {
   const valuations = [...balances([['01', 100_000], ['02', 60_000], ['03', 60_030]], true), ...flat('b', [['2026-12-01', 50_000], ['2026-12-03', 50_100]])];
   assert.equal(periodGain(valuations, [], '').gain, 30 + 100);
+});
+
+// The date rule in shares (review of 29/12): a price move as large as a trade is not the trade.
+const bought = (day, amount) => ({ investmentId: 'a', date: `2026-12-${day}`, kind: 'contribution', amount });
+
+test('D2: a purchase the balance does not show yet leaves a real rise alone', () => {
+  const rose = balances([['01', 2_000_000], ['02', 2_100_000]]);
+  assert.equal(periodGain(rose, [bought('03', 100_000)], '').gain, 100_000);
+});
+
+test('D2: a sale after a real fall of the same size is right once the next balance arrives', () => {
+  const fallen = balances([['01', 2_000_000], ['02', 1_600_000], ['03', 1_200_000]]);
+  assert.equal(periodGain(fallen, [redemption('03', 400_000)], '').gain, -400_000);
+});
+
+test('D2: a purchase from before the first balance does not swallow the rise of the first days', () => {
+  const rose = balances([['02', 2_000_000], ['03', 2_100_000]]);
+  assert.equal(periodGain(rose, [bought('01', 100_000)], '').gain, 100_000);
+  assert.deepEqual(monthOf(rose, [bought('01', 100_000)]), [5]);
+});
+
+test('D2: a sale after a similar fall goes to the balance that shows the sale', () => {
+  for (const points of [
+    [['01', 100_000], ['02', 70_000], ['03', 70_000], ['04', 70_000], ['05', 70_000], ['06', 40_000]],
+    // Sold the very next day, shown one balance later: the same distance to both falls.
+    [['01', 100_000], ['02', 70_000], ['03', 70_000], ['04', 40_000]],
+  ]) {
+    const sale = redemption(points.at(-2)[0], 30_000);
+    const result = periodGain(balances(points), [sale], '');
+    assert.equal(result.gain, -30_000);
+    assert.equal(Math.round(result.gainPct), -30, `${points.length} balances`);
+  }
+});
+
+test('D4: the result says when it leaves out more than a tenth of the money', () => {
+  const valuations = [...balances([['01', 10_000_000], ['02', 7_000_000]], true), ...flat('b', [['2026-12-01', 100_000], ['2026-12-02', 110_000]])];
+  const result = periodGain(valuations, [], '');
+  assert.deepEqual([result.gain, result.included], [10_000, ['b']]);
+  const held = [{ id: 'a', value: 7_000_000 }, { id: 'b', value: 110_000 }, { id: 'new', value: 50_000 }, { id: 'empty', value: 0 }];
+  assert.equal(leftOut(held, result), 2);
+  assert.equal(leftOut([{ id: 'b', value: 1_000_000 }, { id: 'new', value: 100_000 }], result), 0);
 });

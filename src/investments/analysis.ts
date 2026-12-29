@@ -202,8 +202,11 @@ function stretchesOf(valuations: readonly Valuation[], flows: readonly Flow[]) {
     const [target] = stretches
       .filter((stretch) => stretch !== source
         && day >= dayNumber(stretch.start.date) - window && day <= dayNumber(stretch.end.date) + window
-        && Math.abs(amount) >= stretch.start.value * 0.02 && off(stretch) <= slack)
-      .sort((a, b) => off(a) - off(b));
+        // A share's price swings look like small trades: only a large one is moved there.
+        && Math.abs(amount) >= stretch.start.value * (stretch.end.fixed ? 0.02 : 0.1) && off(stretch) <= slack)
+      // On a tie the closest date, and the later balance: the bank shows a movement after it happens.
+      .sort((a, b) => off(a) - off(b) || Math.abs(dayNumber(a.end.date) - day) - Math.abs(dayNumber(b.end.date) - day)
+        || b.end.date.localeCompare(a.end.date));
     if (!target) continue;
     if (source) source.flows = source.flows.filter((flow) => !moved.includes(flow));
     target.flows.push(...moved.map((flow) => ({ ...flow, date: target.end.date })));
@@ -236,7 +239,16 @@ export type PeriodGain = {
   cashIn: number;
   /** Percent over what was invested, an application weighing by the days it was there; missing when nothing was. */
   gainPct?: number;
+  /** The investments the result comes from; the others had nothing that could be measured. */
+  included: string[];
 };
+
+/** How many investments the result leaves out, when they hold more than 10% of the money; otherwise 0. */
+export function leftOut(investments: readonly { id: string; value: number }[], gain: PeriodGain) {
+  const out = investments.filter(({ id, value }) => value > 0 && !gain.included.includes(id));
+  const sum = (items: readonly { value: number }[]) => items.reduce((total, { value }) => total + value, 0);
+  return sum(out) > sum(investments) * 0.1 ? out.length : 0;
+}
 
 /**
  * What the portfolio yielded since `from` (ISO date, "" for everything), after taxes: how much each
@@ -253,6 +265,7 @@ export function periodGain(valuations: readonly Valuation[], flows: readonly Flo
   let base = 0;
   let measured = false;
   let doubted = false;
+  const included: string[] = [];
   for (const [id, list] of groupBy(valuations)) {
     const counted: Flow[] = [];
     let first: Valuation | undefined;
@@ -277,12 +290,13 @@ export function periodGain(valuations: readonly Valuation[], flows: readonly Flo
     }
     if (!first || !last) continue;
     measured = true;
+    included.push(id);
     const end = dayNumber(last.date);
     const length = end - dayNumber(first.date);
     base += first.value + counted.reduce((sum, flow) => sum + signedAmount(flow) * ((end - dayNumber(flow.date)) / length), 0);
   }
   if (!measured) return doubted ? "unsure" : null;
-  return { gain, cashIn, ...(base > 0 && { gainPct: (gain / base) * 100 }) };
+  return { gain, cashIn, included, ...(base > 0 && { gainPct: (gain / base) * 100 }) };
 }
 
 /**

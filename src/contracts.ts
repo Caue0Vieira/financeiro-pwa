@@ -510,6 +510,8 @@ export interface BankConnection {
   executionStatus?: string | null;
   /** Products the last bank update did not bring (column stale_products). */
   staleProducts?: BankProduct[];
+  /** Newest failure of a sync (table sync_errors); it still matters while newer than lastSyncedAt. */
+  lastProblem?: { at: string; stage: string; code: string } | null;
 }
 export type BankProduct = 'accounts' | 'creditCards' | 'transactions' | 'investments';
 /** The user's own Pluggy application, needed because Meu Pluggy only accepts the holder's accounts. */

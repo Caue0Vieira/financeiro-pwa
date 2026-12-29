@@ -234,3 +234,18 @@ test('duas sincronizações ao mesmo tempo não pedem o mesmo lote para a IA', a
   await Promise.all([env.invoke('/api/categorize'), env.invoke('/api/categorize'), env.invoke('/api/categorize')]);
   assert.equal(env.aiCalls(), 1);
 });
+
+test('o que falha numa sincronização fica registrado para a tela: etapa e código, sem mensagem', async (t) => {
+  const env = await environment({ perAccount: 3, ai: false });
+  t.after(env.close);
+  await env.supabase.db.query(`insert into public.pluggy_items(user_id,item_id,connector_name,own_app) values ($1,$2,'Banco Inter',true)`, [owner, items[0]]);
+  const answer = env.pluggy.handle;
+  env.pluggy.handle = (url) => (url.pathname === '/v2/transactions' ? null : answer(url));
+  const failed = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+  assert.ok(failed.status >= 400, String(failed.status));
+  env.pluggy.handle = answer;
+  const fine = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+  assert.equal(fine.status, 200);
+  const rows = await env.supabase.query('select item_id, stage, code from public.sync_errors order by id');
+  assert.deepEqual(rows, [{ item_id: items[0], stage: 'sync', code: 'pluggy_404' }]);
+});

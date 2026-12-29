@@ -8,6 +8,7 @@ import { deleteTransactions, matchBankData, SyncError, syncItem, updateTransacti
 import { appOwnsItem, canReachPluggy, errorDetail, isDatabaseError, itemRefusalMessage, staleConnections, usableWebhookToken, webhookTokenOf } from "./connections";
 import { marketRefreshDue, refreshMarketData } from "./marketData";
 import { hashToken, newToken, open as openSecret, seal as sealSecret, validKey } from "./credentials";
+import { errorCode, recordProblems, type Problem, type SyncStage } from "./syncErrors";
 import { pruneLog, runNotices, saoPauloClock, SubrequestBudget } from "./notifications";
 import { generateSummaries } from "./summaries";
 import { summaryFrom } from "../summary";
@@ -52,7 +53,8 @@ type Context = { waitUntil(promise: Promise<unknown>): void };
  * `server`: the server's Pluggy application, when PLUGGY_CLIENT_ID and _SECRET are set.
  * `budget`: counts every request this invocation makes through `db` and Pluggy.
  */
-type Services = { env: Env; db: SupabaseClient; server: Pluggy | null; budget: SubrequestBudget };
+/** `log` is outside the budget: it records what failed even when the budget is what ran out (two requests are spare). */
+type Services = { env: Env; db: SupabaseClient; server: Pluggy | null; budget: SubrequestBudget; log: SupabaseClient };
 
 /** Workers AI pass over the user's uncategorised expenses; never fails the caller. */
 const autoCategorize = ({ env, db, budget }: Services, userId: string) =>
@@ -63,6 +65,23 @@ const autoCategorize = ({ env, db, budget }: Services, userId: string) =>
       return 0;
     })
     : Promise.resolve(0);
+
+/** Runs a sync of one connection and keeps what failed in it, whether or not it got to the end. */
+async function recorded<T>(
+  { log }: Services, userId: string, itemId: string, stage: SyncStage,
+  run: (report: (stage: SyncStage, failure: unknown) => void) => Promise<T>,
+) {
+  const problems: Problem[] = [];
+  const report = (at: SyncStage, failure: unknown) => problems.push({ stage: at, code: errorCode(failure) });
+  try {
+    return await run(report);
+  } catch (failure) {
+    report(stage, failure);
+    throw failure;
+  } finally {
+    await recordProblems(log, userId, itemId, problems);
+  }
+}
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -177,7 +196,8 @@ async function registerItem(services: Services, request: Request, context: Conte
     });
     if (saved.error) throw saved.error;
   }
-  const result = await syncItem(services.db, pluggy, userId, item.id, { budget: services.budget });
+  const result = await recorded(services, userId, item.id, "sync",
+    (report) => syncItem(services.db, pluggy, userId, item.id, { budget: services.budget, report }));
   context.waitUntil(afterSync(services, userId, result.inserted));
   return json(result);
 }
@@ -297,7 +317,8 @@ async function syncOne(services: Services, request: Request, context: Context, i
   const pluggy = await appFor(services, userId, (await ownedItem(services, userId, itemId)).own);
   // Meu Pluggy items refuse PATCH (they follow the original connection's daily sync); ignore.
   await pluggy.refreshItem(itemId).catch(() => undefined);
-  const result = await syncItem(services.db, pluggy, userId, itemId, { budget: services.budget });
+  const result = await recorded(services, userId, itemId, "sync",
+    (report) => syncItem(services.db, pluggy, userId, itemId, { budget: services.budget, report }));
   context.waitUntil(afterSync(services, userId, result.inserted));
   return json(result);
 }
@@ -311,7 +332,8 @@ async function syncStalest(services: Services, request: Request, context: Contex
   const stalest = data?.[0];
   if (!stalest) return json({ inserted: 0 });
   const pluggy = await appFor(services, userId, Boolean(stalest.own_app));
-  const result = await syncItem(services.db, pluggy, userId, stalest.item_id as string, { budget: services.budget });
+  const result = await recorded(services, userId, stalest.item_id as string, "sync",
+    (report) => syncItem(services.db, pluggy, userId, stalest.item_id as string, { budget: services.budget, report }));
   context.waitUntil(afterSync(services, userId, result.inserted));
   return json(result);
 }
@@ -391,7 +413,8 @@ async function handleEvent(services: Services, userId: string, event: WebhookEve
     case "item/updated":
     case "transactions/created":
       // Fewer investment movement reads than a user-started sync: the webhook shares one invocation with the AI pass and the push.
-      const { inserted } = await syncItem(db, await app(), userId, event.itemId!, { maxMovementReads: 3, budget: services.budget });
+      const { inserted } = await recorded(services, userId, event.itemId!, "webhook",
+        async (report) => syncItem(db, await app(), userId, event.itemId!, { maxMovementReads: 3, budget: services.budget, report }));
       if (inserted) await autoCategorize(services, userId);
       await notifyLargeExpenses(services, userId);
       break;
@@ -510,7 +533,8 @@ async function syncStalestItem(services: Services) {
     const pluggy = await appFor(services, user_id, Boolean(own_app))
       .catch((failure) => console.error("pluggy scheduled sync app", item_id, failure));
     if (!pluggy) continue;
-    await syncItem(services.db, pluggy, user_id, item_id, { budget: services.budget })
+    await recorded(services, user_id, item_id, "cron",
+      (report) => syncItem(services.db, pluggy, user_id, item_id, { budget: services.budget, report }))
       .catch((failure) => console.error("pluggy scheduled sync", item_id, failure));
     break;
   }
@@ -554,6 +578,7 @@ function servicesFor(env: Env, budget = new SubrequestBudget(invocationLimit)): 
     env,
     budget,
     db: database(env, budget.fetch),
+    log: database(env),
     server: serverConfigured(env) ? pluggyClient(env.PLUGGY_CLIENT_ID!, env.PLUGGY_CLIENT_SECRET!, budget.fetch) : null,
   };
 }

@@ -4,6 +4,7 @@ import { inferCategory } from "../frontend/merchants.ts";
 import { descriptionKey, loadRules } from "./categorize.ts";
 import type { Pluggy, PluggyBill, PluggyItem } from "./pluggy.ts";
 import { syncInvestments } from "./investments.ts";
+import type { SyncStage } from "./syncErrors.ts";
 import { DatabaseError, errorDetail } from "./connections.ts";
 import type { SubrequestBudget } from "./notifications.ts";
 
@@ -207,9 +208,9 @@ export async function syncItem(
   pluggy: Pluggy,
   userId: string,
   itemId: string,
-  options: { dateFrom?: string; maxMovementReads?: number; budget?: SubrequestBudget } = {},
+  options: { dateFrom?: string; maxMovementReads?: number; budget?: SubrequestBudget; report?: (stage: SyncStage, failure: unknown) => void } = {},
 ) {
-  const { budget } = options;
+  const { budget, report } = options;
   const [item, accounts] = await step("ler a conexão e as contas na Pluggy", () => Promise.all([
     pluggy.item(itemId),
     pluggy.accounts(itemId),
@@ -271,6 +272,7 @@ export async function syncItem(
       const bills = link.card_id
         ? await pluggy.bills(account.id).catch((failure) => {
           console.error("pluggy bills", account.id, errorDetail(failure));
+          report?.("bills", failure);
           return [] as PluggyBill[];
         })
         : [];
@@ -374,9 +376,13 @@ export async function syncItem(
   });
   if (settled.error) {
     console.error("sync settle", itemId, settled.error.message);
+    report?.("settle", settled.error);
     warnings.push(`Lançamentos importados, mas falhou ao gravar saldos e faturas: ${errorDetail(settled.error)}`);
   }
-  for (const problem of (settled.data as { errors?: unknown[] } | null)?.errors ?? []) console.error("sync settle", itemId, problem);
+  for (const problem of (settled.data as { errors?: unknown[] } | null)?.errors ?? []) {
+    console.error("sync settle", itemId, problem);
+    report?.("settle", { name: "PostgrestError" });
+  }
 
   // The connection counts as synced once every account was read since the last time it did.
   const complete = accounts.every((account) => done.has(account.id) || (links.get(account.id)!.synced_at ?? "") > (lastSync ?? ""));
@@ -394,6 +400,7 @@ export async function syncItem(
     .eq("item_id", itemId).eq("user_id", userId);
   if (updated.error) {
     console.error("pluggy item status", itemId, updated.error.message);
+    report?.("status", updated.error);
     warnings.push(`Lançamentos importados, mas falhou ao gravar o status da conexão: ${errorDetail(updated.error)}`);
   }
   // Listing, saving and marking take up to 7 requests; each movement read is one more.
@@ -402,6 +409,7 @@ export async function syncItem(
     ? { status: "later" as const, imported: 0 }
     : await syncInvestments(db, pluggy, userId, item, { maxMovementReads: reads });
   if (investments.status === "error") {
+    report?.("investments", { name: "falha" });
     warnings.push(`Lançamentos importados, mas falhou ao ler os investimentos${investments.error ? `: ${investments.error}` : ""}`);
   }
   return {

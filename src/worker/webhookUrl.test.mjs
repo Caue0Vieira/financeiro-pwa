@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { hashToken, seal } from './credentials.ts';
+import { hashToken, open, seal } from './credentials.ts';
+import { regenerateUrl } from '../frontend/regenerateUrl.ts';
 import { storedWebhookToken, tokenColumns, writeCredentials } from './webhookUrl.ts';
 
 const key = 'a1'.repeat(32);
@@ -12,21 +13,40 @@ const users = { 'sessao-a': 'usuario-a', 'sessao-b': 'usuario-b', 'sessao-c': 'u
 const app = 'https://app.test';
 
 let vite, worker, rows, writes, logs;
+/** Bancos conectados, se a Pluggy aceita criar webhook (o Passport recusa) e qual pedido ao banco falha. */
+let banks, webhooks, fails;
 const realFetch = globalThis.fetch;
 const realError = console.error;
 
-/** Só o que estas rotas usam do PostgREST: filtro por igualdade, leitura e gravação em pluggy_credentials. */
+/** Só o que estas rotas usam: a API da Pluggy e, do PostgREST, pluggy_credentials e a contagem de bancos. */
 async function supabase(input, init) {
   const request = new Request(input, init);
   const url = new URL(request.url);
   const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  if (url.hostname === 'api.pluggy.ai') {
+    if (url.pathname === '/auth') return reply({ apiKey: 'chave' });
+    if (url.pathname === '/webhooks') return webhooks ? reply({ id: 'wh-novo' }) : reply({ message: 'forbidden' }, 403);
+    return reply({});
+  }
   if (url.pathname === '/auth/v1/user') {
     const id = users[request.headers.get('authorization')?.replace('Bearer ', '')];
     return id ? reply({ id, email: `${id}@example.test` }) : reply({ message: 'invalid token' }, 401);
   }
+  if (url.pathname === '/rest/v1/pluggy_items') return new Response(null, { status: 200, headers: { 'content-range': `*/${banks}` } });
   assert.equal(url.pathname, '/rest/v1/pluggy_credentials');
+  if (fails?.(request.method, url)) return reply({ code: '57014', message: 'canceling statement' }, 500);
   const filters = [...url.searchParams].filter(([name]) => !['select', 'limit', 'on_conflict', 'columns'].includes(name));
-  const matching = rows.filter((row) => filters.every(([name, value]) => value === `eq.${row[name]}`));
+  const matching = rows.filter((row) => filters.every(([name, value]) => (value.startsWith('neq.') ? value !== `neq.${row[name]}` : value === `eq.${row[name]}`)));
+  if (request.method === 'POST') {
+    const sent = await request.json();
+    // Como no Postgres: o "not null" é conferido antes de olhar o conflito, também num upsert.
+    if (!sent.webhook_token_hash) return reply({ code: '23502', message: 'null value in column "webhook_token_hash"' }, 400);
+    writes.push(sent);
+    const row = rows.find((entry) => entry.user_id === sent.user_id);
+    if (row) Object.assign(row, sent);
+    else rows.push(sent);
+    return new Response(null, { status: 201 });
+  }
   if (request.method === 'GET') {
     const single = request.headers.get('accept')?.includes('vnd.pgrst.object');
     if (!single) return reply(matching);
@@ -61,6 +81,9 @@ after(async () => {
 
 async function scenario() {
   writes = [];
+  banks = 0;
+  webhooks = false;
+  fails = undefined;
   logs = [];
   globalThis.fetch = supabase;
   console.error = (...args) => logs.push(args.join(' '));
@@ -142,4 +165,76 @@ test('sem a migration aplicada, a gravação segue só com o hash; outros erros 
   assert.deepEqual(sent, [{ webhook_token_hash: 'h', webhook_token_sealed: 's' }, { webhook_token_hash: 'h' }]);
   const other = { code: '23505', message: 'duplicate key' };
   assert.equal((await writeCredentials({ webhook_token_sealed: 's' }, async () => ({ error: other }))).error, other);
+});
+
+const idA = '11111111-1111-4111-8111-111111111111';
+const otherId = '22222222-2222-4222-8222-222222222222';
+const save = (session, clientId, clientSecret = 'segredo-novo-ficticio') => worker.fetch(
+  new Request(`${app}/api/pluggy/app`, {
+    method: 'PUT', headers: { authorization: `Bearer ${session}`, 'content-type': 'application/json', origin: app },
+    body: JSON.stringify({ clientId, clientSecret }),
+  }),
+  env,
+  { waitUntil: () => undefined },
+);
+
+test('trocar as credenciais de uma aplicação do Passport salva o segredo e mantém a URL colada', async (t) => {
+  await scenario();
+  t.after(restore);
+  rows[0].client_id = idA;
+  const before = structuredClone(rows[0]);
+  const response = await save('sessao-a', idA);
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.deepEqual(await response.json(), { own: { clientId: idA, webhook: false, urlStored: true } });
+  assert.equal(rows[0].webhook_token_hash, before.webhook_token_hash);
+  assert.equal(rows[0].webhook_token_sealed, before.webhook_token_sealed);
+  assert.equal(await open(rows[0].client_secret, key, 'usuario-a'), 'segredo-novo-ficticio');
+
+  // Quem ainda não tinha cadastro ganha hash e cópia.
+  assert.equal((await save('sessao-c', otherId)).status, 200);
+  const created = rows.find((row) => row.user_id === 'usuario-c');
+  assert.ok(created.webhook_token_hash && created.webhook_token_sealed);
+});
+
+test('se a leitura do cadastro atual falha, salvar dá erro e não troca nada', async (t) => {
+  await scenario();
+  t.after(restore);
+  rows[0].client_id = idA;
+  webhooks = true;
+  const before = structuredClone(rows);
+  fails = (method, url) => method === 'GET' && url.searchParams.get('user_id') === 'eq.usuario-a';
+  const response = await save('sessao-a', idA);
+  assert.ok(response.status >= 500, String(response.status));
+  assert.equal(writes.length, 0);
+  assert.deepEqual(rows, before);
+
+  // Lendo certo, outra aplicação com bancos conectados continua travada.
+  fails = undefined;
+  banks = 2;
+  assert.equal((await save('sessao-a', otherId)).status, 409);
+  assert.deepEqual(rows, before);
+});
+
+test('uma falha só na releitura final não desfaz nem esconde o que foi salvo', async (t) => {
+  await scenario();
+  t.after(restore);
+  rows[0].client_id = idA;
+  fails = (method, url) => method === 'GET' && url.searchParams.get('select') === '*';
+  assert.equal((await save('sessao-a', idA)).status, 200);
+  assert.equal(await open(rows[0].client_secret, key, 'usuario-a'), 'segredo-novo-ficticio');
+});
+
+test('uma cópia que não confere com o hash não conta como URL guardada', async (t) => {
+  await scenario();
+  t.after(restore);
+  rows[0].webhook_token_hash = await hashToken('trocado-por-fora');
+  assert.equal((await (await call('/api/pluggy/app', 'sessao-a')).json()).own.urlStored, false);
+});
+
+test('resposta perdida ao gerar não devolve URL nenhuma, e falha ao recarregar não desfaz o que deu certo', async () => {
+  let reloads = 0;
+  const reload = async () => { reloads++; };
+  assert.equal(await regenerateUrl(async () => { throw new Error('rede'); }, reload), undefined);
+  assert.equal(reloads, 1, 'o estado é relido também na falha: o servidor pode ter trocado');
+  assert.equal(await regenerateUrl(async () => 'nova', async () => { throw new Error('rede'); }), 'nova');
 });

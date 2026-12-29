@@ -29,6 +29,15 @@ export async function writeCredentials<Row extends Record<string, unknown>>(row:
   return write(rest);
 }
 
+type Stored = { webhook_token_sealed?: string | null; webhook_token_hash?: string | null };
+
+/** The token of a row's sealed copy, only while it matches the hash that checks the calls. */
+export async function readableToken(row: Stored | null, keyHex: string, userId: string) {
+  if (!row?.webhook_token_sealed) return null;
+  const token = await open(row.webhook_token_sealed, keyHex, context(userId)).catch(() => null);
+  return token && (await hashToken(token)) === row.webhook_token_hash ? token : null;
+}
+
 /**
  * The owner's stored token, or null when there is none to show: only the hash is kept (made before
  * the sealed copy existed) or the copy no longer matches the hash. Reading never changes it.
@@ -36,7 +45,5 @@ export async function writeCredentials<Row extends Record<string, unknown>>(row:
 export async function storedWebhookToken(db: SupabaseClient, userId: string, keyHex: string) {
   const { data, error } = await db.from("pluggy_credentials").select("*").eq("user_id", userId).maybeSingle();
   if (error) throw error;
-  if (!data?.webhook_token_sealed) return null;
-  const token = await open(data.webhook_token_sealed, keyHex, context(userId)).catch(() => null);
-  return token && (await hashToken(token)) === data.webhook_token_hash ? token : null;
+  return readableToken(data, keyHex, userId);
 }

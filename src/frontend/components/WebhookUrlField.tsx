@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BankConnections } from "../../contracts";
+import { regenerateUrl } from "../regenerateUrl";
 import { Icon } from "./common";
 
 const mask = "•".repeat(32);
@@ -19,13 +20,27 @@ export function WebhookUrlField({ connections, stored, onChanged, showNotice }: 
 }) {
   /** Known only after the owner asked for it (or just made it). */
   const [url, setUrl] = useState<string>();
-  const [shown, setShown] = useState(false);
+  /** What the eye was last set to; unset until it is tapped. */
+  const [shown, setShown] = useState<boolean>();
   const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const has = stored || Boolean(url);
-  // Without a stored copy a URL just made can't be fetched again, so it is shown right away.
-  const visible = Boolean(url) && (shown || !stored);
+  // Without a stored copy a URL just made can't be fetched again, so it starts shown (only after
+  // the status came back, so it doesn't flash while loading).
+  const visible = Boolean(url) && (shown ?? (!stored && !busy));
+  /** Keyboard and screen reader go back to the button that opened the question. */
+  const trigger = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current || busy || confirming) return;
+    refocus.current = false;
+    trigger.current?.focus();
+  }, [busy, confirming]);
+  const close = () => {
+    refocus.current = true;
+    setConfirming(false);
+  };
 
   useEffect(() => {
     if (!copied) return;
@@ -70,18 +85,15 @@ export function WebhookUrlField({ connections, stored, onChanged, showNotice }: 
 
   async function generate() {
     setBusy(true);
-    try {
-      setUrl(await connections.webhookUrl());
-      setShown(false);
-      setConfirming(false);
-      setCopied(false);
-      await onChanged();
-      showNotice("URL nova gerada. Cole no Passport, em Webhooks.");
-    } catch (error) {
-      showNotice(reason(error, "Não foi possível gerar a URL."), "error");
-    } finally {
-      setBusy(false);
-    }
+    setCopied(false);
+    const made = await regenerateUrl(() => connections.webhookUrl(), onChanged);
+    // On failure the old URL may already be dead: it leaves the screen and is read again on demand.
+    setUrl(made);
+    setShown(undefined);
+    close();
+    setBusy(false);
+    if (made) showNotice("URL nova gerada. Cole no Passport, em Webhooks.");
+    else showNotice("Não deu para confirmar a URL nova. Toque no olho e confira antes de usar.", "error");
   }
 
   return (
@@ -97,10 +109,10 @@ export function WebhookUrlField({ connections, stored, onChanged, showNotice }: 
           />
           {has && (
             <>
-              <button type="button" className="icon-button" aria-label="Mostrar URL do webhook" aria-pressed={visible} title={visible ? "Ocultar" : "Mostrar"} onClick={() => void toggle()}>
+              <button type="button" className="icon-button" aria-label="Mostrar URL do webhook" aria-pressed={visible} title={visible ? "Ocultar" : "Mostrar"} disabled={busy} onClick={() => void toggle()}>
                 <Icon name={visible ? "eyeOff" : "eye"} size={18} />
               </button>
-              <button type="button" className="icon-button" aria-label="Copiar URL do webhook" title="Copiar" onClick={copy}>
+              <button type="button" className="icon-button" aria-label="Copiar URL do webhook" title="Copiar" disabled={busy} onClick={copy}>
                 <Icon name={copied ? "check" : "copy"} size={18} />
               </button>
             </>
@@ -108,6 +120,7 @@ export function WebhookUrlField({ connections, stored, onChanged, showNotice }: 
           <span role="status">{copied && <span className="webhook-copied">Copiado</span>}</span>
         </div>
         <button
+          ref={trigger}
           type="button"
           className={has ? "button secondary icon-only" : "button secondary"}
           aria-label={has ? "Gerar outra URL do webhook" : "Gerar URL do webhook"}
@@ -124,7 +137,7 @@ export function WebhookUrlField({ connections, stored, onChanged, showNotice }: 
       {confirming && (
         <div className="webhook-confirm" role="group" aria-label="Confirmar nova URL">
           <p className="subtle">Gerar outra URL? Se você já colou uma no Passport, ela para de funcionar.</p>
-          <button type="button" className="button secondary" disabled={busy} onClick={() => setConfirming(false)}>Cancelar</button>
+          <button type="button" className="button secondary" disabled={busy} onClick={close}>Cancelar</button>
           <button type="button" className="button" disabled={busy} onClick={() => void generate()}>{busy ? "Gerando…" : "Gerar"}</button>
         </div>
       )}

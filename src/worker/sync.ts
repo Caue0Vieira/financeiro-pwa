@@ -87,13 +87,18 @@ async function orphanCards(db: SupabaseClient, userId: string, bankId: string) {
     .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
 }
 
-/** Links each Pluggy account to an app account (BANK) or card (CREDIT), creating them once. */
+/**
+ * Links each Pluggy account to an app account (BANK) or card (CREDIT), creating them once. `shared`
+ * holds the accounts and cards that another connection still linked also feeds.
+ */
 async function linkAccounts(db: SupabaseClient, userId: string, item: PluggyItem, accounts: PluggyAccount[]) {
-  const { data, error } = await db.from("pluggy_accounts").select("pluggy_account_id, account_id, card_id, synced_at").eq("item_id", item.id);
+  const { data, error } = await db.from("pluggy_accounts").select("pluggy_account_id, account_id, card_id, synced_at, item_id").eq("user_id", userId);
   fail(error);
-  const links = new Map((data as Link[]).map((link) => [link.pluggy_account_id, link]));
+  const stored = data as (Link & { item_id: string })[];
+  const links = new Map<string, Link>(stored.filter((link) => link.item_id === item.id).map((link) => [link.pluggy_account_id, link]));
+  const shared = new Set(stored.filter((link) => link.item_id !== item.id).map((link) => link.card_id ?? link.account_id));
   const missing = accounts.filter((account) => !links.has(account.id));
-  if (!missing.length) return links;
+  if (!missing.length) return { links, shared };
   // Asked once for all of them: every account of an item belongs to the same bank.
   const bankId = await bankAccount(db, userId, bankNameFor(item.connector.name, accounts));
   const orphans = missing.some((account) => account.type === "CREDIT") ? await orphanCards(db, userId, bankId) : [];
@@ -139,7 +144,7 @@ async function linkAccounts(db: SupabaseClient, userId: string, item: PluggyItem
     }
     links.set(account.id, link);
   }
-  return links;
+  return { links, shared };
 }
 
 /** Categories the app chose by itself; rows with any other category were set by the user. */
@@ -207,7 +212,7 @@ const wholeRun = 32;
 type Held = {
   id?: string; external_id: string | null; kind: string; category: string; source: string;
   occurred_on: string; amount_cents: number; description: string;
-  status?: string; installment_number?: number | null; installment_count?: number | null;
+  status?: string; installment_number?: number | null; installment_count?: number | null; created_at?: string;
 };
 
 /** What an account or card already holds since `since`, from any source. */
@@ -215,7 +220,7 @@ async function heldRows(db: SupabaseClient, userId: string, target: Target, sinc
   const held: Held[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await db.from("transactions")
-      .select("id, external_id, kind, category, source, occurred_on, amount_cents, description, status, installment_number, installment_count")
+      .select("id, external_id, kind, category, source, occurred_on, amount_cents, description, status, installment_number, installment_count, created_at")
       .eq("user_id", userId).eq(target.column, target.id).gte("occurred_on", since).order("id").range(from, from + 999);
     fail(error);
     held.push(...(data ?? []) as Held[]);
@@ -253,7 +258,7 @@ export async function syncItem(
   ]));
   const [stored, rules] = await step("ler os dados da conexão no banco", async () => {
     const [row, learnedRules] = await Promise.all([
-      db.from("pluggy_items").select("last_synced_at, history_synced_at").eq("item_id", itemId).eq("user_id", userId).single(),
+      db.from("pluggy_items").select("last_synced_at, history_synced_at, created_at").eq("item_id", itemId).eq("user_id", userId).single(),
       loadRules(db, userId),
     ]);
     fail(row.error);
@@ -263,7 +268,10 @@ export async function syncItem(
   const categorize = (description: string) => learned(description) ?? inferCategory(description);
   const lastSync = stored.data?.last_synced_at as string | null;
   const historyDone = Boolean(stored.data?.history_synced_at);
-  const links = await step("vincular as contas e os cartões", () => linkAccounts(db, userId, item, accounts));
+  const { links, shared } = await step("vincular as contas e os cartões", () => linkAccounts(db, userId, item, accounts));
+  const registered = stored.data?.created_at as string | undefined;
+  /** Stored before this connection was registered: none of its accounts can have brought it. */
+  const olderThanIt = (row: Held) => Boolean(registered && row.created_at && row.created_at < registered);
   const today = saoPauloDate(new Date().toISOString());
 
   const readAt = (account: PluggyAccount) => links.get(account.id)!.synced_at ?? (historyDone ? lastSync : null);
@@ -278,12 +286,22 @@ export async function syncItem(
     fail(error);
     return new Map(((data ?? []) as CardDays[]).map((card) => [card.id, card]));
   });
-  // What each account or card already holds, read once: two Pluggy accounts can feed the same bank account.
+  // Two Pluggy accounts can feed the same bank account.
+  const feeding = (targetId: string) => accounts.filter((account) => (links.get(account.id)!.card_id ?? links.get(account.id)!.account_id) === targetId);
+  // What the bank sent in this run, per account: an account another one asked about first is not read twice.
+  const answered = new Map<string, { from: string; rows: PluggyTransaction[] }>();
+  const read = async (accountId: string, from: string) => {
+    const kept = answered.get(accountId);
+    if (kept && kept.from <= from) return kept.rows.filter((tx) => tx.date.slice(0, 10) >= from);
+    const rows = await pluggy.transactions(accountId, { dateFrom: from });
+    answered.set(accountId, { from, rows });
+    return rows;
+  };
+  // What each account or card already holds, read once.
   const holdings = new Map<string, Held[]>();
   const heldBy = async (target: Target) => {
     if (!holdings.has(target.id)) {
-      const since = accounts.filter((account) => (links.get(account.id)!.card_id ?? links.get(account.id)!.account_id) === target.id)
-        .map((account) => marginOf(dateFromOf(account))).sort()[0];
+      const since = feeding(target.id).map((account) => marginOf(dateFromOf(account))).sort()[0];
       holdings.set(target.id, await heldRows(db, userId, target, since));
     }
     return holdings.get(target.id)!;
@@ -318,6 +336,8 @@ export async function syncItem(
   // Only a complete answer says an announced installment is gone.
   const whole = item.status === "UPDATED" && (!item.executionStatus || item.executionStatus === "SUCCESS")
     && !staleProducts(item).some((product) => product === "creditCards" || product === "transactions");
+  /** Stored entries that already stood for an incoming one in this run: each does it for one only. */
+  const spoken = new Set<Fingerprinted>();
   /** Every id each card's accounts sent in this run. */
   const sentByCard = new Map<string, Set<string>>();
   const oversized: PluggyAccount[] = [];
@@ -349,7 +369,7 @@ export async function syncItem(
       const closingDay = card?.closing_day ?? null;
       const dueDay = card?.due_day ?? null;
       const widerFrom = billsFrom(bills, card, dateFrom);
-      const fetched = await pluggy.transactions(account.id, { dateFrom: widerFrom ?? dateFrom });
+      const fetched = await read(account.id, widerFrom ?? dateFrom);
       if (link.card_id && whole && fetched.length) {
         const sent = sentByCard.get(link.card_id) ?? new Set<string>();
         for (const tx of fetched) sent.add(tx.id);
@@ -437,9 +457,29 @@ export async function syncItem(
         ? await earlierOf(link.card_id, since)
         : [];
       fresh = arrivedInstallments(rows, fresh, there, arrived, older);
-      if (!readAt(account) && fresh.length) {
-        const own = new Set(rows.map((row) => row.external_id));
-        fresh = skipAlreadyThere(fresh, there.filter((row) => !row.external_id || !own.has(row.external_id)));
+      // A reconnected bank sends the same entries under new ids, on every read. What the bank brought
+      // before under an id it no longer sends counts as already there; typed and imported entries only
+      // on the first read of the account. When another linked connection also feeds this account, its
+      // entries are not sent here either: then only what was there before this connection counts.
+      if (fresh.length) {
+        const first = !readAt(account);
+        const own = new Set(fetched.map((tx) => tx.id));
+        let before = there.filter((row) => (first || (row.source === "pluggy" && (!shared.has(target.id) || olderThanIt(row))))
+          && !(row.external_id && own.has(row.external_id)));
+        // The other accounts of this connection that feed this one are asked only when something stored
+        // since it was registered looks like a new entry: it may be theirs, still being sent. It costs
+        // requests, also when they wait for the next run.
+        const looking = new Set(fresh.map(fingerprint));
+        const others = feeding(target.id).filter((other) => other.id !== account.id);
+        if (others.length && before.some((row) => row.external_id && !spoken.has(row) && !olderThanIt(row) && looking.has(fingerprint(row)))) {
+          const sent = new Set<string>();
+          for (const other of others) {
+            // From the earlier of the two windows, so the read also serves that account's own turn.
+            for (const tx of await read(other.id, [dateFrom, dateFromOf(other)].sort()[0])) sent.add(tx.id);
+          }
+          before = before.filter((row) => !row.external_id || !sent.has(row.external_id));
+        }
+        fresh = skipAlreadyThere(fresh, before, spoken);
       }
       const toInsert = fresh
         .map((row) => ({
@@ -451,7 +491,7 @@ export async function syncItem(
       for (let i = 0; i < toInsert.length; i += 1000) {
         inserted += await insertNew(db, userId, target, toInsert.slice(i, i + 1000));
       }
-      // Another Pluggy account of the same bank account sees these as already there.
+      // Another Pluggy account of the same bank account knows these ids, and they count for its installments.
       held.push(...toInsert);
       done.add(account.id);
     } catch (failure) {
@@ -557,25 +597,28 @@ const fingerprint = (row: { occurred_on: string; amount_cents: number; descripti
   `${row.occurred_on}\u0000${row.amount_cents}\u0000${row.description.trim().replace(/\s+/g, " ").toLowerCase()}`;
 
 /**
- * First import of a connection that lands on an account or card that already has history (the
- * bank was connected before through another item, or its statement was imported): Pluggy gives the
- * new item new transaction ids, so the external id can't tell what is already there. Skips as many
- * rows per (date, amount, description) as the target already holds, so two identical purchases of
- * one day still come in twice when only one was there. `existing` must not include rows that came
- * from this very item (same external ids), or a half-finished earlier run would eat its own rows.
+ * A connection that lands on an account or card that already has history (the bank was connected
+ * before through another item, or its statement was imported): Pluggy gives the new item new
+ * transaction ids, so the external id can't tell what is already there. Skips as many rows per
+ * (date, amount, description) as the target already holds, so two identical purchases of one day
+ * still come in twice when only one was there. `existing` must not include rows whose external id
+ * the bank still sends, or an earlier run of the same item would eat its own rows. A row that
+ * stood for one entry is added to `used` and skips no other, also for a sibling account.
  */
 type Fingerprinted = { occurred_on: string; amount_cents: number; description: string };
-export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: Fingerprinted[]) {
-  const held = new Map<string, number>();
-  for (const row of existing) held.set(fingerprint(row), (held.get(fingerprint(row)) ?? 0) + 1);
-  return fresh.filter((row) => {
+export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: Fingerprinted[], used = new Set<Fingerprinted>()) {
+  const held = new Map<string, Fingerprinted[]>();
+  for (const row of existing) {
+    if (used.has(row)) continue;
     const key = fingerprint(row);
-    const left = held.get(key) ?? 0;
-    if (left > 0) {
-      held.set(key, left - 1);
-      return false;
-    }
-    return true;
+    const same = held.get(key);
+    if (same) same.push(row);
+    else held.set(key, [row]);
+  }
+  return fresh.filter((row) => {
+    const match = held.get(fingerprint(row))?.pop();
+    if (match) used.add(match);
+    return !match;
   });
 }
 

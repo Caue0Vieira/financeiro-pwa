@@ -410,3 +410,32 @@ for (const accounts of [5, 6]) {
     assert.equal(await env.count("select count(*) as n from public.pluggy_items where investments_status = 'synced'"), 1);
   });
 }
+
+// Banco religado: os mesmos lançamentos voltam com ids novos. Quase tudo parece novo e a proteção lê as contas irmãs.
+for (const [banks, cards, perAccount] of [[6, 6, 100], [2, 0, 6000]]) {
+  test(`banco religado, ${banks} conta(s) e ${cards} cartões com ${perAccount} lançamentos: nada entra de novo, dentro de 50 chamadas`, async (t) => {
+    const env = await environment({ banks, cards, perAccount, ai: false });
+    t.after(env.close);
+    await drain(env, await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } }));
+    const total = () => env.count('select count(*) as n from public.transactions');
+    assert.equal(await total(), env.pluggy.total);
+    await env.supabase.query("update public.transactions set external_id = 'antigo-' || external_id");
+    // A conexão nova é registrada depois de tudo o que já está gravado.
+    await env.supabase.query('update public.pluggy_items set created_at = now()');
+    const run = async (label) => {
+      const first = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+      env.within(label, first);
+      const rounds = await drain(env, first);
+      assert.equal(await total(), env.pluggy.total, `${label}: nada repetido`);
+      t.diagnostic(`${label} ${banks}+${cards}x${perAccount}: ${first.calls} chamadas, ${rounds} execução(ões)`);
+    };
+    // A conexão que já tinha lido o histórico antes desta proteção: janela curta.
+    await run('já lida');
+    // A conexão nova, lendo o ano inteiro por cima do que já está.
+    await env.supabase.query('update public.pluggy_items set history_synced_at = null, last_synced_at = null');
+    await env.supabase.query('update public.pluggy_accounts set synced_at = null');
+    await run('primeira leitura');
+    const marked = await env.count('select count(*)::int n from public.pluggy_accounts where history_incomplete');
+    assert.equal(marked, 0, 'nenhuma conta ficou incompleta');
+  });
+}

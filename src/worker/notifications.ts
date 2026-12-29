@@ -132,15 +132,14 @@ async function loadItems(db: SupabaseClient, devices: Recipient[], kinds: Notice
   const usersWanting = (kind: keyof typeof preferenceOf) =>
     [...new Set(devices.filter(({ prefs }) => prefs[preferenceOf[kind]]).map(({ user_id }) => user_id))];
 
-  if (kinds.includes("contribution_day") && devices.length) {
-    const { data, error } = await db.from("contribution_reminders").select("user_id, day_of_month, note, since")
-      .eq("enabled", true).in("user_id", [...new Set(devices.map(({ user_id }) => user_id))]).limit(500);
-    // Never in the way of the other notices (nor before its migration).
+  // Only in the few days a month it is due: the rest of the time it costs no call.
+  const contribution = kinds.includes("contribution_day") ? contributionItem(today) : undefined;
+  if (contribution && usersWanting("contribution_day").length) {
+    const { data, error } = await db.from("investments").select("user_id")
+      .eq("closed", false).gt("value_cents", 0).in("user_id", usersWanting("contribution_day")).limit(1000);
+    // Never in the way of the other notices.
     if (error) console.error("contribution notices", error.message);
-    for (const row of data ?? []) {
-      const item = contributionItem(today, { day: row.day_of_month, note: row.note, since: row.since });
-      if (item) add(row.user_id, [item]);
-    }
+    for (const userId of new Set((data ?? []).map((row) => row.user_id))) add(userId, [contribution]);
   }
 
   const maturityUsers = kinds.includes("investment_maturity") ? usersWanting("investment_maturity") : [];

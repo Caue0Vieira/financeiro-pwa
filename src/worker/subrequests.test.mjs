@@ -233,6 +233,21 @@ test('sem IA e nas horas de avisos, com aparelho inscrito, o agendamento também
   }
 });
 
+test('na primeira segunda-feira do mês, com o aviso de aporte, o agendamento continua em 50 chamadas', async (t) => {
+  const env = await environment({ ai: false, perAccount: 300 });
+  t.after(env.close);
+  await vapid(env.env);
+  await device(env.supabase);
+  await drain(env, await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } }));
+  // 9h, 12h e 21h em São Paulo.
+  for (const scheduled of ['2027-01-04T12:00:00Z', '2027-01-04T15:00:00Z', '2027-01-05T00:00:00Z']) {
+    const result = await env.invoke('', { scheduled });
+    env.within(`agendamento ${scheduled}`, result);
+    t.diagnostic(`aporte ${scheduled}: ${result.calls} chamadas`);
+  }
+  assert.equal(await env.count("select count(*) as n from public.notification_log where kind='contribution_day'"), 1);
+});
+
 test('sininho sem aparelho: o banco sincroniza primeiro; às 9h e 19h a lista tem a vez dela', async (t) => {
   const env = await environment({ ai: false, perAccount: 300 });
   t.after(env.close);
@@ -263,9 +278,14 @@ test('sininho sem aparelho: o banco sincroniza primeiro; às 9h e 19h a lista te
   assert.equal(await env.count("select count(*) as n from public.pluggy_items where investments_status = 'error'"), 0);
   t.diagnostic(`ímpar sem aparelho, vez da lista: ${turn.calls} chamadas`);
 
-  // Sincronização leve: a lista usa o que sobrou, depois do banco.
+  // Sincronização leve: a lista usa o que sobrou, depois do banco. Com a folga de 4 chamadas do agendamento,
+  // "leve" é sem cartões e sem aplicações; com cartões a lista espera as 9h ou 19h.
   const handle = env.pluggy.handle.bind(env.pluggy);
-  env.pluggy.handle = (url) => (url.pathname === '/investments' ? { totalPages: 1, results: [] } : handle(url));
+  env.pluggy.handle = (url) => {
+    if (url.pathname === '/investments') return { totalPages: 1, results: [] };
+    const body = handle(url);
+    return url.pathname === '/accounts' ? { results: body.results.filter((account) => account.type === 'BANK') } : body;
+  };
   const light = await env.invoke('', { scheduled: '2026-12-30T18:00:00Z' });
   env.within('ímpar com sincronização leve', light);
   assert.ok(positions(light).audience > positions(light).lastBank, light.list.join('\n'));
@@ -443,6 +463,7 @@ for (const [banks, cards, perAccount] of [[6, 6, 100], [2, 0, 6000]]) {
 // Fora do orçamento do Worker ficam a conferência do diagnóstico do administrador (1 por agendamento) e a gravação de
 // sync_errors (1 por sincronização que falhou: duas tentativas da fila e a do horário). Aqui elas também são contadas.
 const evenHour = '2026-12-29T15:00:00Z'; // 12h em São Paulo
+const contributionHour = '2027-01-04T15:00:00Z'; // o mesmo, na primeira segunda-feira do mês (aviso de aporte)
 
 /** O agendamento como em produção com o administrador configurado e o diagnóstico já feito. */
 async function cronEnvironment(shape) {
@@ -452,8 +473,8 @@ async function cronEnvironment(shape) {
   return env;
 }
 
-for (const synced of [false, true]) {
-  test(`pior caso do agendamento, ${synced ? 'conexão já importada' : 'primeira importação'}: faturas falhando e duas tentativas na fila, TODAS as chamadas em 50 ou menos`, async (t) => {
+for (const [synced, when] of [[false, evenHour], [true, evenHour], [false, contributionHour], [true, contributionHour]]) {
+  test(`pior caso do agendamento em ${when.slice(0, 10)}, ${synced ? 'conexão já importada' : 'primeira importação'}: faturas falhando e duas tentativas na fila, TODAS as chamadas em 50 ou menos`, async (t) => {
     const env = await cronEnvironment({ bills: 6 });
     t.after(env.close);
     await env.supabase.db.query(`insert into public.pluggy_items(user_id,item_id,connector_name,own_app) values ($1,$2,'Banco Inter',true)`, [owner, items[0]]);
@@ -466,7 +487,7 @@ for (const synced of [false, true]) {
         await env.supabase.query(`insert into public.pluggy_event_retries(event_id,user_id,payload,attempts) values ($1,$2,$3,0)
           on conflict (event_id) do nothing`, [`${id}-${run}`, owner, JSON.stringify({ event: 'item/updated', eventId: `${id}-${run}`, itemId: items[0] })]);
       }
-      const result = await env.invoke('', { scheduled: evenHour });
+      const result = await env.invoke('', { scheduled: when });
       env.within(`agendamento ${run}`, result);
       const outside = result.list.filter((call) => call.includes('/sync_errors') || call.includes('/notification_log')).length;
       if (result.calls > worst) [worst, errors] = [result.calls, outside - 1];

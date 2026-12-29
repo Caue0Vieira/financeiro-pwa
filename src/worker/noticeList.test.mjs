@@ -151,7 +151,7 @@ test('desligar um aviso tira só do celular: a lista guarda tudo', async (t) => 
 test('o vencimento de investimento entra na lista mesmo desligado, sem ir ao celular', async (t) => {
   const env = await setup(t);
   await env.sql("insert into public.investments(user_id,name,value_cents,as_of,matures_on) values ($1,'CDB ficticio',100000,'2026-12-01','2027-01-02')", [owner]);
-  await env.device(phone);
+  await env.device(phone, { investmentMaturity: false });
   assert.equal((await env.run()).sent, 2, 'só a conta e o limite vão ao celular');
   assert.deepEqual(await env.listed(), [...expected, 'investment_maturity: Investimento perto do vencimento']);
 });

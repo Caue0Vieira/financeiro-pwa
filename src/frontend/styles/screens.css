@@ -585,11 +585,6 @@
 .push-minimum { display: grid; gap: 4px; padding-top: 10px; }
 .push-minimum small { font-size: .78rem; }
 .push-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
-/* "Dia de aporte": a row of the same list, with "Ajustar" beside its switch. Same room below as .push-settings. */
-.contribution { margin-bottom: 16px; }
-.contribution .switch-row { cursor: default; }
-.contribution .switch-row > label { display: grid; flex: 1; gap: 2px; min-width: 0; cursor: pointer; }
-.contribution-hint { margin: 10px 0 0; font-size: .82rem; }
 
 /* ——— Limites por categoria (Orçamento) ——— */
 .category-limits .panel-head p { font-size: .82rem; }

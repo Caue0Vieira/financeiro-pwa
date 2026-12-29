@@ -8,7 +8,6 @@ import { ThemeToggle } from "../components/ThemeToggle";
 import { AppIconPicker } from "../components/AppIconPicker";
 import { OpenFinanceGuide } from "../components/OpenFinanceGuide";
 import { PushSettings } from "../components/PushSettings";
-import { ContributionReminderSettings } from "../components/ContributionReminderSettings";
 import { ExportPanel } from "../components/ExportPanel";
 import { DeleteAccount, InvitePanel } from "../components/AccountPanel";
 import type { FinanceCommands, Page } from "../types";
@@ -222,7 +221,6 @@ export default function Profile({
             </ProfileSection>
             <ProfileSection title="Notificações" icon="bell">
               {commands.push && <PushSettings push={commands.push} preview={preview} showNotice={showNotice} />}
-              {commands.contribution && <ContributionReminderSettings reminders={commands.contribution} showNotice={showNotice} />}
               {invoiceReminders}
               <p className="subtle">Próximos vencimentos neste mês</p>
               {data.upcoming.length ? (

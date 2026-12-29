@@ -9,9 +9,6 @@ import { fold } from './search.ts';
  */
 
 export type NoticeKind = 'bill_due' | 'invoice_closing' | 'large_expense' | 'budget' | 'monthly_summary' | 'subscription' | 'investment_maturity' | 'investment_silent' | 'bank_stopped' | 'contribution_day';
-/** Kinds each device turns on and off. "Dia de aporte" is chosen once for the account. */
-type DeviceKind = Exclude<NoticeKind, 'contribution_day'>;
-
 export const defaultPreferences: PushPreferences = {
   billDue: true,
   invoiceClosing: true,
@@ -21,7 +18,8 @@ export const defaultPreferences: PushPreferences = {
   monthlySummary: true,
   subscriptions: true,
   bankStopped: true,
-  investmentMaturity: false,
+  investmentMaturity: true,
+  contributionDay: true,
 };
 
 /** Fills what a stored (or older) preferences object lacks; ignores anything unexpected. */
@@ -40,11 +38,12 @@ export function normalizePreferences(value: unknown): PushPreferences {
     subscriptions: flag('subscriptions'),
     bankStopped: flag('bankStopped'),
     investmentMaturity: flag('investmentMaturity'),
+    contributionDay: flag('contributionDay'),
   };
 }
 
 /** The preference switch of each kind. */
-export const preferenceOf: Record<DeviceKind, keyof PushPreferences> = {
+export const preferenceOf: Record<NoticeKind, keyof PushPreferences> = {
   bill_due: 'billDue',
   invoice_closing: 'invoiceClosing',
   large_expense: 'largeExpense',
@@ -55,6 +54,7 @@ export const preferenceOf: Record<DeviceKind, keyof PushPreferences> = {
   // Same switch as a stopped bank: it is the bank that stopped informing.
   investment_silent: 'bankStopped',
   bank_stopped: 'bankStopped',
+  contribution_day: 'contributionDay',
 };
 
 /** Hours (São Paulo) each kind may be sent; outside them it waits for the next run. */
@@ -230,35 +230,28 @@ export function stoppedBanks(
   return items;
 }
 
-/** Days after its date the reminder may still go out, when the cron missed it. */
+/** Days after the first Monday the reminder may still go out, when the cron or the push failed. */
 const contributionGrace = 2;
 
-/** The reminder's date in a month ("YYYY-MM"): the chosen day, or the first Monday. */
-export function contributionDate(month: string, day: number | null) {
-  if (day) return dateInMonth(month, day);
+export function firstMonday(month: string) {
   const first = `${month}-01`;
   return addDays(first, (8 - new Date(`${first}T00:00:00Z`).getUTCDay()) % 7);
 }
 
 /**
- * "Dia de aporte" to tell today, if any. `ref` is the month of the date, so each month is told once.
- * A date before `since` (when the rule was chosen) is not told.
+ * "Dia de aporte", if today is in this month's window (first Monday and the two days after). Outside it
+ * nothing is owed, so a late deploy sends nothing. `ref` is the month, so each month is told once.
  */
-export function contributionItem(today: string, reminder: { day: number | null; note: string; since: string }): NoticeItem | undefined {
-  // Last month too: a day 31 missed is still told on the 1st.
-  for (const month of [today.slice(0, 7), shiftMonth(today.slice(0, 7), -1)]) {
-    const date = contributionDate(month, reminder.day);
-    if (date <= today && today <= addDays(date, contributionGrace) && date >= reminder.since) {
-      return { kind: 'contribution_day', ref: month, label: reminder.note, amount: 0, date };
-    }
-  }
-  return undefined;
+export function contributionItem(today: string): NoticeItem | undefined {
+  const month = today.slice(0, 7);
+  const date = firstMonday(month);
+  if (today < date || today > addDays(date, contributionGrace)) return undefined;
+  return { kind: 'contribution_day', ref: month, label: 'Investimento', amount: 0, date };
 }
 
 /** Whether a device with these preferences wants the item. */
 export function wants(preferences: PushPreferences, item: NoticeItem) {
-  // Only loaded for accounts that turned it on.
-  if (item.kind !== 'contribution_day' && !preferences[preferenceOf[item.kind]]) return false;
+  if (!preferences[preferenceOf[item.kind]]) return false;
   return item.kind !== 'large_expense' || item.amount >= preferences.largeExpenseMin;
 }
 
@@ -270,13 +263,13 @@ export function composeNotices(items: NoticeItem[]): Notice[] {
   const notices: Notice[] = [];
   const byKind = (kind: NoticeKind) => items.filter((item) => item.kind === kind);
 
-  // Shows on the locked screen: no balance, no amount and nothing the person wrote.
+  // Fixed text: it shows on the locked screen, so no balance and no amount.
   const contributions = byKind('contribution_day');
   if (contributions.length) {
     notices.push({
       kind: 'contribution_day', refs: contributions.map(({ ref }) => ref), tag: 'dia-de-aporte', url: screenUrl('investments'),
       title: 'Dia de aporte',
-      body: 'Chegou o dia que você separou para investir. Toque para abrir Investimentos.',
+      body: 'Chegou o dia do aporte deste mês. Toque para abrir Investimentos.',
     });
   }
 
@@ -424,6 +417,7 @@ export function listChoices(devices: PushPreferences[], last?: PushPreferences):
     subscriptions: true,
     bankStopped: true,
     investmentMaturity: true,
+    contributionDay: true,
   }];
 }
 
@@ -448,8 +442,6 @@ export function listedNotices(items: NoticeItem[]): ListedNotice[] {
     if (item.kind === 'bill_due') [title, body] = ['Conta a vencer', `${item.label}: ${money(item.amount)}, vence em ${dayMonth(item.date!)}.`];
     if (item.kind === 'invoice_closing') title = 'Fatura fechando';
     if (item.kind === 'investment_maturity') body = `Vence em ${dayMonth(item.date!)}. ${body}`;
-    // Inside the app (behind the sign-in) the person's own plan can be shown.
-    if (item.kind === 'contribution_day' && item.label) body = `Seu plano: ${item.label}`;
     return { ...key, title: clip(title, 200), body: clip(body, 500), url };
   });
 }

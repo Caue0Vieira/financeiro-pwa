@@ -9,7 +9,6 @@ import { spendingWindow, summarizeSpending } from './spending.ts';
 import { autoRecordDate, chargeDate, chargeInvoiceMonth, chargesInInvoice } from '../recurring.ts';
 import { demoPortfolio } from './demoInvestments.ts';
 import { demoNotices } from './demoNotices.ts';
-import { demoContribution } from './contribution.ts';
 
 export function createDemoService(): FinanceService {
   const month = currentMonth();
@@ -577,7 +576,6 @@ export function createDemoService(): FinanceService {
       profile.avatarUrl = avatar ? URL.createObjectURL(avatar) : undefined;
     },
     notices: demoNotices(),
-    contribution: demoContribution(),
     async changePassword() { throw new Error('A senha fica disponível na sua conta autenticada.'); },
     assistant: demoAssistant,
     push: demoPush(),

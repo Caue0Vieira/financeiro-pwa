@@ -69,7 +69,6 @@ async function seedA(db) {
   await db.query("insert into public.monthly_budgets(month,amount_cents) values ('2026-12-01',100)");
   await db.query("insert into public.card_invoice_dates(card_id,month,closing_on) values ($1,'2026-12-01','2026-12-05')", [card]);
   await db.query("insert into public.category_budgets(category,amount_cents) values ('Casa',100)");
-  await db.query("insert into public.contribution_reminders(enabled,note) values (true,'Plano A')");
   await db.query("insert into public.category_rules(description_key,category) values ('mercado a','Casa')");
   await db.query("insert into public.subscription_decisions(merchant_key,status) values ('netflix','confirmed')");
   await db.query("insert into public.investment_plans(objective,horizon_months,risk,stock_pct,fund_pct,fixed_income_pct) values ('Aposentar',120,'low',0,0,100)");
@@ -125,7 +124,6 @@ test('a conta B não grava em nome de A nem aponta para registros de A', async (
   await as(db, B);
   const refused = async (sql, params = [], why = sql) => assert.rejects(() => db.query(sql, params), undefined, why);
   await refused("insert into public.accounts(user_id,name) values ($1,'x')", [A], 'conta com user_id de A');
-  await refused("insert into public.contribution_reminders(user_id,enabled) values ($1,true)", [A], 'dia de aporte em nome de A');
   await refused("insert into public.transactions(card_id,occurred_on,description,amount_cents,kind,category) values ($1,'2026-12-01','x',-1,'expense','x')", [ids.card], 'lançamento no cartão de A');
   await refused("insert into public.transactions(account_id,occurred_on,description,amount_cents,kind,category) values ($1,'2026-12-01','x',-1,'expense','x')", [ids.account], 'lançamento na conta de A');
   await refused("insert into public.investment_movements(investment_id,occurred_on,kind,amount_cents) values ($1,'2026-12-01','contribution',1)", [ids.investment], 'movimento no investimento de A');

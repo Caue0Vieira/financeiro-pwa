@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { BankSyncStep, TrackedBankConnections } from "../../backend/bankSync";
 import type { BankConnection, BankConnections } from "../../contracts";
 import { BankIcon } from "./BankIcon";
 import { Icon } from "./common";
@@ -26,6 +27,12 @@ const needsAttention = (status: string | null) =>
 type Outcome = { message: string; kind: "success" | "warning" };
 const outcome = (message: string, warning?: string): Outcome =>
   warning ? { message: `${message} ${warning}`.trim(), kind: "warning" } : { message, kind: "success" };
+function progressLabel({ status, inserted = 0 }: BankSyncStep) {
+  if (status === "waiting") return "Na fila";
+  if (status === "syncing") return "Sincronizando…";
+  if (status === "failed") return "Não sincronizou desta vez";
+  return inserted === 0 ? "Pronto, nada novo" : inserted === 1 ? "Pronto, 1 novo" : `Pronto, ${inserted} novos`;
+}
 const imported = (count: number) =>
   count === 0 ? "Nenhuma compra nova." : count === 1 ? "1 lançamento importado." : `${count} lançamentos importados.`;
 
@@ -51,6 +58,9 @@ export function BankConnectionsPanel({
   /** "connections": the banks and their buttons. "config": the Pluggy application and linking an item by id. */
   const [tab, setTab] = useState<"connections" | "config">("connections");
 
+  /** How each bank is going in the running "Sincronizar"; after it, only the ones that failed. */
+  const [progress, setProgress] = useState<BankSyncStep[]>([]);
+
   const load = useCallback(async () => {
     if (connections) setItems(await connections.list());
   }, [connections]);
@@ -66,8 +76,9 @@ export function BankConnectionsPanel({
       await Promise.all([load(), onImported()]);
       if (outcome) showNotice(outcome.message, outcome.kind);
     } catch (error) {
-      // A failed link or sync can still have created or changed a connection: show what is there now.
-      await load().catch(() => undefined);
+      // A failed link or sync can still have created or changed a connection, and one bank failing
+      // does not undo what the others brought: show what is there now.
+      await Promise.all([load(), onImported()]).catch(() => undefined);
       showNotice(error instanceof Error ? error.message : "Não foi possível concluir.", "error");
     } finally {
       setBusy(null);
@@ -143,11 +154,18 @@ export function BankConnectionsPanel({
             className="text-button"
             disabled={busy !== null}
             onClick={() => void run("sync", async () => {
-              const { inserted, warning } = await connections.sync();
-              return outcome(warning ? "" : imported(inserted), warning);
+              setProgress([]);
+              try {
+                const { inserted, warning } = await (connections as TrackedBankConnections).sync(setProgress);
+                return outcome(warning ? "" : imported(inserted), warning);
+              } finally {
+                setProgress((steps) => steps.filter((step) => step.status === "failed"));
+              }
             })}
           >
-            <Icon name="repeat" size={15} /> {busy === "sync" ? "Sincronizando…" : "Sincronizar"}
+            <Icon name="repeat" size={15} /> {busy !== "sync" ? "Sincronizar"
+              : progress.length > 1 ? `Sincronizando ${progress.filter(({ status }) => status === "done" || status === "failed").length} de ${progress.length}`
+              : "Sincronizando…"}
           </button>
         )}
       </header>
@@ -163,13 +181,16 @@ export function BankConnectionsPanel({
           <Icon name="bank" size={15} /> Configurar a Pluggy e vincular uma conexão
         </button>
       )}
-      {list.map((item) => (
+      {list.map((item) => {
+        const step = progress.find(({ itemId }) => itemId === item.itemId);
+        return (
         <div className="bank-connection" key={item.itemId}>
           <div className="transaction">
             <BankIcon bank={item.bank} />
             <span className="transaction-info">
               <strong>{item.bank}</strong>
-              <span>{needsAttention(item.status) ? "Precisa reconectar"
+              <span aria-live="polite">{step ? progressLabel(step)
+                : needsAttention(item.status) ? "Precisa reconectar"
                 : item.investments === "reconnect" ? "Esta conexão ainda não traz os seus investimentos"
                 : syncedLabel(item.lastSyncedAt)}</span>
             </span>
@@ -201,7 +222,8 @@ export function BankConnectionsPanel({
             )}
           </div>
         </div>
-      ))}
+        );
+      })}
     </section>
   );
 

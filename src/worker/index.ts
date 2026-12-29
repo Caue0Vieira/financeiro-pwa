@@ -12,6 +12,7 @@ import { pruneLog, runNotices, saoPauloClock, SubrequestBudget } from "./notific
 import { generateSummaries } from "./summaries";
 import { summaryFrom } from "../summary";
 import { shiftMonth } from "../date";
+import { investmentsDiagnostic } from "./investmentsDiagnostic";
 import { knownPushService } from "../notices";
 import { sendPush, type VapidKeys } from "./webpush";
 import { AccountError, deleteAccountData, inviteLink, isAdmin, normalEmail, nixQuota, passwordMatches } from "./account";
@@ -583,6 +584,16 @@ async function notifyLargeExpenses({ env, budget: invocation }: Services, userId
  */
 async function scheduledWork(env: Env, now: Date) {
   const pluggyReady = configured(env);
+  // Temporary (see investmentsDiagnostic.ts): takes one run for itself, once.
+  if (pluggyReady) {
+    const services = servicesFor(env);
+    const ran = await investmentsDiagnostic(services.db, env.ADMIN_EMAILS, (userId, own) => appFor(services, userId, own))
+      .catch((error) => {
+        console.error("investments diagnostic", error);
+        return false;
+      });
+    if (ran) return;
+  }
   const keys = vapidKeys(env);
   const { hour, date } = saoPauloClock(now);
   // Everything this run requests counts against the same limit.

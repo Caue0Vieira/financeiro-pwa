@@ -8,7 +8,7 @@ import { autoRecordDate, chargeDate, chargeInvoiceMonth } from "../recurring";
 import { normalizePreferences } from "../notices";
 import { summaryFrom } from "../summary";
 import { buildInvoices, cardDaysOf, loadInvoices, pendingCardCharges, type DateOverride } from "./invoices";
-import { investmentFromRow, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
+import { investmentFromRow, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, redeemedRecently, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { endSession } from "../frontend/signOut";
 import type {
@@ -1095,6 +1095,7 @@ export function createSupabaseService(
           ...(x.limits_synced_at && { limitsUpdatedAt: x.limits_synced_at }),
         })),
         investments: portfolio,
+        redeemedInvestments: redeemedRecently(investments, today),
         recurrences: rules.map(recurrence),
         invoices: invoiceList,
         // Until the push_notifications migration is applied there are no category limits.

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Investment } from "../contracts";
 import { analyzeInvestment, monthlyReturns, type Flow, type MonthlyReturn, type Valuation } from "../investments/analysis.ts";
+import { addDays } from "../date.ts";
 import { emptyRates, ratesFromRows, type RateRow, type Rates } from "../investments/rates.ts";
 import type { TreasuryPrice } from "../investments/treasury.ts";
 
@@ -82,10 +83,22 @@ export function investmentFromRow(x: any): Investment {
 export function withAnalysis(investment: Investment, market: MarketData, today: string, lots?: Lots): Investment {
   const analysis = analyzeInvestment({
     name: investment.name, assetClass: investment.assetClass, value: investment.value, grossValue: investment.grossValue, contributed: investment.contributed,
-    updatedOn: investment.updatedOn, source: investment.source, indexer: investment.indexer, ratePct: investment.ratePct,
-    issuedOn: investment.issuedOn, quantity: investment.quantity, maturesOn: investment.maturesOn, lots,
+    updatedOn: investment.updatedOn, source: investment.source,
+    // A position the bank stopped informing is shown as last reported: no curve and no Treasury price.
+    indexer: investment.bankSilentSince ? undefined : investment.indexer, ratePct: investment.ratePct,
+    issuedOn: investment.issuedOn, quantity: investment.bankSilentSince ? undefined : investment.quantity, maturesOn: investment.maturesOn, lots,
   }, { today, rates: market.rates, treasury: market.treasury });
   return { ...investment, value: analysis.value, analysis };
+}
+
+/**
+ * Positions the owner confirmed as redeemed that can still be brought back: the server takes the
+ * undo for 7 days. Empty before the migration (the columns don't exist).
+ */
+export function redeemedRecently(rows: readonly any[], today: string) {
+  const oldest = addDays(today, -7);
+  return rows.filter((row) => row.closed && row.redeemed_undo?.redeemed_on >= oldest)
+    .map((row) => ({ id: row.id as string, name: row.name as string, redeemedOn: row.redeemed_undo.redeemed_on as string }));
 }
 
 /** Applications (positive) and redemptions (negative) of an investment, by date. */

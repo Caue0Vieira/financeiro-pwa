@@ -309,14 +309,29 @@ export async function syncItem(
       }
 
       const purchasesNegative = account.type === "CREDIT" && purchasesAreNegative(transactions);
-      const rows = spreadInstallments(transactions
+      const mapped = transactions
         .map((tx) => mapTransaction(tx, account, { closingDay, dueDay, purchasesNegative, categorize, today }))
-        .filter((row) => row !== null));
+        .filter((row) => row !== null);
 
       const since = marginOf(dateFrom);
       const held = await heldBy(target);
       const there = held.filter((row) => row.occurred_on >= since);
       const known = new Map(there.filter((row) => row.source === "pluggy" && row.external_id).map((row) => [row.external_id!, row]));
+
+      // Later installments charged together may have been paid ahead: the earlier ones can be older
+      // than what was just read.
+      const installments = held.filter((row) => row.source === "pluggy" && row.installment_number)
+        .map((row) => ({ description: row.description, occurred_on: row.occurred_on, installment_number: row.installment_number!, installment_count: row.installment_count ?? null }));
+      const late = mapped.filter((row) => (row.installment_number ?? 1) > 1 && !known.has(row.external_id));
+      const together = late.filter((row) => late.some((other) => other !== row && other.description === row.description && other.occurred_on === row.occurred_on));
+      if (together.length) {
+        const { data, error } = await db.from("transactions").select("description, occurred_on, installment_number, installment_count")
+          .eq("user_id", userId).eq(target.column, target.id).eq("source", "pluggy").lt("occurred_on", since)
+          .in("description", [...new Set(together.map((row) => row.description))]);
+        fail(error);
+        installments.push(...data ?? []);
+      }
+      const rows = spreadInstallments(mapped, installments);
 
       const corrections = new Map<string, string[]>();
       // Invoice payments that had come in as an expense count twice: their old values are kept.

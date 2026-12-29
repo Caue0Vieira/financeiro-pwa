@@ -204,11 +204,15 @@ export default function App() {
     }
   }, [memory, month]);
 
+  // Never changes: a sync or a save that takes a while holds on to it, and it must act on the month
+  // chosen (and its memory) when it ends, not on the one chosen when it began.
+  const latest = useRef({ load, memory });
+  latest.current = { load, memory };
   /** Something changed (or the person asked): what was remembered may be old. */
   const refresh = useCallback((settle?: Promise<unknown>) => {
-    memory?.forget();
-    return load(settle);
-  }, [memory, load]);
+    latest.current.memory?.forget();
+    return latest.current.load(settle);
+  }, []);
 
   useEffect(() => {
     void load().catch(() => {});

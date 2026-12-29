@@ -93,6 +93,15 @@ export function oneAtATime<R>(run: (onProgress: OnBankSync) => Promise<R>) {
       }
       return current.result;
     },
+    /** An import of another kind (linking a bank): until it ends, `start` joins it. */
+    follow(task: Promise<R>): Promise<R> {
+      const flight = { listeners: new Set<OnBankSync>() } as Flight;
+      current = flight;
+      flight.result = task.finally(() => {
+        if (current === flight) current = undefined;
+      });
+      return flight.result;
+    },
     running: () => Boolean(current),
     /** Another account: what was going on is not joined. */
     reset() {

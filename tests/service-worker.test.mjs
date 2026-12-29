@@ -81,6 +81,7 @@ async function offlineWorker(files) {
   };
   const cache = {
     match: async (key) => stored.get(path(key))?.clone(),
+    addAll: async () => {},
     put: async (key, response) => { stored.set(path(key), response); },
   };
   vm.runInNewContext(script, {
@@ -100,7 +101,12 @@ async function offlineWorker(files) {
     await Promise.all(waiting);
     return result;
   };
-  return { navigate, network, stored };
+  const install = async () => {
+    let pending;
+    handlers.get('install')({ waitUntil: (promise) => { pending = promise; } });
+    await pending;
+  };
+  return { navigate, network, stored, install };
 }
 
 const appFiles = {
@@ -124,6 +130,13 @@ test('does not keep a page whose files did not all arrive', async () => {
   const online = await sw.navigate('/');
   assert.equal(online.status, 200);
   assert.ok(!sw.stored.has('/'));
+});
+
+test('keeps the app already at installation, before the worker controls the page', async () => {
+  const sw = await offlineWorker(appFiles);
+  await sw.install();
+  sw.network.down = true;
+  assert.match(await (await sw.navigate('/')).text(), /assets\/index-a\.js/);
 });
 
 test('never keeps the page in place of one of its files', async () => {

@@ -1,6 +1,7 @@
 import type { Dashboard, Recurrence } from "../contracts.ts";
 import { invoiceMonthOf, shiftMonth, todayInSaoPaulo } from "../date.ts";
 import { installmentPlans } from "./commitments.ts";
+import { invoiceAmounts } from "./invoiceAmounts.ts";
 import { money as brl } from "./format.ts";
 
 /**
@@ -256,7 +257,7 @@ export function financialSummary(data: Dashboard) {
   const income = data.recurrences.filter((rule) => rule.kind === "income" && activeIn(rule, data.month));
   const invested = data.investments.reduce((sum, item) => sum + item.value, 0);
   const contributed = data.investments.reduce((sum, item) => sum + item.contributed, 0);
-  const openInvoices = data.invoices.filter((invoice) => invoice.total - invoice.paid > 0);
+  const openInvoices = data.invoices.filter((invoice) => invoiceAmounts(invoice).left > 0);
   const lines = [
     `RESUMO FINANCEIRO (mês ${data.month}, valores do app)`,
     `Recebido no mês: ${brl(data.received)} de ${brl(data.expectedIncome)} esperados. Gastos no mês: ${brl(data.expenses)}. Ainda a pagar: ${brl(data.toPay)}. Sobra prevista: ${brl(data.projectedSurplus)}.`,
@@ -270,7 +271,7 @@ export function financialSummary(data: Dashboard) {
     `Contas fixas e assinaturas (${brl(fixed.reduce((s, r) => s + Math.abs(r.amount), 0))}/mês): ${fixed.map((r) => `${r.description} ${brl(Math.abs(r.amount))}`).join(", ") || "nenhuma"}.`,
     `Parcelas em andamento: ${plans.map((p) => `${p.entry.description} ${p.number}/${p.count} de ${brl(p.amount)} até ${p.lastMonth}`).join(", ") || "nenhuma"}.`,
     `Gastos por categoria no mês: ${data.categories.slice(0, 10).map((c) => `${c.name} ${brl(c.amount)}`).join(", ") || "nenhum"}.`,
-    `Faturas em aberto: ${openInvoices.map((i) => `${data.cards.find((c) => c.id === i.cardId)?.name ?? "cartão"} ${i.month} ${brl(i.total - i.paid)}${i.dueDate ? ` vence ${i.dueDate}` : ""}`).join(", ") || "nenhuma"}.`,
+    `Faturas em aberto: ${openInvoices.map((i) => `${data.cards.find((c) => c.id === i.cardId)?.name ?? "cartão"} ${i.month} ${brl(invoiceAmounts(i).left)}${i.dueDate ? ` vence ${i.dueDate}` : ""}`).join(", ") || "nenhuma"}.`,
     `Cartões: ${data.cards.filter((c) => !c.archived).map((c) => `${c.name}${c.availableLimit !== undefined ? ` limite disponível ${brl(c.availableLimit)}` : ""}${c.creditLimit !== undefined ? ` de ${brl(c.creditLimit)}` : ""}`).join(", ") || "nenhum"}.`,
     `Metas: ${data.targets.map((t) => `${t.name} ${brl(t.saved)} de ${brl(t.amount)}`).join(", ") || "nenhuma"}.`,
     `Investimentos: ${brl(invested)} (aportado ${brl(contributed)}): ${data.investments.map((i) => `${i.name} ${brl(i.value)}`).join(", ") || "nenhum"}.`,

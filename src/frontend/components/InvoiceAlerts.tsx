@@ -4,6 +4,7 @@ import { addDays, todayInSaoPaulo } from "../../date";
 import { dateLabel, money } from "../format";
 import { invoiceAlertMonths, selectInvoiceAlerts, type InvoiceAlert } from "../invoiceAlerts";
 import { BankIcon } from "./BankIcon";
+import { LeftOfTotal } from "./common";
 
 export function useInvoiceAlerts(data: Dashboard, loadInvoices: FinanceService["invoices"]) {
   const [today, setToday] = useState(todayInSaoPaulo);
@@ -52,7 +53,7 @@ export default function InvoiceAlerts({
   return (
     <section className="panel invoice-alerts" aria-label="Alertas de fatura">
       <header className="panel-head"><h2>Faturas a pagar</h2></header>
-      {alerts.map(({ cardId, month, dueDate, remaining }) => {
+      {alerts.map(({ cardId, month, dueDate, remaining, total, paid }) => {
         const card = data.cards.find(({ id }) => id === cardId);
         const bank = data.accounts.find(({ id }) => id === card?.accountId)?.name;
         const when = dueDate < today ? `Venceu em ${dateLabel(dueDate)}`
@@ -64,9 +65,9 @@ export default function InvoiceAlerts({
             <BankIcon bank={bank} />
             <span className="transaction-info">
               <strong>{card?.name || bank || "Cartão"}</strong>
-              <span>{when}</span>
+              <span>{when}{paid > 0 && ` · ${money(paid)} já pago`}</span>
             </span>
-            <span className="transaction-amount">{money(remaining)}</span>
+            <LeftOfTotal left={remaining} total={total} />
           </button>
         );
       })}

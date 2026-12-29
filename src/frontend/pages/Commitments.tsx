@@ -6,8 +6,8 @@ import { failed, matchFor, paidBills, questions, shortDay, toPayNow } from "../n
 import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
 import { BankIcon } from "../components/BankIcon";
-import { invoiceAmounts } from "../invoiceAmounts";
-import { EntryBadge, Entries, Icon, PageHeading } from "../components/common";
+import { invoiceAmounts, invoicesSummary } from "../invoiceAmounts";
+import { EntryBadge, Entries, Icon, LeftOfTotal, PageHeading } from "../components/common";
 import {
   installmentPlans,
   monthBreakdown,
@@ -119,7 +119,7 @@ export default function Commitments({
   const fixed = started(groups.fixed);
   const subscriptions = started(groups.subscriptions);
   const income = started(groups.income);
-  const invoicesTotal = data.invoices.reduce((sum, invoice) => sum + invoice.total, 0);
+  const invoices = invoicesSummary(data.invoices);
 
   return (
     <>
@@ -228,11 +228,12 @@ export default function Commitments({
         ) : (
           <Collapsible
             view="invoices"
-            amount={invoicesTotal}
-            detail={count(data.invoices.length, "fatura", "faturas")}
+            amount={invoices.left}
+            detail={count(invoices.valued.length, "fatura", "faturas")}
+            note={invoices.paid > 0 ? ` · ${money(invoices.paid)} já pago` : undefined}
             openView={openView}
           >
-            {data.invoices.length ? rows.invoices(data.invoices, true) : <p className="empty">Nenhuma fatura neste mês.</p>}
+            {invoices.valued.length ? rows.invoices(invoices.valued, true) : <p className="empty">Nenhuma fatura neste mês.</p>}
             {otherCardEntries.length > 0 && (
               <p className="commitment-note">
                 {count(otherCardEntries.length, "outra compra prevista", "outras compras previstas")} no cartão
@@ -280,6 +281,7 @@ export function CommitmentDetail({
   setModal,
   matchActions,
   openBill,
+  refresh,
 }: {
   view: CommitmentView;
   data: Dashboard;
@@ -289,6 +291,7 @@ export function CommitmentDetail({
   setModal: OpenEditor;
   matchActions: MatchActions;
   openBill: OpenBill;
+  refresh: () => Promise<void>;
 }) {
   const [sheet, setSheet] = useState<MatchSheet | null>(null);
   const { groups, plans, oneOff, otherCardEntries } = commitmentData(data);
@@ -331,7 +334,9 @@ export function CommitmentDetail({
       <p className="empty">Nenhuma parcela neste mês. Compras parceladas importadas da fatura também aparecem aqui.</p>
     );
   } else if (view === "invoices") {
-    body = (
+    const { valued, left, paid } = invoicesSummary(data.invoices);
+    detail = valued.length ? `${money(left)} a pagar${paid > 0 ? ` · ${money(paid)} já pago` : ""}` : undefined;
+    body = failed(data, "invoices") ? <PartError onRetry={refresh}>As faturas do cartão não vieram.</PartError> : (
       <>
         {data.invoices.length ? rows.invoices(data.invoices) : <div className="empty">Nenhuma fatura neste mês.</div>}
         {otherCardEntries.length > 0 && (
@@ -431,7 +436,8 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, o
         const applied = matchFor(data, { cardId: i.cardId }, "applied");
         const suggested = matchFor(data, { cardId: i.cardId }, "suggested");
         const amounts = invoiceAmounts(i);
-        const paidAlone = applied && amounts.left === 0;
+        const settled = amounts.total > 0 && amounts.left === 0;
+        const paidAlone = applied && settled;
         const estimated = card?.closingDaySource === "estimate" && !i.adjusted;
         const row = (
           <>
@@ -440,6 +446,10 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, o
               <strong>{card?.name || "Cartão"}</strong>
               {paidAlone ? (
                 <span className="evo-ok"><Icon name="check" size={13} /> Paga sozinha em {shortDay(applied.entry.date)}</span>
+              ) : settled ? (
+                <span className="evo-ok">
+                  <Icon name="check" size={13} /> Paga{amounts.paid > amounts.total && ` · pago ${money(amounts.paid)}`}
+                </span>
               ) : suggested && !matches.hidden.has(suggested.id) ? (
                 <span className="evo-warn">Parece paga · confirmar acima</span>
               ) : (
@@ -449,12 +459,12 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, o
                     !compact && i.closingDate && `Fecha ${dateLabel(i.closingDate)}${estimated ? " (estimado)" : ""}`,
                     i.dueDate && `Vence ${dateLabel(i.dueDate)}`,
                     !compact && i.adjusted && "Datas ajustadas",
-                    amounts.paid > 0 && `Pago ${money(amounts.paid)}`,
+                    amounts.paid > 0 && `${money(amounts.paid)} já pago`,
                   ].filter(Boolean).join(" · ")}
                 </span>
               )}
             </div>
-            <span className="transaction-amount">{money(amounts.total)}</span>
+            <LeftOfTotal left={amounts.left} total={amounts.total} />
           </>
         );
         return (
@@ -484,6 +494,7 @@ function Collapsible({
   view,
   amount,
   detail,
+  note = " no mês",
   income = false,
   open,
   openView,
@@ -493,6 +504,8 @@ function Collapsible({
   view: CommitmentView;
   amount: number;
   detail: string;
+  /** Follows `detail`. */
+  note?: string;
   income?: boolean;
   openView: (view: CommitmentView) => void;
   children: ReactNode;
@@ -503,7 +516,7 @@ function Collapsible({
       <summary>
         <span className="commitment-collapsible-title">
           <strong>{title}</strong>
-          <small>{detail} no mês</small>
+          <small>{detail}{note}</small>
         </span>
         <span className={`commitment-collapsible-amount${income ? " income" : ""}`}>
           {income && amount ? "+ " : ""}

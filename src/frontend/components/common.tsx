@@ -234,6 +234,16 @@ export function HeaderMenu({
   );
 }
 
+/** An invoice's amount in a list: what is left to pay, with the total below once something was paid. */
+export function LeftOfTotal({ left, total }: { left: number; total: number }) {
+  return (
+    <span className="transaction-amount">
+      {money(left)}
+      {left !== total && <small>de {money(total)}</small>}
+    </span>
+  );
+}
+
 export function PageHeading({
   title,
   description,

@@ -190,11 +190,12 @@ export function createSupabaseService(
         investments: x.investments_status ?? null, bankUpdatedAt: x.bank_updated_at ?? null,
       }));
     },
-    register: (itemId) => registerBank(
+    // Linking imports too: while it goes, "Sincronizar" waits for it.
+    register: (itemId) => syncAll.follow(registerBank(
       () => api<{ inserted: number; warning?: string; partial?: boolean }>("items", "POST", { itemId }),
       // Saved as Pluggy writes it, in lowercase; the pasted id may not be.
       () => syncConnection(itemId.toLowerCase()),
-    ),
+    )),
     sync: syncAll.start,
     running: syncAll.running,
     remove: (itemId) => api<void>(`items/${encodeURIComponent(itemId)}`, "DELETE"),

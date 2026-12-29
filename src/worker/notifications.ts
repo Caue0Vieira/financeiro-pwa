@@ -97,6 +97,17 @@ async function loadItems(db: SupabaseClient, devices: Device[], kinds: NoticeKin
     }
   }
 
+  // From the day after it was marked: the movements that explain a redemption may arrive in the next sync.
+  if (kinds.includes("investment_silent") && usersWanting("investment_silent").length) {
+    const { data: silent, error } = await db.from("investments").select("id, user_id, bank_silent_since")
+      .eq("closed", false).lt("bank_silent_since", today).in("user_id", usersWanting("investment_silent")).limit(300);
+    // Never in the way of the other notices.
+    if (error) console.error("investment notices", error.message);
+    for (const [userId, rows] of byUser(silent)) {
+      add(userId, rows.map((row) => ({ kind: "investment_silent", ref: `${row.id}:${row.bank_silent_since}`, label: "Investimento", amount: 0 })));
+    }
+  }
+
   if (kinds.includes("bank_stopped") && usersWanting("bank_stopped").length) {
     const { data: connections, error } = await db.from("pluggy_items")
       .select("user_id, item_id, connector_name, status, problem_since, last_synced_at").in("user_id", usersWanting("bank_stopped"));

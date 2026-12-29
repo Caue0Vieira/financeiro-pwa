@@ -52,6 +52,12 @@ export interface Card {
 }
 export interface Investment {
   id: string;
+  /**
+   * Day the bank stopped informing it without showing a redemption; `value` is the last one it sent.
+   * Only a position with this can be confirmed as redeemed (actions `confirmInvestmentRedeemed`, undo
+   * with `undoInvestmentRedeemed`).
+   */
+  bankSilentSince?: string | null;
   institution: string;
   name: string;
   contributed: number;
@@ -220,6 +226,10 @@ export type Action =
   | { type: 'archiveCard'; id: string }
   | { type: 'saveInvestment'; investment: Omit<Investment, 'id'> & { id?: string } }
   | { type: 'deleteInvestment'; id: string }
+  /** "I already redeemed it": the position leaves the portfolio; fails if it has no `bankSilentSince`. */
+  | { type: 'confirmInvestmentRedeemed'; id: string }
+  /** Brings back a position just confirmed (up to 7 days), with the value it had. */
+  | { type: 'undoInvestmentRedeemed'; id: string }
   | { type: 'saveInvestmentMovement'; movement: InvestmentMovement }
   | { type: 'deleteInvestmentMovement'; id: string }
   | { type: 'saveInvestmentPlan'; plan: InvestmentPlan }

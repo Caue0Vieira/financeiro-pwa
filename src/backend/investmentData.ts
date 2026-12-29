@@ -64,6 +64,7 @@ export function investmentFromRow(x: any): Investment {
     value: Number(x.value_cents),
     ...(x.gross_cents != null && { grossValue: Number(x.gross_cents) }),
     updatedOn: x.as_of,
+    ...(x.bank_silent_since && { bankSilentSince: x.bank_silent_since }),
     assetClass: x.asset_class ?? undefined,
     assetCode: x.asset_code ?? undefined,
     maturesOn: x.matures_on ?? undefined,

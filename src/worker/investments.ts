@@ -1,6 +1,7 @@
 import { DatabaseError, errorDetail } from "./connections.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { saoPauloDate } from "./mapping.ts";
+import { addDays } from "../date.ts";
 import { PluggyError, type Pluggy, type PluggyItem } from "./pluggy.ts";
 
 /**
@@ -56,6 +57,8 @@ const maxMovementCents = 10_000_000_000;
 const maxBalanceCents = 1e13;
 const maxRatePct = 10_000;
 const maxIdLength = 100;
+/** Most rows one PostgREST answer brings. */
+const valuationLimit = 1000;
 const cents = (value: number | null | undefined) => (typeof value === "number" && Number.isFinite(value) ? Math.round(value * 100) : null);
 const day = (value: string | null | undefined) => (value && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : null);
 
@@ -122,6 +125,35 @@ export function appliedFrom(movements: readonly MappedMovement[]) {
   return applied > 0 ? Math.max(0, applied - withdrawn) : null;
 }
 
+type Valuation = { snapshot_on: string; value_cents: number };
+
+/**
+ * Whether the withdrawals around the last balance account for it: from a few days before its date
+ * (settlement), at least 80% of the value (taxes and fees come off what is paid out). A withdrawal up
+ * to the balance date may already be inside that balance: what the value had dropped by then, seen
+ * in the saved valuations, is not counted again.
+ */
+export function redeemed(
+  last: { value_cents: number; as_of: string },
+  movements: readonly Pick<MappedMovement, "kind" | "occurred_on" | "amount_cents">[],
+  history: readonly Valuation[] = [],
+) {
+  const from = addDays(last.as_of, -5);
+  const value = Number(last.value_cents);
+  let paid = 0;
+  let upToBalance = 0;
+  for (const { kind, occurred_on, amount_cents } of movements) {
+    if (kind !== "withdrawal" || occurred_on < from) continue;
+    paid += amount_cents;
+    if (occurred_on <= last.as_of) upToBalance += amount_cents;
+  }
+  // The value going into the window: the last one saved before it, or any higher one inside it.
+  const before = history.filter((entry) => entry.snapshot_on < from).sort((a, b) => b.snapshot_on.localeCompare(a.snapshot_on))[0];
+  const peak = Math.max(Number(before?.value_cents ?? 0),
+    ...history.filter((entry) => entry.snapshot_on >= from && entry.snapshot_on <= last.as_of).map((entry) => Number(entry.value_cents)));
+  return paid - Math.min(upToBalance, Math.max(0, peak - value)) >= value * 0.8;
+}
+
 /** The `investments` row for a Pluggy investment; null when it has no usable balance. */
 export function mapInvestment(
   investment: PluggyInvestment,
@@ -165,7 +197,13 @@ export function mapInvestment(
   };
 }
 
-type Existing = { id: string; external_id: string; contributed_cents: number; movements_synced_at: string | null; closed: boolean };
+type Existing = {
+  id: string; external_id: string; contributed_cents: number; movements_synced_at: string | null; closed: boolean;
+  value_cents: number; gross_cents: number | null; as_of: string; quantity: number | null; bank_silent_since: string | null;
+  name: string; matures_on: string | null;
+};
+/** A position with money in it: only a redemption the bank also reports takes it to zero. */
+const holds = (row: Existing | undefined): row is Existing => Boolean(row && !row.closed && Number(row.value_cents) > 0);
 
 /**
  * Imports the connection's investments (position, terms and movements) into `investments` and
@@ -213,61 +251,182 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     return status;
   };
 
+  /** The connection was made without investments at a bank that has them: connecting it once more brings them. */
+  const lacksInvestments = async () => {
+    if (!Array.isArray(item.products) || item.products.includes("INVESTMENTS")) return false;
+    const connector = await pluggy.connector(item.connector.id).catch(() => null);
+    return Boolean(connector?.products?.includes("INVESTMENTS"));
+  };
+
   if (!list.length) {
     // Empty: the connection brings none, or it was made without the investments product.
-    let status: InvestmentsStatus = "none";
-    if (Array.isArray(item.products) && !item.products.includes("INVESTMENTS")) {
-      const connector = await pluggy.connector(item.connector.id).catch(() => null);
-      if (connector?.products?.includes("INVESTMENTS")) status = "reconnect";
-    }
-    return { status: await markItem(status), imported: 0 };
+    return { status: await markItem(await lacksInvestments() ? "reconnect" : "none"), imported: 0 };
   }
 
   const existing = await db.from("investments")
-    .select("id, external_id, contributed_cents, movements_synced_at, closed").eq("user_id", userId).eq("pluggy_item_id", item.id);
+    .select("id, external_id, contributed_cents, movements_synced_at, closed, value_cents, gross_cents, as_of, quantity, bank_silent_since, name, matures_on")
+    .eq("user_id", userId).eq("pluggy_item_id", item.id);
   fail(existing.error);
   const known = new Map(((existing.data ?? []) as Existing[]).map((row) => [row.external_id, row]));
 
-  // Movements: new investments first, then the ones read longest ago.
-  const open = list.filter((investment) => investment.status !== "TOTAL_WITHDRAWAL" || !known.get(investment.id)?.movements_synced_at);
-  const queue = open
-    .sort((a, b) => (known.get(a.id)?.movements_synced_at ?? "").localeCompare(known.get(b.id)?.movements_synced_at ?? ""))
+  // Gone from the list (sold, or moved). An empty answer never gets here, and neither does a
+  // connection that is updating or failing: its list may be partial, and the next healthy sync decides.
+  const healthy = item.status === "UPDATED" && (!item.executionStatus || item.executionStatus === "SUCCESS");
+  const gone = [...known.values()].filter((row) => !row.closed && (
+    (healthy && !list.some((investment) => investment.id === row.external_id))
+    // Reported as withdrawn with no balance at all: there is no row to save, so it is decided like the gone ones.
+    || list.some((investment) => investment.id === row.external_id && investment.status === "TOTAL_WITHDRAWAL"
+      && (investment.balance ?? investment.amount ?? null) === null)));
+  /** Had money and the bank now says nothing or zero: it needs its movements to know why. */
+  const emptied = new Set([
+    ...gone.filter(holds).map((row) => row.external_id),
+    ...list.filter((investment) => holds(known.get(investment.id))
+      && (investment.status === "TOTAL_WITHDRAWAL" || (investment.balance ?? investment.amount) === 0)).map((investment) => investment.id),
+  ]);
+
+  // Movements: what was just emptied first, then new investments, then the ones read longest ago.
+  const urgent = (id: string) => Number(emptied.has(id) && !known.get(id)?.bank_silent_since);
+  const queue = [...new Set([
+    ...list.filter((investment) => investment.status !== "TOTAL_WITHDRAWAL" || !known.get(investment.id)?.movements_synced_at)
+      .map((investment) => investment.id),
+    ...emptied,
+  ])]
+    .sort((a, b) => urgent(b) - urgent(a) || (known.get(a)?.movements_synced_at ?? "").localeCompare(known.get(b)?.movements_synced_at ?? ""))
     .slice(0, maxReads);
   const movements = new Map<string, MappedMovement[]>();
   const read: string[] = [];
-  await Promise.all(queue.map(async (investment) => {
+  await Promise.all(queue.map(async (id) => {
     try {
-      const transactions = await pluggy.investmentTransactions(investment.id);
-      movements.set(investment.id, transactions.map(mapMovement).filter((movement) => movement !== null));
-      read.push(investment.id);
+      const transactions = await pluggy.investmentTransactions(id);
+      movements.set(id, transactions.map(mapMovement).filter((movement) => movement !== null));
+      read.push(id);
     } catch (failure) {
       if (failure instanceof PluggyError && failure.status >= 400 && failure.status < 500 && failure.status !== 401 && failure.status !== 429) {
-        movements.set(investment.id, []);
-        read.push(investment.id);
-      } else console.error("pluggy investment transactions", investment.id, failure);
+        movements.set(id, []);
+        read.push(id);
+      } else console.error("pluggy investment transactions", id, failure);
     }
   }));
+  // Withdrawals saved by earlier syncs count too: the bank may stop sending them along with the balance.
+  type Saved = MappedMovement & { id: string; investment_id: string };
+  const saved: Saved[] = [];
+  const history: (Valuation & { investment_id: string })[] = [];
+  if (emptied.size) {
+    const emptiedIds = [...emptied].map((id) => known.get(id)!.id);
+    // Around the last balance of each one, however long ago the bank stopped informing it.
+    const balanceDays = [...emptied].map((id) => known.get(id)!.as_of).sort();
+    const [withdrawals, valuations] = await Promise.all([
+      db.from("investment_movements").select("id, investment_id, external_id, occurred_on, kind, amount_cents")
+        .eq("user_id", userId).eq("kind", "withdrawal").in("investment_id", emptiedIds),
+      db.from("investment_valuations").select("investment_id, snapshot_on, value_cents")
+        .eq("user_id", userId).in("investment_id", emptiedIds)
+        .gte("snapshot_on", addDays(balanceDays[0], -90)).lt("snapshot_on", addDays(balanceDays.at(-1)!, 1))
+        .order("snapshot_on", { ascending: false }).limit(valuationLimit),
+    ]);
+    fail(withdrawals.error);
+    fail(valuations.error);
+    saved.push(...((withdrawals.data ?? []) as Saved[]).map((row) => ({ ...row, amount_cents: Number(row.amount_cents) })));
+    history.push(...(valuations.data ?? []) as typeof history);
+  }
+  const isRedeemed = (row: Existing) => {
+    const all = [...saved.filter((movement) => movement.investment_id === row.id), ...(movements.get(row.external_id) ?? [])];
+    // One per bank id; the ones typed by hand have none and all count.
+    const unique = [...new Map(all.map((movement, at) => [movement.external_id ?? at, movement])).values()];
+    const values = history.filter((entry) => entry.investment_id === row.id);
+    // A full answer may have cut this one's older values off: without them, a withdrawal up to the
+    // balance date can't be told apart from one already inside it, so it doesn't count.
+    const cut = history.length === valuationLimit && !values.some((entry) => entry.snapshot_on < addDays(row.as_of, -5));
+    return redeemed(row, cut ? unique.filter((movement) => movement.occurred_on > row.as_of) : unique, values);
+  };
 
-  const rows = list.map((investment) => mapInvestment(investment, {
+  const mapped = list.map((investment) => mapInvestment(investment, {
     userId, itemId: item.id, bankName: item.connector.name, today,
     contributedCents: appliedFrom(movements.get(investment.id) ?? []) ?? (known.has(investment.id) ? Number(known.get(investment.id)!.contributed_cents) : null),
   })).filter((row) => row !== null);
 
-  const ids = new Map<string, string>();
+  // The same asset under a new id (transferred or re-created): the old position leaves, or it would count twice.
+  const fresh = mapped.filter((row) => !known.has(row.external_id) && !row.closed && row.value_cents > 0);
+  /** Takes (once) the new position that stands for `row`: same name and maturity, about the same value. */
+  const takeTwin = (row: Pick<Existing, "name" | "matures_on" | "value_cents">, institution?: string) => {
+    const twin = fresh.findIndex((other) => other.name === row.name && other.matures_on === row.matures_on
+      && (institution === undefined || other.institution === institution)
+      && Math.abs(other.value_cents - Number(row.value_cents)) <= Number(row.value_cents) * 0.1);
+    if (twin >= 0) fresh.splice(twin, 1);
+    return twin >= 0;
+  };
+  // A new id stands for an old one only right after the old one goes quiet, or when the bank stopped
+  // informing everything the connection had (connected again). Later, next to positions still informed,
+  // something alike is a new application.
+  const informed = new Set(list.filter((investment) => investment.status !== "TOTAL_WITHDRAWAL"
+    && (investment.balance ?? investment.amount ?? 0) > 0).map((investment) => investment.id));
+  const allReplaced = healthy && ![...known.values()].some((row) => holds(row) && informed.has(row.external_id));
+  const settled = new Map<string, boolean>();
+  /** What takes a position that had money out of the portfolio: redemption, maturity or its replacement. */
+  const isSettled = (row: Existing) => {
+    const decided = settled.get(row.id);
+    if (decided !== undefined) return decided;
+    const justQuiet = !row.bank_silent_since || row.bank_silent_since >= addDays(today, -3);
+    const out = isRedeemed(row) || Boolean(row.matures_on && row.matures_on <= today)
+      || ((justQuiet || allReplaced) && takeTwin(row));
+    settled.set(row.id, out);
+    return out;
+  };
+  const rows = mapped.map((row) => {
+    const before = known.get(row.external_id);
+    // A position that already left (a redemption the user confirmed, say) doesn't come back empty.
+    if (!holds(before) || row.value_cents > 0) {
+      return { ...row, closed: row.closed || (before?.closed === true && row.value_cents === 0), bank_silent_since: null };
+    }
+    const sent = list.find((investment) => investment.id === row.external_id)!;
+    // Withdrawn in full but still carrying a balance: only the redemption itself takes it out.
+    const explained = (sent.balance ?? sent.amount ?? 0) > 0 ? isRedeemed(before) : isSettled(before);
+    if (explained) return { ...row, bank_silent_since: null };
+    // Nothing to explain it: the last value stays, marked with the day the bank stopped informing.
+    return {
+      ...row, value_cents: before.value_cents, gross_cents: before.gross_cents, as_of: before.as_of, quantity: before.quantity,
+      closed: false, bank_silent_since: before.bank_silent_since ?? today,
+    };
+  });
+
+  const ids = new Map([...known].map(([externalId, row]) => [externalId, row.id]));
   for (let i = 0; i < rows.length; i += 200) {
-    const saved = await db.from("investments").upsert(rows.slice(i, i + 200), { onConflict: "user_id,external_id" }).select("id, external_id");
-    fail(saved.error);
-    for (const { id, external_id } of (saved.data ?? []) as { id: string; external_id: string }[]) ids.set(external_id, id);
+    const upserted = await db.from("investments").upsert(rows.slice(i, i + 200), { onConflict: "user_id,external_id" }).select("id, external_id");
+    fail(upserted.error);
+    for (const { id, external_id } of (upserted.data ?? []) as { id: string; external_id: string }[]) ids.set(external_id, id);
   }
 
-  // Gone from Pluggy (sold, or moved): leaves the portfolio, the history stays. An empty answer never gets here,
-  // and neither does a connection that is updating or failing: its list may be partial, and the next healthy sync decides.
-  const healthy = item.status === "UPDATED" && (!item.executionStatus || item.executionStatus === "SUCCESS");
-  const gone = healthy ? [...known.values()].filter((row) => !row.closed && !list.some((investment) => investment.id === row.external_id)) : [];
-  if (gone.length) {
-    const closed = await db.from("investments").update({ closed: true, value_cents: 0, gross_cents: 0, as_of: today, synced_at: new Date().toISOString() })
-      .eq("user_id", userId).in("id", gone.map((row) => row.id));
+  // Leaves the portfolio (the history stays) when it held nothing or something explains it; otherwise it is only marked.
+  const leaving = gone.filter((row) => !holds(row) || isSettled(row));
+  if (leaving.length) {
+    const closed = await db.from("investments")
+      .update({ closed: true, value_cents: 0, gross_cents: 0, as_of: today, bank_silent_since: null, synced_at: new Date().toISOString() })
+      .eq("user_id", userId).in("id", leaving.map((row) => row.id));
     fail(closed.error);
+  }
+  const silent = gone.filter((row) => !leaving.includes(row) && !row.bank_silent_since);
+  if (silent.length) {
+    const marked = await db.from("investments").update({ bank_silent_since: today })
+      .eq("user_id", userId).in("id", silent.map((row) => row.id));
+    fail(marked.error);
+  }
+
+  // The bank connected again as another connection: what the old one stopped informing moved here.
+  if (fresh.length) {
+    const open = await db.from("investments")
+      .select("id, pluggy_item_id, institution, name, matures_on, value_cents, bank_silent_since")
+      .eq("user_id", userId).eq("source", "pluggy").eq("closed", false);
+    fail(open.error);
+    type Other = Pick<Existing, "id" | "name" | "matures_on" | "value_cents" | "bank_silent_since"> & { pluggy_item_id: string; institution: string };
+    const others = ((open.data ?? []) as Other[]).filter((row) => row.pluggy_item_id !== item.id && Number(row.value_cents) > 0);
+    // Only from a connection that informs nothing anymore.
+    const alive = new Set(others.filter((row) => !row.bank_silent_since).map((row) => row.pluggy_item_id));
+    const moved = others.filter((row) => !alive.has(row.pluggy_item_id) && takeTwin(row, row.institution));
+    if (moved.length) {
+      const closed = await db.from("investments")
+        .update({ closed: true, value_cents: 0, gross_cents: 0, as_of: today, bank_silent_since: null, synced_at: new Date().toISOString() })
+        .eq("user_id", userId).in("id", moved.map((row) => row.id));
+      fail(closed.error);
+    }
   }
 
   const movementRows = [...new Map([...movements].flatMap(([externalId, mapped]) => {
@@ -285,5 +444,6 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     const stamped = await db.from("investments").update({ movements_synced_at: new Date().toISOString() }).eq("user_id", userId).in("id", readIds);
     fail(stamped.error);
   }
-  return { status: await markItem("synced"), imported: rows.length };
+  // Everything it still lists came without a balance and it doesn't collect investments: connect it again.
+  return { status: await markItem(!informed.size && await lacksInvestments() ? "reconnect" : "synced"), imported: rows.length };
 }

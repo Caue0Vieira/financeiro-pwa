@@ -8,7 +8,7 @@ import { fold } from './search.ts';
  * shared by the Worker (which sends them from the cron) and the tests; no I/O here.
  */
 
-export type NoticeKind = 'bill_due' | 'invoice_closing' | 'large_expense' | 'budget' | 'monthly_summary' | 'subscription' | 'investment_maturity' | 'bank_stopped';
+export type NoticeKind = 'bill_due' | 'invoice_closing' | 'large_expense' | 'budget' | 'monthly_summary' | 'subscription' | 'investment_maturity' | 'investment_silent' | 'bank_stopped';
 
 export const defaultPreferences: PushPreferences = {
   billDue: true,
@@ -50,6 +50,8 @@ export const preferenceOf: Record<NoticeKind, keyof PushPreferences> = {
   monthly_summary: 'monthlySummary',
   subscription: 'subscriptions',
   investment_maturity: 'investmentMaturity',
+  // Same switch as a stopped bank: it is the bank that stopped informing.
+  investment_silent: 'bankStopped',
   bank_stopped: 'bankStopped',
 };
 
@@ -62,6 +64,7 @@ const sendingHours: Record<NoticeKind, [number, number]> = {
   monthly_summary: [9, 21],
   subscription: [9, 21],
   investment_maturity: [9, 21],
+  investment_silent: [9, 21],
   bank_stopped: [9, 21],
 };
 export const dueKinds = (hour: number) =>
@@ -234,6 +237,15 @@ export function composeNotices(items: NoticeItem[]): Notice[] {
       body: banks.length > 1 ? `${names}. Veja o que fazer em Open Finance.`
         : access ? 'Atualize a conexão no Pluggy Passport e toque em Sincronizar.'
           : `Sem dados novos desde ${dayMonth(first.date!)}. Veja o que fazer em Open Finance.`,
+    });
+  }
+
+  const silent = byKind('investment_silent');
+  if (silent.length) {
+    notices.push({
+      kind: 'investment_silent', refs: silent.map(({ ref }) => ref), tag: 'investimento-sem-informacao', url: screenUrl('investments'),
+      title: silent.length === 1 ? 'O banco parou de informar um investimento' : `O banco parou de informar ${silent.length} investimentos`,
+      body: 'Mantivemos o último valor. Confira se houve resgate.',
     });
   }
 

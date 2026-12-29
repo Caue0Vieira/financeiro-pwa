@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { BankSyncStep, TrackedBankConnections } from "../../backend/bankSync";
 import type { BankConnection, BankConnections } from "../../contracts";
 import { BankIcon } from "./BankIcon";
-import { bankMoment } from "../numbers";
+import { failedSince } from "../../backend/panel";
+import { bankMoment, failedSyncText } from "../numbers";
 import { Icon } from "./common";
 import { PanelSkeleton } from "./Skeleton";
 import { PluggyAppForm } from "./PluggyAppForm";
@@ -210,6 +211,9 @@ export function BankConnectionsPanel({
                 : syncedLabel(item.lastSyncedAt)}</span>
             </span>
           </div>
+          {!step && !needsAttention(item.status) && failedSince(item.lastProblem?.at, item.lastSyncedAt) && (
+            <p className="evo-source"><Icon name="alert" size={14} /> {failedSyncText}</p>
+          )}
           <div className="bank-connection-actions">
             {(needsAttention(item.status) || item.investments === "reconnect") && (
               <span className="subtle">Atualize esta conexão no Pluggy Passport e toque em Sincronizar.</span>

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createDemoService } from './demo.ts';
-import { buildInvoices, cardDaysOf, loadBills, loadInvoices, pendingCardCharges } from './invoices.ts';
+import { buildInvoices, cardDaysOf, loadBills, loadInvoices, loadProjected, pendingCardCharges } from './invoices.ts';
 import { currentMonth, shiftMonth } from '../date.ts';
 
 /** Answers each table with fixed rows, whatever the filters, and keeps the filters used. */
@@ -47,6 +47,17 @@ test("the bank's official bill goes on its card's month, the latest due one; unr
   assert.equal(await loadBills(fakeDb({ card_bills: new Error('relation does not exist') })), null);
 });
 
+test('installments not sent yet stand beside the invoice, outside its total; past months read none', async () => {
+  const next = shiftMonth(currentMonth(), 1);
+  const row = { id: 't1', card_id: 'nu', occurred_on: `${currentMonth()}-02`, description: 'LOJA 2/5', amount_cents: '-3000', kind: 'expense',
+    category: 'Compras', status: 'confirmed', installment_number: 2, installment_count: 5, invoice_month: `${currentMonth()}-01` };
+  // The first read of transactions is the month's charges, then the recorded recurring ones, then the installments.
+  const db = () => fakeDb({ cards, transactions: [[], [], [row]] });
+  const [nu] = await loadInvoices(db(), next);
+  assert.deepEqual([Math.abs(nu.total), nu.projected], [0, 3000]);
+  assert.deepEqual(await loadProjected(fakeDb({ transactions: [row] }), shiftMonth(currentMonth(), -1)), []);
+});
+
 test('a month of invoices adds purchases, refunds, recurring charges still to come and payments', async () => {
   const db = fakeDb({
     cards,
@@ -73,7 +84,9 @@ test('a month of invoices adds purchases, refunds, recurring charges still to co
     { cardId: 'nu', month: '2027-01', closingDate: '2026-12-28', dueDate: '2027-01-05', adjusted: false, total: 13000, paid: 1500 },
     { cardId: 'inter', month: '2027-01', closingDate: '2027-01-03', dueDate: '2027-01-12', adjusted: true, total: 700, paid: 0 },
   ]);
-  const filters = db.calls.filter(([, name]) => ['or', 'eq', 'gte', 'lt'].includes(name)).map((call) => call.join(' '));
+  // The read of installments ahead only happens for the current month or later: it has its own test.
+  const filters = db.calls.filter(([, name]) => ['or', 'eq', 'gte', 'lt'].includes(name)).map((call) => call.join(' '))
+    .filter((call) => !/source pluggy|gte invoice_month/.test(call));
   assert.deepEqual(filters.sort(), [
     'card_invoice_dates eq month 2027-01-01',
     'invoices eq month 2027-01-01',

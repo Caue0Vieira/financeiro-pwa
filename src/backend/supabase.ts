@@ -7,7 +7,7 @@ import { spendingWindow, summarizeSpending } from "./spending";
 import { autoRecordDate, chargeDate, chargeInvoiceMonth } from "../recurring";
 import { normalizePreferences } from "../notices";
 import { summaryFrom } from "../summary";
-import { buildInvoices, cardDaysOf, loadBills, loadInvoices, pendingCardCharges, type DateOverride } from "./invoices";
+import { buildInvoices, cardDaysOf, loadBills, loadInvoices, loadProjected, pendingCardCharges, type DateOverride } from "./invoices";
 import { investmentFromRow, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { endSession } from "../frontend/signOut";
@@ -1017,8 +1017,8 @@ export function createSupabaseService(
       const paid = new Map<string, number>(invoices.map((i: any) => [i.card_id, payments
         .filter((p: any) => p.invoice_id === i.id)
         .reduce((total: number, p: any) => total + Number(p.amount_cents), 0)]));
-      const bills = await loadBills(db);
-      const invoiceList = buildInvoices({ month, cards: cards as any[], charges: invoiceEntries, paid, overrides: dateOverrides, bills });
+      const [bills, projected] = await Promise.all([loadBills(db), loadProjected(db, month)]);
+      const invoiceList = buildInvoices({ month, cards: cards as any[], charges: invoiceEntries, paid, overrides: dateOverrides, bills, projected });
       const received = sum(income.filter((e) => e.status === "confirmed")),
         expectedIncome = sum(income),
         expenseTotal = -sum(expenses),
@@ -1097,6 +1097,7 @@ export function createSupabaseService(
         investments: portfolio,
         recurrences: rules.map(recurrence),
         invoices: invoiceList,
+        projectedInstallments: projected,
         // Until the push_notifications migration is applied there are no category limits.
         categoryBudgets: (categoryLimits.error ? [] : categoryLimits.data ?? []).map((x) => ({
           category: x.category, amount: Number(x.amount_cents),

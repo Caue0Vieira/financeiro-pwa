@@ -26,6 +26,8 @@ export interface Entry {
   bankFee?: BankFeeKind;
   /** Free tags the user gave the entry. */
   tags?: string[];
+  /** An installment the bank has not sent yet, worked out from "n of N": show it as expected; it is in no total. */
+  projected?: boolean;
 }
 
 export interface Account {
@@ -133,6 +135,8 @@ export interface Invoice {
    * Left to pay = (bill?.total ?? total) - paid; paid, open or overdue follows from that and the due date.
    */
   bill?: CardBill | null;
+  /** Installments of this month not sent yet (cents): show beside the invoice as expected, never add to total or what is to pay. */
+  projected?: number;
 }
 export interface Coverage { month: string; from: string; to: string }
 
@@ -259,6 +263,8 @@ export interface Dashboard {
   investments: Investment[];
   recurrences: Recurrence[];
   invoices: Invoice[];
+  /** This month's installments the bank has not sent yet (current month or later). Not in `installments` nor in any total. */
+  projectedInstallments?: Entry[];
   coverage: Coverage[];
   /** Spending limit per category (same every month); notices at 80% and 100%. */
   categoryBudgets: CategoryBudget[];

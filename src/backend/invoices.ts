@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { CardBill, EntryKind, Invoice } from "../contracts";
-import { invoiceDates, shiftMonth } from "../date.ts";
+import type { CardBill, Entry, EntryKind, Invoice } from "../contracts";
+import { invoiceDates, shiftMonth, todayInSaoPaulo } from "../date.ts";
+import { projectedInstallments } from "../installments.ts";
 import { chargesInInvoice, type CardDays } from "../recurring.ts";
 import { allRows } from "./investmentData.ts";
 
@@ -48,8 +49,29 @@ export function pendingCardCharges<R extends RuleRow>(rules: R[], recorded: Set<
   ).filter((date) => !recorded.has(`${rule.id}:${date.slice(0, 7)}`)).map((date) => ({ rule, date })));
 }
 
+type InstallmentRow = {
+  id: string; card_id: string; occurred_on: string; description: string; amount_cents: number | string; kind: EntryKind; category: string;
+  status: string; installment_number: number; installment_count: number; invoice_month: string;
+};
+
+/** The month's installments the bank hasn't sent yet (see projectedInstallments); none for a past month. */
+export async function loadProjected(db: SupabaseClient, month: string): Promise<Entry[]> {
+  const today = todayInSaoPaulo();
+  if (month.slice(0, 7) < today.slice(0, 7)) return [];
+  const since = firstDay(shiftMonth(today.slice(0, 7), -2));
+  const rows = await allRows<InstallmentRow>((from, to) => db.from("transactions")
+    .select("id, card_id, occurred_on, description, amount_cents, kind, category, status, installment_number, installment_count, invoice_month")
+    .eq("source", "pluggy").gt("installment_count", 1).not("card_id", "is", null).neq("status", "review").gte("invoice_month", since)
+    .order("id").range(from, to));
+  return projectedInstallments(rows.map((row) => ({
+    id: row.id, cardId: row.card_id, date: row.occurred_on, description: row.description, amount: Number(row.amount_cents), kind: row.kind,
+    category: row.category, status: row.status === "planned" ? "planned" as const : "confirmed" as const, source: "pluggy" as Entry["source"],
+    installmentNumber: row.installment_number, installmentCount: row.installment_count, invoiceMonth: row.invoice_month.slice(0, 7),
+  })), month.slice(0, 7), today);
+}
+
 /** One invoice per card; an archived card only shows up while something was charged or paid. */
-export function buildInvoices({ month, cards, charges, paid, overrides, bills }: {
+export function buildInvoices({ month, cards, charges, paid, overrides, bills, projected }: {
   month: string;
   cards: CardRow[];
   charges: { cardId?: string; kind: EntryKind; amount: number }[];
@@ -57,6 +79,8 @@ export function buildInvoices({ month, cards, charges, paid, overrides, bills }:
   paid: Map<string, number>;
   overrides: DateOverride[];
   bills?: CardBill[] | null;
+  /** Installments still to come: added beside the total, never in it. */
+  projected?: { cardId?: string; amount: number }[];
 }): Invoice[] {
   return cards.flatMap((card) => {
     const own = charges.filter((charge) => charge.cardId === card.id && ["expense", "refund"].includes(charge.kind));
@@ -66,6 +90,7 @@ export function buildInvoices({ month, cards, charges, paid, overrides, bills }:
     // Two bills in one month: the latest due.
     const bill = bills?.filter((item) => item.cardId === card.id && item.month === month.slice(0, 7))
       .sort((a, b) => b.dueDate.localeCompare(a.dueDate))[0];
+    const ahead = -(projected ?? []).filter((item) => item.cardId === card.id).reduce((sum, item) => sum + item.amount, 0);
     return [{
       cardId: card.id,
       month,
@@ -76,6 +101,7 @@ export function buildInvoices({ month, cards, charges, paid, overrides, bills }:
       total: -own.reduce((sum, charge) => sum + charge.amount, 0),
       paid: settled,
       ...(bill && { bill }),
+      ...(ahead && { projected: ahead }),
     }];
   });
 }
@@ -86,7 +112,7 @@ export async function loadInvoices(db: SupabaseClient, month: string): Promise<I
   const next = firstDay(shiftMonth(month.slice(0, 7), 1));
   // A card charge can be billed up to two months after its date.
   const earliest = firstDay(shiftMonth(month.slice(0, 7), -2));
-  const [cards, charges, rules, recordedRows, paid, dates, bills] = await Promise.all([
+  const [cards, charges, rules, recordedRows, paid, dates, bills, projected] = await Promise.all([
     allRows<CardRow>((from, to) => db.from("cards").select("id, closing_day, due_day, archived").order("id").range(from, to)),
     allRows<ChargeRow>((from, to) => db.from("transactions").select("card_id, kind, amount_cents")
       .not("card_id", "is", null).neq("status", "review")
@@ -102,6 +128,7 @@ export async function loadInvoices(db: SupabaseClient, month: string): Promise<I
       .eq("month", start).order("id").range(from, to)),
     db.from("card_invoice_dates").select("card_id, closing_on, due_on").eq("month", start),
     loadBills(db),
+    loadProjected(db, month),
   ]);
   // Like the dashboard, a charge of this month still under review does not count as recorded.
   const recorded = new Set(recordedRows
@@ -118,5 +145,6 @@ export async function loadInvoices(db: SupabaseClient, month: string): Promise<I
     paid: new Map(paid.map((row) => [row.card_id, (row.invoice_payments ?? []).reduce((sum, item) => sum + Number(item.amount_cents), 0)])),
     overrides: dates.error ? [] : dates.data as DateOverride[],
     bills,
+    projected,
   });
 }

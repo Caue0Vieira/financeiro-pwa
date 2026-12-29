@@ -8,6 +8,7 @@ import { addDays, currentMonth, dateInMonth, invoiceDates, shiftMonth, todayInSa
 import { spendingWindow, summarizeSpending } from './spending.ts';
 import { autoRecordDate, chargeDate, chargeInvoiceMonth, chargesInInvoice } from '../recurring.ts';
 import { demoPortfolio } from './demoInvestments.ts';
+import { demoNotices } from './demoNotices.ts';
 
 export function createDemoService(): FinanceService {
   const month = currentMonth();
@@ -557,6 +558,7 @@ export function createDemoService(): FinanceService {
     async changePassword() { throw new Error('A senha fica disponível na sua conta autenticada.'); },
     assistant: demoAssistant,
     push: demoPush(),
+    notices: demoNotices(),
     subscriptions: {
       async list() {
         const groups = new Map<string, [string, number][]>();

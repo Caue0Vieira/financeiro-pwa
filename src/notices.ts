@@ -324,6 +324,31 @@ export function composeNotices(items: NoticeItem[]): Notice[] {
   return notices;
 }
 
+/** A row of the list behind the bell. Without a title it is never shown: it only stops the notice from coming back. */
+export interface ListedNotice { kind: NoticeKind; ref: string; title: string | null; body: string | null; url: string | null }
+
+/** By code points (as the database counts), never cutting a character in half. */
+const clip = (text: string, max: number) => Array.from(text).slice(0, max).join('');
+
+/**
+ * One entry per item, so each is listed once whatever else arrives with it. Same texts as the push,
+ * except where "amanhã" or "em 2 dias" would be wrong when read days later.
+ */
+export function listedNotices(items: NoticeItem[]): ListedNotice[] {
+  return items.map((item) => {
+    const key = { kind: item.kind, ref: clip(item.ref, 200) };
+    // A category already at 100% doesn't also list its 80%.
+    if (item.level === 80 && items.some((other) => other.kind === item.kind && other.label === item.label && other.level === 100)) {
+      return { ...key, title: null, body: null, url: null };
+    }
+    let [{ title, body, url }] = composeNotices([item]);
+    if (item.kind === 'bill_due') [title, body] = ['Conta a vencer', `${item.label}: ${money(item.amount)}, vence em ${dayMonth(item.date!)}.`];
+    if (item.kind === 'invoice_closing') title = 'Fatura fechando';
+    if (item.kind === 'investment_maturity') body = `Vence em ${dayMonth(item.date!)}. ${body}`;
+    return { ...key, title: clip(title, 200), body: clip(body, 500), url };
+  });
+}
+
 /** New subscriptions not reviewed yet and price increases charged in the last 10 days. */
 export function subscriptionItems(list: DetectedSubscription[], today: string): NoticeItem[] {
   const items: NoticeItem[] = [];

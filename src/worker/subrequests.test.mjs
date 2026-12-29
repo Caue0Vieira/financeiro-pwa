@@ -74,7 +74,8 @@ async function environment({ perAccount = 600, ai = true, ...shape } = {}) {
   const realTimeout = globalThis.setTimeout;
   const waits = [];
   globalThis.setTimeout = (run, ms, ...rest) => {
-    if (ms >= 1000) waits.push(ms);
+    // O banco de mentira (PGlite) liga um relógio próprio quando a máquina está carregada: não é do Worker.
+    if (ms >= 1000 && !new Error().stack.includes('__setitimer_js')) waits.push(ms);
     return realTimeout(run, ms, ...rest);
   };
   globalThis.fetch = async (input, init) => {
@@ -229,6 +230,45 @@ test('sem IA e nas horas de avisos, com aparelho inscrito, o agendamento também
     env.within(`agendamento ímpar ${scheduled}`, odd);
     t.diagnostic(`agendamento ímpar ${scheduled}: ${odd.calls} chamadas`);
   }
+});
+
+test('sininho sem aparelho: o banco sincroniza primeiro; às 9h e 19h a lista tem a vez dela', async (t) => {
+  const env = await environment({ ai: false, perAccount: 300 });
+  t.after(env.close);
+  await drain(env, await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } }));
+  await env.supabase.db.query(`insert into public.transactions(user_id,account_id,occurred_on,description,amount_cents,kind,category,status)
+    select $1, id, '2026-12-31', 'Energia ficticia', -100, 'expense', 'Casa', 'planned' from public.accounts limit 1`, [owner]);
+  const listed = () => env.count("select count(*) as n from public.notices where kind='bill_due' and title is not null");
+  const synced = (result) => result.list.includes('PATCH supabase/rest/v1/pluggy_items');
+  const positions = (result) => ({ audience: result.list.findIndex((call) => call.endsWith('/rpc/notice_audience')),
+    firstBank: result.list.findIndex((call) => call.startsWith('GET api/items/')), lastBank: result.list.findLastIndex((call) => call.startsWith('GET api/')) });
+
+  // 11h em São Paulo, com 10 aplicações: a sincronização usa quase tudo e a lista espera.
+  env.within('cotações pela primeira vez', await env.invoke('', { scheduled: '2026-12-30T14:00:00Z' }));
+  const heavy = await env.invoke('', { scheduled: '2026-12-30T16:00:00Z' });
+  env.within('ímpar com sincronização pesada', heavy);
+  assert.ok(synced(heavy));
+  assert.equal(positions(heavy).audience, -1);
+  assert.equal(await listed(), 0);
+  t.diagnostic(`ímpar sem aparelho, sincronização pesada: ${heavy.calls} chamadas, lista adiada`);
+
+  // 19h: a lista primeiro, e o banco ainda sincroniza com o que resta.
+  const turn = await env.invoke('', { scheduled: '2026-12-30T22:00:00Z' });
+  env.within('a vez da lista', turn);
+  const order = positions(turn);
+  assert.ok(order.audience >= 0 && order.audience < order.firstBank, turn.list.join('\n'));
+  assert.ok(synced(turn));
+  assert.equal(await listed(), 1);
+  assert.equal(await env.count("select count(*) as n from public.pluggy_items where investments_status = 'error'"), 0);
+  t.diagnostic(`ímpar sem aparelho, vez da lista: ${turn.calls} chamadas`);
+
+  // Sincronização leve: a lista usa o que sobrou, depois do banco.
+  const handle = env.pluggy.handle.bind(env.pluggy);
+  env.pluggy.handle = (url) => (url.pathname === '/investments' ? { totalPages: 1, results: [] } : handle(url));
+  const light = await env.invoke('', { scheduled: '2026-12-30T18:00:00Z' });
+  env.within('ímpar com sincronização leve', light);
+  assert.ok(positions(light).audience > positions(light).lastBank, light.list.join('\n'));
+  t.diagnostic(`ímpar sem aparelho, sincronização leve: ${light.calls} chamadas`);
 });
 
 test('o webhook cabe em 50 chamadas, mesmo trazendo a conexão inteira', async (t) => {

@@ -57,17 +57,22 @@ export function costsByBank(bills: CardBill[], entries: Entry[], cards: { id: st
     if (bank) totals.set(bank, (totals.get(bank) ?? 0) + amount);
   };
   const informed = new Set<string>();
-  // Invoices whose bill lists charges: a marked entry of theirs may be one of those, linked or not.
+  // What each invoice's bill lists: a marked entry of the invoice may be one of those, linked or not.
+  // Interest, IOF and late fee are named differently by each side, so they count as one family; a
+  // line the bank does not name ("other") may be anything.
+  const family = (kind: string) => kind === "fee" || kind === "other" ? kind : "debt";
   const charged = new Set<string>();
   for (const bill of bills) {
     if (!bill.financeCharges) continue;
     informed.add(bill.id);
-    if (bill.financeCharges.some((line) => line.amount !== 0)) charged.add(`${bill.cardId}:${bill.month}`);
+    for (const line of bill.financeCharges) if (line.amount !== 0) charged.add(`${bill.cardId}:${bill.month}:${family(line.kind)}`);
     add(bankOf(bill.cardId), bill.financeCharges.reduce((sum, line) => sum + line.amount, 0));
   }
   for (const entry of entries) {
     if (!entry.bankFee || (entry.billId && informed.has(entry.billId))) continue;
-    if (entry.cardId && charged.has(`${entry.cardId}:${entry.invoiceMonth ?? entry.date.slice(0, 7)}`)) continue;
+    const own = `${entry.cardId}:${entry.invoiceMonth ?? entry.date.slice(0, 7)}`;
+    const listed = entry.bankFee === "other" ? ["debt", "fee", "other"] : [family(entry.bankFee), "other"];
+    if (entry.cardId && listed.some((name) => charged.has(`${own}:${name}`))) continue;
     // A charge is money out (negative); a refunded charge comes back and lowers the total.
     add(bankOf(entry.cardId, entry.accountId), -entry.amount);
   }

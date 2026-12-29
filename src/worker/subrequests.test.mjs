@@ -234,3 +234,47 @@ test('duas sincronizações ao mesmo tempo não pedem o mesmo lote para a IA', a
   await Promise.all([env.invoke('/api/categorize'), env.invoke('/api/categorize'), env.invoke('/api/categorize')]);
   assert.equal(env.aiCalls(), 1);
 });
+
+test('o que falha numa sincronização fica registrado para a tela: etapa e código, sem mensagem', async (t) => {
+  const env = await environment({ perAccount: 3, ai: false });
+  t.after(env.close);
+  await env.supabase.db.query(`insert into public.pluggy_items(user_id,item_id,connector_name,own_app) values ($1,$2,'Banco Inter',true)`, [owner, items[0]]);
+  const answer = env.pluggy.handle;
+  env.pluggy.handle = (url) => (url.pathname === '/v2/transactions' ? null : answer(url));
+  const failed = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+  assert.ok(failed.status >= 400, String(failed.status));
+  env.pluggy.handle = answer;
+  const fine = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+  assert.equal(fine.status, 200);
+  const rows = await env.supabase.query('select item_id, stage, code from public.sync_errors order by id');
+  assert.deepEqual(rows, [{ item_id: items[0], stage: 'sync', code: 'pluggy_404' }]);
+});
+
+test('parcela anunciada para frente entra como prevista e não conta duas vezes quando chega', async (t) => {
+  const env = await environment({ perAccount: 0, ai: false });
+  t.after(env.close);
+  await env.supabase.db.query(`insert into public.pluggy_items(user_id,item_id,connector_name,own_app) values ($1,$2,'Banco Inter',true)`, [owner, items[0]]);
+  const sync = async () => {
+    const result = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+    assert.equal(result.status, 200, JSON.stringify(result.answer));
+    env.within('parcelas', result);
+  };
+  const parcel = (id, number, date, status, amount = 100) => ({ id, date: `${date}T12:00:00.000Z`, description: 'LOJA PARCELADA', amount, status,
+    creditCardMetadata: { installmentNumber: number, totalInstallments: 3 } });
+  const next = day(-20), later = day(-50);
+  let bank = [parcel('p1', 1, day(10), 'POSTED'), parcel('p2', 2, next, 'PENDING'), parcel('p3', 3, later, 'PENDING')];
+  const answer = env.pluggy.handle;
+  env.pluggy.handle = (url) => (url.pathname === '/v2/transactions'
+    ? { results: url.searchParams.get('accountId') === 'cartao0' ? bank : [], next: null } : answer(url));
+  const stored = async () => (await env.supabase.query(
+    'select external_id, status, installment_number as n, amount_cents::int as cents from public.transactions order by installment_number, external_id'))
+    .map((row) => [row.n, row.external_id, row.status, row.cents]);
+
+  await sync();
+  assert.deepEqual(await stored(), [[1, 'p1', 'confirmed', -10000], [2, 'p2', 'planned', -10000], [3, 'p3', 'planned', -10000]]);
+  // A segunda chega com outro id e um centavo a mais; a terceira, com o mesmo id.
+  bank = [bank[0], parcel('p2-feita', 2, day(1), 'POSTED', 100.01), parcel('p3', 3, day(0), 'POSTED')];
+  await sync();
+  await sync();
+  assert.deepEqual(await stored(), [[1, 'p1', 'confirmed', -10000], [2, 'p2-feita', 'confirmed', -10001], [3, 'p3', 'confirmed', -10000]]);
+});

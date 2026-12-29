@@ -8,10 +8,12 @@ alter table public.transactions add column ai_asked_at timestamptz;
 
 /*
  * p_balances: [{"pluggy_account_id", "card_id"|null, "balance", "limit", "available", "synced"}] (centavos).
+ * p_arrived: parcelas previstas que o banco agora informa como feitas
+ * [{"id", "external_id", "status", "occurred_on", "amount_cents"}].
  * p_cycles: os argumentos de set_card_cycle de cada cartão lido. Uma falha num cartão ou nos casamentos
  * não desfaz os saldos: volta em "errors" para o log.
  */
-create function public.settle_sync(p_user uuid, p_balances jsonb default '[]', p_cycles jsonb default '[]')
+create function public.settle_sync(p_user uuid, p_balances jsonb default '[]', p_cycles jsonb default '[]', p_arrived jsonb default '[]')
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   entry jsonb;
@@ -34,6 +36,17 @@ begin
     end if;
   end loop;
 
+  -- Antes do ciclo, para a fatura oficial encontrar a compra pelo id novo.
+  for entry in select value from jsonb_array_elements(coalesce(p_arrived, '[]')) loop
+    begin
+      update public.transactions set external_id = entry->>'external_id', status = entry->>'status',
+        occurred_on = (entry->>'occurred_on')::date, amount_cents = (entry->>'amount_cents')::bigint
+      where id = (entry->>'id')::uuid and user_id = p_user and source = 'pluggy' and status = 'planned';
+    exception when others then
+      errors := errors || jsonb_build_object('transaction', entry->>'id', 'error', sqlerrm);
+    end;
+  end loop;
+
   for entry in select value from jsonb_array_elements(coalesce(p_cycles, '[]')) loop
     begin
       perform public.set_card_cycle(p_user, (entry->>'p_card')::uuid, (entry->>'p_bank_closing')::int,
@@ -51,5 +64,5 @@ begin
   return jsonb_build_object('matches', matches, 'errors', errors);
 end $$;
 
-revoke all on function public.settle_sync(uuid, jsonb, jsonb) from public, anon, authenticated;
-grant execute on function public.settle_sync(uuid, jsonb, jsonb) to service_role;
+revoke all on function public.settle_sync(uuid, jsonb, jsonb, jsonb) from public, anon, authenticated;
+grant execute on function public.settle_sync(uuid, jsonb, jsonb, jsonb) to service_role;

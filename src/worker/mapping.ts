@@ -46,7 +46,8 @@ export type TransactionRow = {
   amount_cents: number;
   kind: "income" | "expense" | "card_payment" | "investment" | "refund" | "transfer";
   category: string;
-  status: "confirmed";
+  /** "planned": an installment the bank already announces for a later day. */
+  status: "confirmed" | "planned";
   source: "pluggy";
   external_id: string;
   installment_number: number | null;
@@ -177,9 +178,9 @@ const isYield = (tx: PluggyTransaction) =>
 
 /**
  * One Pluggy transaction as an app row, or null when it must not be imported: a pending bank
- * transaction, a future card installment (the app projects those itself) or a card-side bill
- * payment (the bank side records it). Purchases of the open card invoice arrive PENDING and keep
- * their id once posted, so they are imported.
+ * transaction, a future pending charge that is not an installment, or a card-side bill payment (the
+ * bank side records it). Purchases of the open card invoice arrive PENDING and keep their id once
+ * posted, so they are imported; installments the bank sends ahead come in as planned.
  */
 export function mapTransaction(
   tx: PluggyTransaction,
@@ -194,9 +195,11 @@ export function mapTransaction(
   },
 ): TransactionRow | null {
   if (!tx.amount) return null;
+  let ahead = false;
   if (tx.status === "PENDING") {
     if (account.type !== "CREDIT") return null;
-    if (saoPauloDate(tx.date) > (context.today ?? saoPauloDate(new Date().toISOString()))) return null;
+    ahead = saoPauloDate(tx.date) > (context.today ?? saoPauloDate(new Date().toISOString()));
+    if (ahead && (tx.creditCardMetadata?.totalInstallments ?? 1) < 2) return null;
   }
   const cents = Math.round(Math.abs(tx.amount) * 100);
   if (!cents) return null;
@@ -204,7 +207,7 @@ export function mapTransaction(
   const base = {
     occurred_on: occurredOn,
     description: tx.description.trim() || "Lançamento",
-    status: "confirmed" as const,
+    status: ahead ? "planned" as const : "confirmed" as const,
     source: "pluggy" as const,
     external_id: tx.id,
     installment_number: tx.creditCardMetadata?.installmentNumber ?? null,

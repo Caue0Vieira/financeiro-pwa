@@ -3,7 +3,7 @@ import type { Position } from './investments/position.ts';
 
 export type EntryKind = 'income' | 'expense' | 'transfer' | 'card_payment' | 'investment' | 'saving' | 'refund' | 'uncategorized';
 export type EntryStatus = 'planned' | 'confirmed';
-export type Source = 'manual' | 'statement' | 'invoice' | 'installment' | 'recurrence';
+export type Source = 'manual' | 'statement' | 'invoice' | 'installment' | 'recurrence' | 'pluggy';
 
 export interface Entry {
   id: string;
@@ -21,13 +21,21 @@ export interface Entry {
   installmentCount?: number;
   invoiceMonth?: string;
   allocatedAmount?: number;
+  /** Official bill the bank put this purchase in (column transactions.bill_id); same value as CardBill.id. */
+  billId?: string;
+  /** Interest, IOF, late fee or bank fee, when the bank says so (column transactions.bank_fee). */
+  bankFee?: BankFeeKind;
   /** Free tags the user gave the entry. */
   tags?: string[];
+  /** An installment the bank has not sent yet, worked out from "n of N": show it as expected; it is in no total. */
+  projected?: boolean;
 }
 
 export interface Account {
   id: string;
   name: string;
+  /** The bank has more entries than one import takes: part of the past is missing (old months' totals are low). */
+  historyIncomplete?: boolean;
   /** Balance the bank reports through Open Finance (sum of its linked accounts); cents. */
   balance?: number;
   /** When that balance was last synced (ISO timestamp). */
@@ -36,9 +44,18 @@ export interface Account {
 export interface Card {
   id: string;
   name: string;
+  /** The bank has more entries than one import takes: part of the past is missing (old months' totals are low). */
+  historyIncomplete?: boolean;
   dueDay: number | null;
+  /**
+   * Who wrote dueDay (column cards.due_day_source). 'bills': the Worker changed it by one day to the
+   * day of the official bills; rpc undo_card_due_day(p_card) brings the previous one back.
+   */
+  dueDaySource?: 'bank' | 'bills' | 'user' | null;
   /** Day the invoice closes; repeats every month like dueDay. */
   closingDay: number | null;
+  /** Where closingDay came from (column cards.closing_day_source). 'estimate': ask the user to confirm it once. */
+  closingDaySource?: ClosingDaySource | null;
   /** Card model of the bank (e.g. 'prime'); missing means the standard card. */
   design?: string;
   accountId?: string;
@@ -49,8 +66,16 @@ export interface Card {
   billBalance?: number;
   /** Linked to a live Open Finance connection, so those numbers keep moving. */
   connected?: boolean;
+  /** Connected cards only: false while the bank has sent no official invoice. Say the bank doesn't inform it; never show a zero as spending. */
+  sendsBills?: boolean;
   limitsUpdatedAt?: string;
 }
+/**
+ * bank: sent by the institution; bills: worked out from the official bills; payments: from the amounts
+ * paid; estimate: a guess from the due day; user: typed or confirmed by the user (never overwritten).
+ * The app confirms an estimate with rpc confirm_card_closing_day(p_card, p_closing_day).
+ */
+export type ClosingDaySource = 'bank' | 'bills' | 'payments' | 'estimate' | 'user';
 export interface Investment {
   id: string;
   /**
@@ -128,8 +153,82 @@ export interface Invoice {
   adjusted: boolean;
   total: number;
   paid: number;
+  /**
+   * The bank's own bill of this card and month, when it sends one: show its total, due date and minimum
+   * as the bank's number; without it, `total` is worked out from the purchases and may still change.
+   * Left to pay = (bill?.total ?? total) - paid; paid, open or overdue follows from that and the due date.
+   */
+  bill?: CardBill | null;
+  /** Only when the bank charges more than the purchases: the most the server accepts to link to this invoice. */
+  linkLimit?: number;
+  /** Same case: what the payments already linked to this invoice still have free. */
+  spare?: { paymentId: string; amount: number }[];
+  /** Installments of this month not sent yet (cents): show beside the invoice as expected, never add to total or what is to pay. */
+  projected?: number;
 }
 export interface Coverage { month: string; from: string; to: string }
+
+/**
+ * A bank entry recognised as the payment of a card invoice, or as the charge of a recurring bill or
+ * income (table bank_matches, written by the server). 'applied' already counts; 'suggested' waits for
+ * the user; 'rejected' was undone or dismissed and is never proposed again by itself.
+ * rpc accept_bank_match(p_id): "Sim, é" on a suggestion, "Está certo" on an applied one, or "Era esse
+ * mesmo" on a rejected one. rpc reject_bank_match(p_id): "Não é" or "Desfazer".
+ * A recurrence match replaces the "lança sozinho" entry: only the bank's entry remains.
+ */
+export interface BankMatch {
+  id: string;
+  kind: 'invoice_payment' | 'recurrence';
+  status: 'applied' | 'suggested' | 'rejected';
+  /** The bank entry; embed transactions(occurred_on, description, amount_cents) to show it. */
+  transactionId: string;
+  /** invoice_payment: the card of the invoice (column card_id). */
+  cardId?: string;
+  /** recurrence: the rule (column recurring_rule_id). */
+  recurrenceId?: string;
+  /** YYYY-MM: the invoice month, or the month of the recurring charge (column month). */
+  month: string;
+  /** Which rule found it (column reason). */
+  reason: BankMatchReason;
+  /** Set when the user said it is right (column confirmed_at). */
+  confirmedAt?: string | null;
+  createdAt: string;
+}
+
+/**
+ * learned: same text the user confirmed before; name: the description names the recurring bill;
+ * amount: same value on close dates. total: pays the whole bill; near: close to the bill's value.
+ */
+export type BankMatchReason = 'learned' | 'name' | 'amount' | 'total' | 'near';
+
+/**
+ * Charges of the bank (F3): from card_bills.finance_charges and from
+ * transactions.bank_fee. In a yearly total never count both for the same bill: when a bill informs its
+ * charges, ignore bankFee on the entries with that billId.
+ */
+export type BankFeeKind = 'interest' | 'iof' | 'late_fee' | 'fee' | 'other';
+
+/**
+ * Official invoice sent by the bank (table card_bills, F1). Cents. Columns: id, card_id, month (a date,
+ * first of the month), due_on, closing_on, total_cents, minimum_cents, finance_charges, paid_cents.
+ * The open invoice usually has none until it closes. With two bills in one month, show the latest due.
+ */
+export interface CardBill {
+  /** The bank's bill id. */
+  id: string;
+  cardId: string;
+  /** YYYY-MM of the due date: the app's invoice month. */
+  month: string;
+  dueDate: string;
+  closingDate?: string | null;
+  total: number;
+  minimumPayment?: number | null;
+  /** [] = the bank says there are none (show zero); null = the bank doesn't inform (never show zero). */
+  financeCharges: { kind: BankFeeKind; amount: number }[] | null;
+  /** Paid towards this bill, as the next bill reports it; null while the bank didn't say. */
+  paid?: number | null;
+}
+
 export interface Profile { name: string; avatarUrl?: string }
 export interface Session { id: string; email: string }
 export interface SavingsTarget { id: string; name: string; amount: number; saved: number }
@@ -194,12 +293,17 @@ export interface Dashboard {
   redeemedInvestments?: { id: string; name: string; redeemedOn: string }[];
   recurrences: Recurrence[];
   invoices: Invoice[];
+  /** This month's installments the bank has not sent yet (current month or later). Not in `installments` nor in any total. */
+  projectedInstallments?: Entry[];
   coverage: Coverage[];
   /** Spending limit per category (same every month); notices at 80% and 100%. */
   categoryBudgets: CategoryBudget[];
   /** Last month's summary while it wasn't dismissed (card on the home screen). */
   summary?: MonthlySummary | null;
+  /** Parts that could not be read: show them as failed, never as empty, and don't total them. */
+  failedParts?: DashboardPart[];
 }
+export type DashboardPart = 'invoices' | 'bills' | 'matches' | 'recurrences' | 'banks';
 
 export interface MonthlySummaryNumbers {
   income: number;
@@ -440,7 +544,16 @@ export interface BankConnection {
   investments?: "synced" | "none" | "reconnect" | "error" | null;
   /** Made with the user's own Pluggy application (else the server's). */
   ownApp: boolean;
+  /** When the bank last sent data; lastSyncedAt is only when the app read it (column bank_updated_at). */
+  bankUpdatedAt?: string | null;
+  /** Pluggy executionStatus, e.g. SUCCESS or PARTIAL_SUCCESS (column execution_status). */
+  executionStatus?: string | null;
+  /** Products the last bank update did not bring (column stale_products). */
+  staleProducts?: BankProduct[];
+  /** Newest failure of a sync (table sync_errors); it still matters while newer than lastSyncedAt. */
+  lastProblem?: { at: string; stage: string; code: string } | null;
 }
+export type BankProduct = 'accounts' | 'creditCards' | 'transactions' | 'investments';
 /** The user's own Pluggy application, needed because Meu Pluggy only accepts the holder's accounts. */
 export interface PluggyApp {
   clientId: string;
@@ -467,7 +580,8 @@ export interface BankConnections {
   storedWebhookUrl(): Promise<string>;
   list(): Promise<BankConnection[]>;
   /** Stores a connection created in the Pluggy Passport and imports its transactions. */
-  register(itemId: string): Promise<{ inserted: number; warning?: string }>;
-  sync(): Promise<{ inserted: number; warning?: string }>;
+  register(itemId: string): Promise<{ inserted: number; warning?: string; partial?: boolean }>;
+  /** `partial`: the connection did not fit in one Worker run; call again to continue. */
+  sync(): Promise<{ inserted: number; warning?: string; partial?: boolean }>;
   remove(itemId: string): Promise<void>;
 }

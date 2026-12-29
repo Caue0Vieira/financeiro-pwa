@@ -45,6 +45,13 @@ export function invoiceDates(
 }
 
 /**
+ * Whether an invoice's dates cannot be saved: it closes after it is due, or on the same day when
+ * that day is not the bank's own due date.
+ */
+export const datesCross = (closing: string, due: string, bankDue?: string) =>
+  Boolean(closing && due) && (closing > due || (closing === due && due !== bankDue));
+
+/**
  * Month (YYYY-MM) of the invoice a card charge on `date` falls into, i.e. the month it is due:
  * charges up to the closing day join the invoice that closes then, later ones the next.
  * Matches invoiceDates(); null when the card lacks either day.

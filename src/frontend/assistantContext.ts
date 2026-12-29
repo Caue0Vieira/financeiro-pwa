@@ -4,6 +4,8 @@ import { shiftMonth } from "../date.ts";
 import { mentionedMonth, parseMoney } from "./assistantActions.ts";
 import { termsLabel } from "../investments/labels.ts";
 import { money } from "./format.ts";
+import { invoiceAmounts } from "./invoiceAmounts.ts";
+import { failed, invoicesNotLoaded } from "./numbers.ts";
 
 export type AssistantTopic = "portfolio" | "budget" | "bills" | "goals" | "accounts" | "entries";
 
@@ -230,12 +232,14 @@ function rows<T>(list: readonly T[], render: (value: T) => string) {
 export function assistantFacts(data: Dashboard, topics: readonly AssistantTopic[]) {
   const sections: Record<AssistantTopic, () => string> = {
     budget: () => "Orçamento " + data.month + ": recebido " + money(data.received) +
-      ", gastos " + money(data.expenses) + ", a pagar " + money(data.toPay) +
+      ", gastos " + money(data.expenses) + ", a pagar " + money(data.toPay) + (failed(data, "invoices") ? " (sem as faturas)" : "") +
       ", sobra prevista " + money(data.projectedSurplus) + ", limite " + money(data.budget) +
       ". Categorias: " + rows(data.categories, (item) => item.name + " " + money(item.amount)),
-    bills: () => "Faturas " + data.month + ": " + rows(data.invoices.filter((item) => item.total > item.paid),
-      (item) => (data.cards.find((card) => card.id === item.cardId)?.name ?? "cartão") + " " +
-        money(item.total - item.paid) + (item.dueDate ? " vence " + item.dueDate : "")) +
+    bills: () => "Faturas " + data.month + ": " + (failed(data, "invoices") ? invoicesNotLoaded
+      : rows(data.invoices.filter((item) => invoiceAmounts(item).left > 0 || invoiceAmounts(item).unconfirmed > 0),
+        (item) => (data.cards.find((card) => card.id === item.cardId)?.name ?? "cartão") + " " +
+          (invoiceAmounts(item).unconfirmed ? money(invoiceAmounts(item).unconfirmed) + " sem confirmação de pagamento"
+            : money(invoiceAmounts(item).left) + (item.dueDate ? " vence " + item.dueDate : "")))) +
       ". Parcelas: " + rows(data.installments, (item) => item.description + " " + money(Math.abs(item.amount)) +
         " (" + (item.installmentNumber ?? "?") + "/" + (item.installmentCount ?? "?") + ")") +
       ". Recorrências de despesa ativas: " + rows(data.recurrences.filter((item) => item.kind === "expense" &&

@@ -24,8 +24,8 @@ export type PluggyBill = {
   totalAmount: number;
   billClosingDate?: string | null;
   minimumPaymentAmount?: number | null;
-  financeCharges?: { type?: string; amount?: number }[] | null;
-  payments?: { valueType?: string; paymentDate?: string; amount?: number }[] | null;
+  financeCharges?: { type?: string; amount?: number; additionalInfo?: string | null }[] | null;
+  payments?: { id?: string; valueType?: string; paymentDate?: string; amount?: number }[] | null;
 };
 
 export class PluggyError extends Error {
@@ -42,11 +42,12 @@ export class PluggyError extends Error {
  */
 const cachedKeys = new Map<string, { key: string; secret: string; expires: number }>();
 
-export function pluggyClient(clientId: string, clientSecret: string) {
+/** `fetch`: the invocation's, which counts every request against its limit. */
+export function pluggyClient(clientId: string, clientSecret: string, request: typeof fetch = (input, init) => fetch(input, init)) {
   async function apiKey() {
     const cached = cachedKeys.get(clientId);
     if (cached && cached.secret === clientSecret && cached.expires > Date.now()) return cached.key;
-    const response = await fetch(`${api}/auth`, {
+    const response = await request(`${api}/auth`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ clientId, clientSecret }),
@@ -59,7 +60,7 @@ export function pluggyClient(clientId: string, clientSecret: string) {
 
   async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
     const send = async () =>
-      fetch(`${api}${path}`, {
+      request(`${api}${path}`, {
         ...init,
         headers: { "content-type": "application/json", "x-api-key": await apiKey(), ...init.headers },
       });

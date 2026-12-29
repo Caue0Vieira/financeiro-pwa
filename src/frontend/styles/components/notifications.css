@@ -23,6 +23,11 @@
   .success-toast { opacity: 0; transform: translateY(-6px); }
 }
 .connection-notice { padding: 12px 16px; background: var(--warning-soft); color: var(--warning); text-align: center; font-size: .9rem; }
+.connection-notice .text-button { margin-left: 8px; color: inherit; text-decoration: underline; }
+/* In place of the numbers of a month that is not here. */
+.month-pending { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+/* Over the page, so nothing moves when the new panel arrives and it goes away. */
+.updating-label { position: fixed; z-index: 30; top: calc(env(safe-area-inset-top) + 4px); left: 50%; transform: translateX(-50%); margin: 0; padding: 3px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--muted); font-size: .68rem; white-space: nowrap; pointer-events: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .success-toast, .success-toast[data-exiting="true"] { transform: none; }

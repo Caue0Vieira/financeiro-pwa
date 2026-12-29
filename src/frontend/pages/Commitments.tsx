@@ -1,7 +1,14 @@
-import type { ReactNode } from "react";
-import type { Dashboard, Invoice } from "../../contracts";
+import { useState, type ReactNode } from "react";
+import type { Invoice } from "../../contracts";
+import type { PanelDashboard as Dashboard } from "../../backend/panel";
+import { MatchQuestion, MatchSheets, OldDataNotice, PartError, type MatchSheet } from "../components/BankNumbers";
+import { failed, matchFor, paidBills, questions, shortDay, toPayNow } from "../numbers";
+import type { MatchActions } from "../useMatchActions";
+import { useOnline } from "../useOnline";
 import { BankIcon } from "../components/BankIcon";
-import { EntryBadge, Entries, Icon, PageHeading } from "../components/common";
+import { billSituation } from "../bill";
+import { invoiceAmounts, invoicesSummary, linkable } from "../invoiceAmounts";
+import { EntryBadge, Entries, Icon, LeftOfTotal, PageHeading } from "../components/common";
 import {
   installmentPlans,
   monthBreakdown,
@@ -14,6 +21,7 @@ import {
   type RecurringItem,
 } from "../commitments";
 import { cardLabel, dateLabel, money, monthName } from "../format";
+import { todayInSaoPaulo } from "../../date";
 import type { CommitmentMode, CommitmentView, OpenEditor } from "../types";
 import { EmptyScene } from "../nix/scenes/PageScenes";
 
@@ -61,32 +69,68 @@ function commitmentData(data: Dashboard) {
 /** Month view: one collapsed section per kind, showing only what falls in the month. */
 export default function Commitments({
   data,
+  placeholder,
   monthControl,
   setModal,
   openView,
+  matchActions,
+  refresh,
+  openBill,
+  confirmPaid,
 }: {
   data: Dashboard;
+  /** Set while `data` is not the month chosen: shown in place of its numbers. */
+  placeholder?: ReactNode;
   monthControl: ReactNode;
   setModal: OpenEditor;
   openView: (view: CommitmentView) => void;
+  matchActions: MatchActions;
+  refresh: () => Promise<void>;
+  openBill: OpenBill;
+  confirmPaid: ConfirmPaid;
 }) {
+  const online = useOnline();
+  const [sheet, setSheet] = useState<MatchSheet | null>(null);
   const { groups, plans, oneOff, otherCardEntries } = commitmentData(data);
-  const breakdown = monthBreakdown(data);
+  const invoicesFailed = failed(data, "invoices");
+  const billsFailed = failed(data, "recurrences");
+  const toPay = toPayNow(data);
+  const bills = paidBills(data);
+  const paidTotal = bills.reduce((sum, bill) => sum + bill.amount, 0);
+  const question = questions(data, matchActions.hidden)[0];
+  const breakdown = { ...monthBreakdown(data), ...(invoicesFailed && { invoices: 0 }) };
   const breakdownTotal = parts.reduce((sum, { id }) => sum + breakdown[id], 0);
-  const rows = rowRenderers(data, setModal);
+  // The selector keeps its place in the tree, here and below, so the keyboard focus stays on it.
+  if (placeholder) return (
+    <>
+      {null}
+      <PageHeading title="Contas a pagar" />
+      <div className="screen-stack commitments">
+        <section className="panel commitments-summary" aria-label="Resumo do mês">
+          <div><h2>A pagar no mês</h2></div>
+          {monthControl}
+        </section>
+        {placeholder}
+      </div>
+    </>
+  );
+  const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden }, openBill, confirmPaid, online);
+  // Open when there is something to look at: paid by itself, to confirm or undone.
+  const hasMatches = data.matches?.some((match) => match.month === data.month && match.recurrenceId);
   // Rules that only start in a later month are left for the full screen.
   const started = (items: RecurringItem[]) => items.filter((item) => item.started);
   const fixed = started(groups.fixed);
   const subscriptions = started(groups.subscriptions);
   const income = started(groups.income);
-  const invoicesTotal = data.invoices.reduce((sum, invoice) => sum + invoice.total, 0);
+  const invoices = invoicesSummary(data.invoices);
 
   return (
     <>
+      <OldDataNotice data={data} />
       <PageHeading
         title="Contas a pagar"
         action={
-          <button className="button" onClick={() => setModal({ type: "commitment" })}>
+          <button className="button" disabled={!online} onClick={() => setModal({ type: "commitment" })}>
             <Icon name="plus" size={16} /> Nova conta
           </button>
         }
@@ -94,8 +138,8 @@ export default function Commitments({
       <div className="screen-stack commitments">
         <section className="panel commitments-summary" aria-label="Resumo do mês">
           <div>
-            <h2>A pagar no mês</h2>
-            <strong>{money(data.toPay)}</strong>
+            <h2>{toPay.title}</h2>
+            <strong>{money(toPay.value)}</strong>
           </div>
           {monthControl}
           {breakdownTotal > 0 ? (
@@ -125,30 +169,51 @@ export default function Commitments({
                 )}
               </ul>
             </div>
-          ) : nothingListed(data, data.month) ? (
-            <EmptyScene kind="con"><p className="commitments-clear">Nada pendente neste mês.</p></EmptyScene>
-          ) : (
+          ) : nothingListed(data, data.month) && !toPay.incomplete ? (
+            <EmptyScene kind="con"><p className="commitments-clear">Nada pendente neste mês. Contas e faturas aparecem sozinhas quando o banco manda os lançamentos.</p></EmptyScene>
+          ) : toPay.incomplete ? null : (
             <p className="commitments-clear">Nada pendente neste mês.</p>
+          )}
+          {bills.length > 0 && (
+            <button type="button" className="text-button evo-link" onClick={() => setSheet({ kind: "paid" })}>
+              <Icon name="checkCircle" size={16} /> Já pago: {money(paidTotal)} <Icon name="chevronRight" size={15} />
+            </button>
           )}
         </section>
 
-        <Collapsible
-          view="fixed"
-          amount={monthlyTotal(fixed)}
-          detail={count(fixed.length, "conta", "contas")}
-          openView={openView}
-        >
-          {fixed.length ? rows.recurring(fixed) : <p className="empty">Nenhuma conta fixa neste mês.</p>}
-        </Collapsible>
+        {failed(data, "matches") && (
+          <section className="panel">
+            <PartError onRetry={refresh}>Não deu para ver o que o banco já mostra como pago. Os totais seguem certos.</PartError>
+          </section>
+        )}
+        {question && <MatchQuestion data={data} match={question} actions={matchActions} />}
 
-        <Collapsible
-          view="subscriptions"
-          amount={monthlyTotal(subscriptions)}
-          detail={count(subscriptions.length, "assinatura", "assinaturas")}
-          openView={openView}
-        >
-          {subscriptions.length ? rows.recurring(subscriptions) : <p className="empty">Nenhuma assinatura neste mês.</p>}
-        </Collapsible>
+        {billsFailed ? (
+          <section className="panel commitment-section">
+            <PartError onRetry={refresh}>As contas fixas e assinaturas não vieram. O total acima não inclui elas.</PartError>
+          </section>
+        ) : (
+          <>
+            <Collapsible
+              view="fixed"
+              amount={monthlyTotal(fixed)}
+              detail={count(fixed.length, "conta", "contas")}
+              openView={openView}
+              open={hasMatches}
+            >
+              {fixed.length ? rows.recurring(fixed, true) : <p className="empty">Nenhuma conta fixa neste mês.</p>}
+            </Collapsible>
+
+            <Collapsible
+              view="subscriptions"
+              amount={monthlyTotal(subscriptions)}
+              detail={count(subscriptions.length, "assinatura", "assinaturas")}
+              openView={openView}
+            >
+              {subscriptions.length ? rows.recurring(subscriptions, true) : <p className="empty">Nenhuma assinatura neste mês.</p>}
+            </Collapsible>
+          </>
+        )}
 
         <Collapsible
           view="installments"
@@ -159,19 +224,26 @@ export default function Commitments({
           {plans.length ? rows.installments(plans, true) : <p className="empty">Nenhuma parcela neste mês.</p>}
         </Collapsible>
 
-        <Collapsible
-          view="invoices"
-          amount={invoicesTotal}
-          detail={count(data.invoices.length, "fatura", "faturas")}
-          openView={openView}
-        >
-          {data.invoices.length ? rows.invoices(data.invoices, true) : <p className="empty">Nenhuma fatura neste mês.</p>}
-          {otherCardEntries.length > 0 && (
-            <p className="commitment-note">
-              {count(otherCardEntries.length, "outra compra prevista", "outras compras previstas")} no cartão
-            </p>
-          )}
-        </Collapsible>
+        {invoicesFailed ? (
+          <section className="panel commitment-section">
+            <PartError onRetry={refresh}>As faturas do cartão não vieram. O total acima não inclui faturas.</PartError>
+          </section>
+        ) : (
+          <Collapsible
+            view="invoices"
+            amount={invoices.left}
+            detail={count(invoices.valued.length, "fatura", "faturas")}
+            note={invoices.paid > 0 ? ` · ${money(invoices.paid)} já pago` : undefined}
+            openView={openView}
+          >
+            {invoices.valued.length ? rows.invoices(invoices.valued, true) : <p className="empty">Nenhuma fatura neste mês.</p>}
+            {otherCardEntries.length > 0 && (
+              <p className="commitment-note">
+                {count(otherCardEntries.length, "outra compra prevista", "outras compras previstas")} no cartão
+              </p>
+            )}
+          </Collapsible>
+        )}
 
         <Collapsible
           view="oneOff"
@@ -194,10 +266,11 @@ export default function Commitments({
             openView={openView}
             income
           >
-            {rows.recurring(income)}
+            {rows.recurring(income, true)}
           </Collapsible>
         )}
       </div>
+      <MatchSheets data={data} sheet={sheet} bills={bills} actions={matchActions} open={setSheet} />
     </>
   );
 }
@@ -206,17 +279,39 @@ export default function Commitments({
 export function CommitmentDetail({
   view,
   data,
+  placeholder,
   monthControl,
   setModal,
+  matchActions,
+  openBill,
+  refresh,
+  confirmPaid,
 }: {
   view: CommitmentView;
   data: Dashboard;
+  /** Set while `data` is not the month chosen: shown in place of its numbers. */
+  placeholder?: ReactNode;
   monthControl: ReactNode;
   setModal: OpenEditor;
+  matchActions: MatchActions;
+  openBill: OpenBill;
+  refresh: () => Promise<void>;
+  confirmPaid: ConfirmPaid;
 }) {
+  const online = useOnline();
+  const [sheet, setSheet] = useState<MatchSheet | null>(null);
   const { groups, plans, oneOff, otherCardEntries } = commitmentData(data);
-  const rows = rowRenderers(data, setModal);
+  const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden }, openBill, confirmPaid, online);
   const { title, addLabel, mode } = views[view];
+  if (placeholder) return (
+    <>
+      <PageHeading title={title} />
+      <div className="screen-stack commitments">
+        <div className="commitment-detail-month">{monthControl}</div>
+        {placeholder}
+      </div>
+    </>
+  );
 
   let detail: string | undefined;
   let body: ReactNode;
@@ -245,7 +340,9 @@ export function CommitmentDetail({
       <p className="empty">Nenhuma parcela neste mês. Compras parceladas importadas da fatura também aparecem aqui.</p>
     );
   } else if (view === "invoices") {
-    body = (
+    const { valued, left, paid } = invoicesSummary(data.invoices);
+    detail = valued.length && !failed(data, "invoices") ? `${money(left)} a pagar${paid > 0 ? ` · ${money(paid)} já pago` : ""}` : undefined;
+    body = failed(data, "invoices") ? <PartError onRetry={refresh}>As faturas do cartão não vieram.</PartError> : (
       <>
         {data.invoices.length ? rows.invoices(data.invoices) : <div className="empty">Nenhuma fatura neste mês.</div>}
         {otherCardEntries.length > 0 && (
@@ -284,23 +381,51 @@ export function CommitmentDetail({
         <div className="commitment-detail-month">{monthControl}</div>
         <section className="panel screen-list commitment-section">{body}</section>
       </div>
+      <MatchSheets data={data} sheet={sheet} bills={paidBills(data)} actions={matchActions} open={setSheet} />
     </>
   );
 }
 
-function rowRenderers(data: Dashboard, setModal: OpenEditor) {
+type Matches = { open: (sheet: MatchSheet) => void; hidden: ReadonlySet<string> };
+type OpenBill = (cardId: string, month: string) => void;
+type ConfirmPaid = (invoice: Invoice) => void;
+
+/** What the bank says about one bill of the month: paid by itself, to confirm or undone. */
+function billState(data: Dashboard, item: RecurringItem, matches: Matches) {
+  const target = { ruleId: item.rule.id };
+  if (!item.started) return null;
+  if (!item.pending) {
+    const applied = matchFor(data, target, "applied");
+    return applied ? { kind: "paid" as const, match: applied } : null;
+  }
+  const suggested = matchFor(data, target, "suggested");
+  if (suggested && !matches.hidden.has(suggested.id)) return { kind: "ask" as const, match: suggested };
+  const rejected = matchFor(data, target, "rejected");
+  return rejected ? { kind: "undone" as const, match: rejected } : null;
+}
+
+function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, openBill: OpenBill, confirmPaid: ConfirmPaid, online: boolean) {
   const cardName = (id?: string) => data.cards.find((card) => card.id === id)?.name;
   return {
-    recurring: (items: RecurringItem[]) =>
-      items.map((item) => (
-        <RecurringRow
-          key={item.rule.id}
-          item={item}
-          cardName={cardName(item.rule.cardId)}
-          month={data.month}
-          onOpen={() => setModal({ type: "recurrence", item: item.rule })}
-        />
-      )),
+    /** On "Contas a pagar" (`proof`) a paid or undone bill opens what happened; elsewhere, the editor. */
+    recurring: (items: RecurringItem[], proof = false) =>
+      items.map((item) => {
+        const state = billState(data, item, matches);
+        const sheet = proof && state && state.kind !== "ask"
+          ? { kind: state.kind === "paid" ? "receipt" as const : "undone" as const, id: state.match.id }
+          : null;
+        return (
+          <RecurringRow
+            key={item.rule.id}
+            item={item}
+            cardName={cardName(item.rule.cardId)}
+            month={data.month}
+            state={state}
+            proof={Boolean(sheet)}
+            onOpen={() => (sheet ? matches.open(sheet) : setModal({ type: "recurrence", item: item.rule }))}
+          />
+        );
+      }),
     installments: (plans: InstallmentPlan[], compact = false) =>
       plans.map((plan) => (
         <InstallmentRow
@@ -315,24 +440,45 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor) {
       invoices.map((i) => {
         const card = data.cards.find(({ id }) => id === i.cardId);
         const bank = data.accounts.find(({ id }) => id === card?.accountId)?.name;
-        return (
-          <div className="commitment-invoice" key={i.cardId + i.month}>
-            <div className="transaction">
-              <BankIcon bank={bank} />
-              <div className="transaction-info">
-                <strong>{card?.name || "Cartão"}</strong>
+        const applied = matchFor(data, { cardId: i.cardId }, "applied");
+        const suggested = matchFor(data, { cardId: i.cardId }, "suggested");
+        const amounts = invoiceAmounts(i);
+        const settled = amounts.total > 0 && amounts.left === 0 && amounts.unconfirmed === 0;
+        const unsure = billSituation(i, todayInSaoPaulo()).unsure;
+        const paidAlone = applied && settled;
+        const estimated = card?.closingDaySource === "estimate" && !i.adjusted;
+        const row = (
+          <>
+            <BankIcon bank={bank} />
+            <div className="transaction-info">
+              <strong>{card?.name || "Cartão"}</strong>
+              {paidAlone ? (
+                <span className="evo-ok"><Icon name="check" size={13} /> Paga sozinha em {shortDay(applied.entry.date)}</span>
+              ) : settled ? (
+                <span className="evo-ok">
+                  <Icon name="check" size={13} /> Paga{amounts.paid > amounts.total && ` · pago ${money(amounts.paid)}`}
+                </span>
+              ) : suggested && !matches.hidden.has(suggested.id) ? (
+                <span className="evo-warn">Parece paga · confirmar acima</span>
+              ) : (
                 <span>
                   {[
                     card?.archived && "Cartão excluído",
-                    !compact && i.closingDate && `Fecha ${dateLabel(i.closingDate)}`,
-                    i.dueDate && `Vence ${dateLabel(i.dueDate)}`,
+                    !compact && i.closingDate && `Fecha ${dateLabel(i.closingDate)}${estimated ? " (estimado)" : ""}`,
+                    amounts.unconfirmed > 0 ? `Sem confirmação de ${money(amounts.unconfirmed)}`
+                      : unsure ? "Sem confirmação" : i.dueDate && `Vence ${dateLabel(i.dueDate)}`,
                     !compact && i.adjusted && "Datas ajustadas",
-                    i.paid > 0 && `Pago ${money(i.paid)}`,
+                    amounts.paid > 0 && `${money(amounts.paid)} já pago`,
                   ].filter(Boolean).join(" · ")}
                 </span>
-              </div>
-              <span className="transaction-amount">{money(i.total)}</span>
+              )}
             </div>
+            <LeftOfTotal left={amounts.left} total={amounts.total} />
+          </>
+        );
+        return (
+          <div className="commitment-invoice" key={i.cardId + i.month}>
+            <button type="button" className="transaction card-row" onClick={() => openBill(i.cardId, i.month)}>{row}</button>
             {!compact && (
               <div className="commitment-invoice-actions">
                 {!card?.archived && (
@@ -340,7 +486,12 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor) {
                     <Icon name="calendar" size={15} /> Editar datas
                   </button>
                 )}
-                {i.total > i.paid && (
+                {amounts.unconfirmed > 0 && linkable(i) > 0 && (
+                  <button className="button secondary" disabled={!online} onClick={() => confirmPaid(i)}>
+                    <Icon name="check" size={15} /> Já paguei
+                  </button>
+                )}
+                {amounts.left > 0 && linkable(i) > 0 && (
                   <button className="button secondary" onClick={() => setModal({ type: "settle", item: i })}>
                     Vincular pagamento
                   </button>
@@ -357,24 +508,29 @@ function Collapsible({
   view,
   amount,
   detail,
+  note = " no mês",
   income = false,
+  open,
   openView,
   children,
 }: {
+  open?: boolean;
   view: CommitmentView;
   amount: number;
   detail: string;
+  /** Follows `detail`. */
+  note?: string;
   income?: boolean;
   openView: (view: CommitmentView) => void;
   children: ReactNode;
 }) {
   const { title, all } = views[view];
   return (
-    <details className="panel commitment-section commitment-collapsible">
+    <details className="panel commitment-section commitment-collapsible" open={open}>
       <summary>
         <span className="commitment-collapsible-title">
           <strong>{title}</strong>
-          <small>{detail} no mês</small>
+          <small>{detail}{note}</small>
         </span>
         <span className={`commitment-collapsible-amount${income ? " income" : ""}`}>
           {income && amount ? "+ " : ""}
@@ -396,11 +552,16 @@ function RecurringRow({
   item,
   cardName,
   month,
+  state,
+  proof,
   onOpen,
 }: {
   item: RecurringItem;
   cardName?: string;
   month: string;
+  state: ReturnType<typeof billState>;
+  /** The tap opens what happened, not the editor. */
+  proof: boolean;
   onOpen: () => void;
 }) {
   const { rule, pending, started } = item;
@@ -419,17 +580,28 @@ function RecurringRow({
     laterInvoice && `fatura de ${monthOnly(laterInvoice)}`,
     rule.endMonth && `até ${shortMonth(rule.endMonth)}`,
   ].filter(Boolean).join(" · ");
-  const amount = money(Math.abs(rule.amount));
+  const amount = money(Math.abs(state?.kind === "paid" ? state.match.entry.amount : rule.amount));
+  const said = state?.kind === "paid" ? `${income ? "Recebido" : "Paga"} sozinha em ${shortDay(state.match.entry.date)}`
+    : state?.kind === "ask" ? `${income ? "Parece recebida" : "Parece paga"} · confirmar${proof ? "" : " acima"}`
+    : state?.kind === "undone" && pending ? `${income ? (pending.date < todayInSaoPaulo() ? "Era para" : "Entra")
+      : pending.date < todayInSaoPaulo() ? "Venceu" : "Vence"} ${shortDay(pending.date)} · você disse que não é`
+    : null;
   return (
     <button
       className="transaction card-row commitment-row"
       onClick={onOpen}
-      aria-label={`${rule.description}, ${amount} por mês, ${detail}. Editar`}
+      aria-label={`${rule.description}, ${amount} por mês, ${said ?? detail}. ${proof ? "Ver o que aconteceu" : "Editar"}`}
     >
       <EntryBadge entry={rule} />
       <span className="transaction-info">
         <strong>{rule.description}</strong>
-        <span className={started && !pending ? "commitment-done" : undefined}>{detail}</span>
+        {said ? (
+          <span className={state?.kind === "paid" ? "evo-ok" : "evo-warn"}>
+            {state?.kind === "paid" && <Icon name="check" size={13} />} {said}
+          </span>
+        ) : (
+          <span className={started && !pending ? "commitment-done" : undefined}>{detail}</span>
+        )}
       </span>
       <span className={`transaction-amount${income ? " income" : ""}`}>{income ? `+ ${amount}` : amount}</span>
       <Icon name="chevronRight" size={15} />

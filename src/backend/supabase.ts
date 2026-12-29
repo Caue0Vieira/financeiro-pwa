@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { encodeAvatar } from "./avatar";
+import { oneAtATime, registerBank, syncBanks, type TrackedBankConnections } from "./bankSync";
 import { prepareReceipt } from "./receiptFile";
 import { filterText, normalizeTags, tagTotals } from "../search";
 import { addDays, currentMonth, shiftMonth, todayInSaoPaulo } from "../date";
@@ -7,14 +8,16 @@ import { spendingWindow, summarizeSpending } from "./spending";
 import { autoRecordDate, chargeDate, chargeInvoiceMonth } from "../recurring";
 import { normalizePreferences } from "../notices";
 import { summaryFrom } from "../summary";
-import { buildInvoices, cardDaysOf, loadInvoices, pendingCardCharges, type DateOverride } from "./invoices";
-import { investmentFromRow, loadHistory, loadMovements, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, redeemedRecently, withAnalysis } from "./investmentData";
+import { buildInvoices, cardDaysOf, invoicesToPay, loadBills, loadInvoices, loadProjected, pendingCardCharges, readBills, withBankGap, type DateOverride } from "./invoices";
+import { investmentFromRow, keptRatesSince, loadHistory, loadMarketData, loadMovements, loadPerformance, noMarketData, ratesNeededSince, redeemedRecently, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { endSession } from "../frontend/signOut";
+import { deviceStore } from "./lastPanel";
+import { errorColumns, itemColumns, matchColumns, notMigrated, panelExtras, type BankNumbers, type ErrorRow, type LinkRow, type PanelDashboard, type PanelService } from "./panel";
+import { readStoredSession, sessionKeyFor } from "./storedSession";
 import type {
   Account,
   Assistant,
-  BankConnections,
   PluggyApp,
   FinanceService,
   Entry,
@@ -60,6 +63,8 @@ const entry = (r: any): Entry => ({
   installmentNumber: r.installment_number ?? undefined,
   installmentCount: r.installment_count ?? undefined,
   invoiceMonth: r.invoice_month?.slice(0, 7),
+  ...(r.bill_id && { billId: r.bill_id }),
+  ...(r.bank_fee && { bankFee: r.bank_fee }),
   allocatedAmount:
     r.allocated_amount_cents == null
       ? undefined
@@ -79,6 +84,10 @@ const recurrence = (r: {
   category: r.category, startMonth: r.starts_on.slice(0, 7), day: r.day_of_month,
   endMonth: r.ends_on?.slice(0, 7), cardId: r.card_id ?? undefined, autoRecord: r.auto_record === true,
 });
+
+/** The accounts and cards whose history from the bank came in part. */
+const historyIncomplete = (rows: { account_id: string | null; card_id?: string | null; history_incomplete?: boolean }[], id: string) =>
+  rows.some((row) => row.history_incomplete && (row.account_id === id || row.card_id === id)) && { historyIncomplete: true };
 
 /** Adds the balance Open Finance reported for the bank account(s) linked to this app account. */
 function withBankBalance(
@@ -116,12 +125,13 @@ function readAuthLink(): { setup: PasswordSetup | null; error: string | null } {
 export function createSupabaseService(
   url: string,
   key: string,
-): FinanceService {
+): PanelService & { storedSession(): Session | null } {
   // Read before createClient consumes the hash: an invite or reset link must end with a password.
   const link = readAuthLink();
   if (link.setup) sessionStorage.setItem(passwordSetupKey, link.setup);
   let linkError = link.error;
-  const db = createClient(url, key);
+  const sessionKey = sessionKeyFor(url);
+  const db = createClient(url, key, { auth: { storageKey: sessionKey } });
   let avatarCache: { path: string; url: string; expires: number } | undefined;
   const user = async () => {
     const { data, error } = await db.auth.getUser();
@@ -161,7 +171,16 @@ export function createSupabaseService(
     if (!response.ok) throw new Error(result.error ?? "Não foi possível falar com o servidor.");
     return result as T;
   };
-  const bankConnections: BankConnections = {
+  const syncConnection = (itemId: string) =>
+    api<{ inserted: number; warning?: string; partial?: boolean }>(`items/${encodeURIComponent(itemId)}/sync`);
+  /**
+   * One request per connection (a single Worker invocation can't import several banks at once),
+   * all of them side by side. Kept here, not on the screen, which can be left while it goes.
+   */
+  const syncAll = oneAtATime(async (onProgress) => syncBanks(await bankConnections.list(), syncConnection, onProgress));
+  let syncOwner: string | undefined;
+  const recentFailures = () => db.from("sync_errors").select(errorColumns).order("created_at", { ascending: false }).limit(100);
+  const bankConnections: TrackedBankConnections = {
     app: () => api("app", "GET"),
     saveApp: (clientId, clientSecret) => api<{ own: PluggyApp }>("app", "PUT", { clientId, clientSecret }).then((r) => r.own),
     removeApp: () => api<void>("app", "DELETE"),
@@ -169,36 +188,62 @@ export function createSupabaseService(
     storedWebhookUrl: () => api<{ url: string }>("app/webhook-url", "GET").then((r) => r.url),
     async list() {
       const columns = "item_id, connector_name, status, last_synced_at, own_app";
-      let { data, error }: { data: any[] | null; error: any } = await db.from("pluggy_items").select(`${columns}, investments_status`).order("created_at");
-      // Before the investments_pluggy migration the column doesn't exist.
+      let { data, error }: { data: any[] | null; error: any } = await db.from("pluggy_items").select(`${columns}, investments_status, bank_updated_at`).order("created_at");
+      // Before the bank_numbers and investments_pluggy migrations these columns don't exist.
+      if (error) ({ data, error } = await db.from("pluggy_items").select(`${columns}, investments_status`).order("created_at"));
       if (error) ({ data, error } = await db.from("pluggy_items").select(columns).order("created_at"));
       fail(error);
-      return ((data ?? []) as any[]).map((x) => ({
-        itemId: x.item_id, bank: x.connector_name, status: x.status, lastSyncedAt: x.last_synced_at, ownApp: Boolean(x.own_app),
-        investments: x.investments_status ?? null,
-      }));
+      // Only a warning line: a missing table or a failed read never hides the connections.
+      const failures = ((await recentFailures()).data ?? []) as ErrorRow[];
+      return ((data ?? []) as any[]).map((x) => {
+        const problem = failures.find((row) => row.item_id === x.item_id);
+        return {
+          itemId: x.item_id, bank: x.connector_name, status: x.status, lastSyncedAt: x.last_synced_at, ownApp: Boolean(x.own_app),
+          investments: x.investments_status ?? null, bankUpdatedAt: x.bank_updated_at ?? null,
+          lastProblem: problem ? { at: problem.created_at, stage: problem.stage, code: problem.code } : null,
+        };
+      });
     },
-    register: (itemId) => api<{ inserted: number; warning?: string }>("items", "POST", { itemId }),
-    /** One request per connection: a single Worker invocation can't import several banks at once. */
-    async sync() {
-      let inserted = 0;
-      const warnings: string[] = [];
-      const failed: string[] = [];
-      for (const { itemId, bank } of await bankConnections.list()) {
-        try {
-          const result = await api<{ inserted: number; warning?: string }>(`items/${encodeURIComponent(itemId)}/sync`);
-          inserted += result.inserted;
-          if (result.warning) warnings.push(`${bank}: ${result.warning}`);
-        } catch (error) {
-          failed.push(`${bank}: ${error instanceof Error ? error.message : "erro"}`);
-        }
-      }
-      if (failed.length) {
-        throw new Error(`${inserted} lançamento(s) novo(s). Não foi possível sincronizar ${failed.join("; ")}`);
-      }
-      return { inserted, ...(warnings.length && { warning: warnings.join(" ") }) };
-    },
+    // Linking imports too: while it goes, "Sincronizar" waits for it.
+    // Marked as a link: who joins it through "Sincronizar" is told a bank was linked, not that all synced.
+    register: (itemId) => syncAll.follow(registerBank(
+      () => api<{ inserted: number; warning?: string; partial?: boolean }>("items", "POST", { itemId }),
+      // Saved as Pluggy writes it, in lowercase; the pasted id may not be.
+      () => syncConnection(itemId.toLowerCase()),
+    ).then((result) => ({ ...result, linked: true }))),
+    sync: syncAll.start,
+    running: syncAll.running,
     remove: (itemId) => api<void>(`items/${encodeURIComponent(itemId)}`, "DELETE"),
+  };
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    const { error } = await db.rpc(name, args);
+    fail(error);
+  };
+  const bankNumbers: BankNumbers = {
+    acceptMatch: (id) => rpc("accept_bank_match", { p_id: id }),
+    rejectMatch: (id) => rpc("reject_bank_match", { p_id: id }),
+    confirmClosingDay: (cardId, day) => rpc("confirm_card_closing_day", { p_card: cardId, p_closing_day: day }),
+    async syncBank(itemId) {
+      const { warning: said } = await syncBanks([{ itemId, bank: "o banco" }], syncConnection);
+      const warning = said?.replace(/^o banco: /, "");
+      const { data, error } = await db.from("pluggy_items").select("stale_products").eq("item_id", itemId).maybeSingle();
+      // Before the migration there is nothing to say about what is missing.
+      return { stale: error ? [] : data?.stale_products ?? [], ...(warning && { warning }) };
+    },
+    async charges(year) {
+      const [bills, marked] = await Promise.all([
+        loadBills(db),
+        // A purchase of the end of last year can sit on an invoice of this one.
+        db.from("transactions").select("*").not("bank_fee", "is", null).neq("status", "review")
+          .gte("occurred_on", `${Number(year) - 1}-11-01`).lte("occurred_on", `${year}-12-31`),
+      ]);
+      // Before the migration the bank marked nothing.
+      if (marked.error && !notMigrated(marked.error)) throw marked.error;
+      return {
+        bills: (bills ?? []).filter((bill) => bill.month.startsWith(year)),
+        entries: (marked.data ?? []).map(entry).filter((item) => (item.invoiceMonth ?? item.date).startsWith(year)),
+      };
+    },
   };
   /** Streams the Worker's /api/chat answer (plain text) into `onText`. */
   const assistant: Assistant = {
@@ -363,7 +408,9 @@ export function createSupabaseService(
   };
   return {
     session,
+    storedSession: () => readStoredSession(deviceStore(), sessionKey),
     bankConnections,
+    bankNumbers,
     assistant,
     push,
     summaries,
@@ -373,6 +420,10 @@ export function createSupabaseService(
       const { data } = db.auth.onAuthStateChange((event, s) => {
         if (event === "PASSWORD_RECOVERY") sessionStorage.setItem(passwordSetupKey, "recovery");
         if (event === "SIGNED_OUT") sessionStorage.removeItem(passwordSetupKey);
+        if (s?.user.id !== syncOwner) {
+          syncOwner = s?.user.id;
+          syncAll.reset();
+        }
         listener(s?.user.email ? { id: s.user.id, email: s.user.email } : null);
       });
       return () => data.subscription.unsubscribe();
@@ -382,8 +433,13 @@ export function createSupabaseService(
       fail(error);
     },
     async signOut() {
-      // Slow server, offline or error: still forget the session on this device.
-      await endSession(() => db.auth.signOut(), () => db.auth.signOut({ scope: "local" }));
+      // Slow server, offline or error: still forget the session on this device. supabase-js can be
+      // stuck renewing an expired token without internet, so the stored copy is removed by hand too.
+      await Promise.race([
+        endSession(() => db.auth.signOut(), () => db.auth.signOut({ scope: "local" })),
+        new Promise((resolve) => setTimeout(resolve, 8000)),
+      ]);
+      try { deviceStore()?.removeItem(sessionKey); } catch { /* storage blocked: nothing was kept */ }
       avatarCache = undefined;
     },
     account: {
@@ -621,6 +677,13 @@ export function createSupabaseService(
             if (!data) throw new Error("O lançamento previsto não está mais disponível.");
             if (paths.length) await db.storage.from("receipts").remove(paths);
             break;
+          }
+          // A recognised bank entry first gives back what it replaced, so its receipts and files stay.
+          {
+            const matched = await db.from("bank_matches").select("id").eq("transaction_id", action.id).eq("status", "applied").eq("kind", "recurrence");
+            // Without the migration there is nothing recognised to give back.
+            if (!notMigrated(matched.error)) fail(matched.error);
+            for (const { id } of matched.data ?? []) fail((await db.rpc("reject_bank_match", { p_id: id })).error);
           }
           // The rows go with the entry (on delete cascade); the files in storage are removed here.
           await removeReceiptFiles("transaction_id", action.id);
@@ -879,17 +942,27 @@ export function createSupabaseService(
       };
     },
     invoices: (month) => loadInvoices(db, month),
-    async dashboard(month): Promise<Dashboard> {
-      const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances, worth] = await Promise.all([
+    async dashboard(month): Promise<PanelDashboard> {
+      // Asked for together with the panel instead of after it: the movements of the imported
+      // investments and, when this device already knows since when, the rates.
+      const lotsAhead = loadMovements(db);
+      const keptSince = keptRatesSince();
+      const ratesAhead = keptSince ? loadMarketData(db, keptSince) : undefined;
+      const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances, worth, bankMatches, bankItems, bankFailures] = await Promise.all([
         db.rpc("monthly_dashboard", { p_month: first(month) }),
         db.rpc("nitido_planning", { p_month: first(month) }),
         db.from("card_invoice_dates").select("card_id, closing_on, due_on").eq("month", first(month)),
         db.from("category_budgets").select("category, amount_cents").order("category"),
         db.from("monthly_summaries").select(summaryColumns)
           .eq("month", first(shiftMonth(currentMonth(), -1))).is("dismissed_at", null).maybeSingle(),
-        db.from("pluggy_accounts").select("account_id, card_id, balance_cents, balance_synced_at"),
+        db.from("pluggy_accounts").select("*"),
         db.from("net_worth_snapshots").select("snapshot_on, accounts_cents, investments_cents, cards_cents")
           .order("snapshot_on", { ascending: false }).limit(1000),
+        // Every question still open, plus what happened to the bills of this month.
+        db.from("bank_matches").select(matchColumns).or(`status.eq.suggested,month.eq.${first(month)}`)
+          .order("created_at", { ascending: false }).limit(200),
+        db.from("pluggy_items").select(itemColumns),
+        recentFailures(),
       ]);
       fail(error);
       fail(planning.error);
@@ -984,7 +1057,8 @@ export function createSupabaseService(
         ["expense", "refund"].includes(e.kind),
       );
       let avatarUrl: string | undefined;
-      if (profile[0]?.avatar_path) {
+      const signAvatar = async () => {
+        if (!profile[0]?.avatar_path) return;
         const path = profile[0].avatar_path as string;
         if (avatarCache?.path === path && avatarCache.expires > Date.now()) {
           avatarUrl = avatarCache.url;
@@ -1005,7 +1079,17 @@ export function createSupabaseService(
             /* A missing avatar must not block financial data. */
           }
         }
-      }
+      };
+      // Imported investments move to today along the curve or to the Treasury's price (no typing).
+      const held = investments.filter((x) => !x.closed).map(investmentFromRow);
+      const imported = held.some((x) => x.source === "pluggy");
+      const readMarket = async () => {
+        if (!imported) return noMarketData();
+        await ratesAhead;
+        return loadMarketData(db, ratesNeededSince(held, today));
+      };
+      const [market, movements] = await Promise.all([readMarket(), lotsAhead, signAvatar()]);
+      const lots = imported ? movements : new Map();
       const categoryMap = new Map<string, number>();
       for (const e of expenses)
         categoryMap.set(
@@ -1021,7 +1105,18 @@ export function createSupabaseService(
       const paid = new Map<string, number>(invoices.map((i: any) => [i.card_id, payments
         .filter((p: any) => p.invoice_id === i.id)
         .reduce((total: number, p: any) => total + Number(p.amount_cents), 0)]));
-      const invoiceList = buildInvoices({ month, cards: cards as any[], charges: invoiceEntries, paid, overrides: dateOverrides });
+      const [{ bills, failed: billsFailed }, projected] = await Promise.all([readBills(db), loadProjected(db, month)]);
+      const built = buildInvoices({ month, cards: cards as any[], charges: invoiceEntries, paid, overrides: dateOverrides, bills, projected });
+      const links = invoices.flatMap((i: any) => payments.filter((p: any) => p.invoice_id === i.id)
+        .map((p: any) => ({ card_id: i.card_id as string, transaction_id: p.transaction_id as string })));
+      const { list, failed: gapFailed } = billsFailed.length
+        ? { list: built, failed: [] }
+        : await withBankGap(db, built, links).then(
+          (list) => ({ list, failed: [] }),
+          () => ({ list: built, failed: ["invoices"] as const }),
+        );
+      // Invoices that could not be read are not data: none is listed, summed or said to be open.
+      const invoiceList = billsFailed.length || gapFailed.length ? [] : list;
       const received = sum(income.filter((e) => e.status === "confirmed")),
         expectedIncome = sum(income),
         expenseTotal = -sum(expenses),
@@ -1034,16 +1129,21 @@ export function createSupabaseService(
                 ["expense", "refund"].includes(e.kind),
             ),
           ) +
-          invoiceList.reduce((a, i) => a + Math.max(i.total - i.paid, 0), 0),
+          invoicesToPay(invoiceList),
         projectedExpenses = -sum(
           entries.filter((e) => ["expense", "refund"].includes(e.kind)),
         );
-      // Imported investments move to today along the curve or to the Treasury's price (no typing).
-      const held = investments.filter((x) => !x.closed).map(investmentFromRow);
-      const market = held.some((x) => x.source === "pluggy") ? await loadMarketData(db, ratesNeededSince(held, today)) : noMarketData();
-      const movements = held.some((x) => x.source === "pluggy") ? await loadMovements(db) : new Map();
-      const portfolio = held.map((x) => withAnalysis(x, market, today, movements.get(x.id)));
+      const portfolio = held.map((x) => withAnalysis(x, market, today, lots.get(x.id)));
+      const extras = panelExtras({
+        matches: bankMatches, items: bankItems,
+        links: { data: (bankBalances.data ?? []) as LinkRow[], error: bankBalances.error }, cards: cards as any[],
+        errors: { data: (bankFailures.data ?? []) as ErrorRow[], error: bankFailures.error },
+      });
+      // Both the bills and the bank reads can leave parts out: one list, or one would erase the other.
+      const failedParts = [...billsFailed, ...gapFailed, ...extras.failed];
       return {
+        matches: extras.matches,
+        banks: extras.banks,
         month,
         profile: { name: profile[0]?.name ?? "", avatarUrl },
         received,
@@ -1080,11 +1180,13 @@ export function createSupabaseService(
           name,
           amount,
         })),
-        accounts: accounts.map((x) => withBankBalance({ id: x.id, name: x.name }, bankBalances.error ? [] : bankBalances.data ?? [])),
+        accounts: accounts.map((x) => withBankBalance({ id: x.id, name: x.name, ...historyIncomplete(bankBalances.data ?? [], x.id) },
+          bankBalances.error ? [] : bankBalances.data ?? [])),
         cards: cards.map((x) => ({
           id: x.id,
           name: x.name,
           dueDay: x.due_day,
+          ...(x.due_day_source && { dueDaySource: x.due_day_source }),
           closingDay: x.closing_day ?? null,
           design: x.design ?? undefined,
           accountId: x.account_id ?? undefined,
@@ -1093,12 +1195,17 @@ export function createSupabaseService(
           ...(x.available_limit_cents != null && { availableLimit: Number(x.available_limit_cents) }),
           ...(x.bill_balance_cents != null && { billBalance: Number(x.bill_balance_cents) }),
           connected: (bankBalances.data ?? []).some((row) => row.card_id === x.id),
+          ...historyIncomplete(bankBalances.data ?? [], x.id),
+          ...(bills && (bankBalances.data ?? []).some((row) => row.card_id === x.id) && { sendsBills: bills.some((bill) => bill.cardId === x.id) }),
           ...(x.limits_synced_at && { limitsUpdatedAt: x.limits_synced_at }),
+          ...(x.closing_day_source && { closingDaySource: x.closing_day_source }),
         })),
         investments: portfolio,
         redeemedInvestments: redeemedRecently(investments, today),
         recurrences: rules.map(recurrence),
         invoices: invoiceList,
+        ...(failedParts.length && { failedParts }),
+        projectedInstallments: projected,
         // Until the push_notifications migration is applied there are no category limits.
         categoryBudgets: (categoryLimits.error ? [] : categoryLimits.data ?? []).map((x) => ({
           category: x.category, amount: Number(x.amount_cents),

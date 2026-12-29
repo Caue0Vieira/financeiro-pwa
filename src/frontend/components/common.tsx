@@ -58,6 +58,11 @@ import {
   UserRound,
   Utensils,
   Wallet,
+  TriangleAlert,
+  CircleCheck,
+  Clock3,
+  Info,
+  Undo2,
   X,
   Copy,
   KeyRound,
@@ -101,6 +106,11 @@ const icons = {
   activity: ArrowLeftRight,
   bell: Bell,
   help: CircleHelp,
+  alert: TriangleAlert,
+  checkCircle: CircleCheck,
+  clock: Clock3,
+  info: Info,
+  undo: Undo2,
   gamepad: Gamepad2,
   analytics: BarChart3,
   arrowDown: ArrowDownLeft,
@@ -227,6 +237,16 @@ export function HeaderMenu({
       </summary>
       <div className="reference-menu-content">{children}</div>
     </details>
+  );
+}
+
+/** An invoice's amount in a list: what is left to pay, with the total below once something was paid. */
+export function LeftOfTotal({ left, total }: { left: number; total: number }) {
+  return (
+    <span className="transaction-amount">
+      {money(left)}
+      {left !== total && <small>de {money(total)}</small>}
+    </span>
   );
 }
 

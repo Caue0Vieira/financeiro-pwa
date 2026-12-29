@@ -2,6 +2,8 @@ import type { Dashboard, Recurrence } from "../contracts.ts";
 import { appliedTotal, staleLabel } from "../investments/totals.ts";
 import { invoiceMonthOf, shiftMonth, todayInSaoPaulo } from "../date.ts";
 import { installmentPlans } from "./commitments.ts";
+import { invoiceAmounts } from "./invoiceAmounts.ts";
+import { failed, invoicesNotLoaded } from "./numbers.ts";
 import { money as brl } from "./format.ts";
 
 /**
@@ -263,10 +265,10 @@ export function financialSummary(data: Dashboard) {
   // Left out when part of it would be made up, or compared with a balance that is zero or old.
   const contributed = appliedTotal(data.investments);
   const stale = staleLabel(data.investments, brl, (day) => day);
-  const openInvoices = data.invoices.filter((invoice) => invoice.total - invoice.paid > 0);
+  const openInvoices = data.invoices.filter((invoice) => invoiceAmounts(invoice).left > 0);
   const lines = [
     `RESUMO FINANCEIRO (mês ${data.month}, valores do app)`,
-    `Recebido no mês: ${brl(data.received)} de ${brl(data.expectedIncome)} esperados. Gastos no mês: ${brl(data.expenses)}. Ainda a pagar: ${brl(data.toPay)}. Sobra prevista: ${brl(data.projectedSurplus)}.`,
+    `Recebido no mês: ${brl(data.received)} de ${brl(data.expectedIncome)} esperados. Gastos no mês: ${brl(data.expenses)}. Ainda a pagar: ${brl(data.toPay)}${failed(data, "invoices") ? " (sem as faturas)" : ""}. Sobra prevista: ${brl(data.projectedSurplus)}.`,
     data.budget > 0 ? `Orçamento de gastos do mês: ${brl(data.budget)}.` : `Sem orçamento de gastos definido.`,
     data.goal > 0 ? `Meta mensal de economia: ${brl(data.goal)}.` : `Sem meta mensal de economia.`,
     history.months
@@ -277,7 +279,8 @@ export function financialSummary(data: Dashboard) {
     `Contas fixas e assinaturas (${brl(fixed.reduce((s, r) => s + Math.abs(r.amount), 0))}/mês): ${fixed.map((r) => `${r.description} ${brl(Math.abs(r.amount))}`).join(", ") || "nenhuma"}.`,
     `Parcelas em andamento: ${plans.map((p) => `${p.entry.description} ${p.number}/${p.count} de ${brl(p.amount)} até ${p.lastMonth}`).join(", ") || "nenhuma"}.`,
     `Gastos por categoria no mês: ${data.categories.slice(0, 10).map((c) => `${c.name} ${brl(c.amount)}`).join(", ") || "nenhum"}.`,
-    `Faturas em aberto: ${openInvoices.map((i) => `${data.cards.find((c) => c.id === i.cardId)?.name ?? "cartão"} ${i.month} ${brl(i.total - i.paid)}${i.dueDate ? ` vence ${i.dueDate}` : ""}`).join(", ") || "nenhuma"}.`,
+    failed(data, "invoices") ? `Faturas: ${invoicesNotLoaded}.`
+      : `Faturas em aberto: ${openInvoices.map((i) => `${data.cards.find((c) => c.id === i.cardId)?.name ?? "cartão"} ${i.month} ${brl(invoiceAmounts(i).left)}${i.dueDate ? ` vence ${i.dueDate}` : ""}`).join(", ") || "nenhuma"}.`,
     `Cartões: ${data.cards.filter((c) => !c.archived).map((c) => `${c.name}${c.availableLimit !== undefined ? ` limite disponível ${brl(c.availableLimit)}` : ""}${c.creditLimit !== undefined ? ` de ${brl(c.creditLimit)}` : ""}`).join(", ") || "nenhum"}.`,
     `Metas: ${data.targets.map((t) => `${t.name} ${brl(t.saved)} de ${brl(t.amount)}`).join(", ") || "nenhuma"}.`,
     `Investimentos: ${brl(invested)}${contributed !== null ? ` (aportado ${brl(contributed)})` : ""}${stale ? ` (${stale})` : ""}: ${data.investments.map((i) => `${i.name} ${brl(i.value)}`).join(", ") || "nenhum"}.`,

@@ -48,7 +48,8 @@ export type PluggyInvestmentTransaction = {
   expenses?: Record<string, number | null | undefined> | null;
 };
 
-export type InvestmentsStatus = "synced" | "none" | "reconnect" | "error";
+/** "later": no room left in this invocation; the next sync reads them. */
+export type InvestmentsStatus = "synced" | "none" | "reconnect" | "error" | "later";
 type AssetClass = "stock" | "fund" | "fixed_income" | "other";
 type Indexer = "cdi" | "selic" | "ipca" | "prefixed" | "other";
 type MovementKind = "contribution" | "withdrawal" | "distribution";

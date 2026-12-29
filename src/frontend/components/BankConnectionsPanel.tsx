@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
+import type { BankSyncStep, TrackedBankConnections } from "../../backend/bankSync";
 import type { BankConnection, BankConnections } from "../../contracts";
 import { BankIcon } from "./BankIcon";
+import { failedSince } from "../../backend/panel";
+import { bankMoment, failedSyncText } from "../numbers";
 import { Icon } from "./common";
 import { PanelSkeleton } from "./Skeleton";
 import { PluggyAppForm } from "./PluggyAppForm";
@@ -26,8 +29,22 @@ const needsAttention = (status: string | null) =>
 type Outcome = { message: string; kind: "success" | "warning" };
 const outcome = (message: string, warning?: string): Outcome =>
   warning ? { message: `${message} ${warning}`.trim(), kind: "warning" } : { message, kind: "success" };
+function progressLabel({ status, inserted = 0, partial }: BankSyncStep) {
+  if (status === "waiting") return "Na fila";
+  if (status === "syncing") return "Sincronizando…";
+  if (status === "failed") return "Não sincronizou desta vez";
+  if (partial) return "Parte importada, o resto entra depois";
+  return inserted === 0 ? "Pronto, nada novo" : inserted === 1 ? "Pronto, 1 novo" : `Pronto, ${inserted} novos`;
+}
 const imported = (count: number) =>
   count === 0 ? "Nenhuma compra nova." : count === 1 ? "1 lançamento importado." : `${count} lançamentos importados.`;
+const restLater = "O resto entra sozinho nas próximas horas.";
+/** The count of a finished run; with history still to come, it says so instead of "nothing new". */
+const summary = (count: number, partial?: boolean) =>
+  !partial ? imported(count) : count ? `${imported(count)} ${restLater}` : restLater;
+/** A link that finished; the warning already says the transactions came in, so the count is not repeated. */
+const linkedOutcome = (count: number, warning?: string, partial?: boolean) =>
+  outcome(`Conexão vinculada. ${warning ? (partial ? restLater : "") : summary(count, partial)}`.trim(), warning);
 
 /**
  * Open Finance (Pluggy): connect banks, sync and disconnect. New purchases also arrive on their
@@ -51,6 +68,9 @@ export function BankConnectionsPanel({
   /** "connections": the banks and their buttons. "config": the Pluggy application and linking an item by id. */
   const [tab, setTab] = useState<"connections" | "config">("connections");
 
+  /** How each bank is going in the running "Sincronizar"; after it, only the ones that failed. */
+  const [progress, setProgress] = useState<BankSyncStep[]>([]);
+
   const load = useCallback(async () => {
     if (connections) setItems(await connections.list());
   }, [connections]);
@@ -66,13 +86,32 @@ export function BankConnectionsPanel({
       await Promise.all([load(), onImported()]);
       if (outcome) showNotice(outcome.message, outcome.kind);
     } catch (error) {
-      // A failed link or sync can still have created or changed a connection: show what is there now.
-      await load().catch(() => undefined);
+      // A failed link or sync can still have created or changed a connection, and one bank failing
+      // does not undo what the others brought: show what is there now.
+      await Promise.all([load(), onImported()]).catch(() => undefined);
       showNotice(error instanceof Error ? error.message : "Não foi possível concluir.", "error");
     } finally {
       setBusy(null);
     }
   }
+
+  const syncAll = () => run("sync", async () => {
+    setProgress([]);
+    try {
+      const result = await (connections as TrackedBankConnections).sync(setProgress);
+      const { inserted, warning, partial } = result;
+      // Back on the screen during a "Vincular": what was going on was one bank, not all of them.
+      if ((result as { linked?: boolean }).linked) return linkedOutcome(inserted, warning, partial);
+      return outcome(warning ? (partial ? restLater : "") : summary(inserted, partial), warning);
+    } finally {
+      setProgress((steps) => steps.filter((step) => step.status === "failed"));
+    }
+  });
+  // Back on the screen while a sync goes on: show it going, instead of offering another.
+  useEffect(() => {
+    if ((connections as TrackedBankConnections | undefined)?.running?.()) void syncAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connections]);
 
   if (!connections) {
     return (
@@ -106,10 +145,9 @@ export function BankConnectionsPanel({
             event.preventDefault();
             const id = itemId.trim();
             void run("link", async () => {
-              const { inserted, warning } = await connections.register(id);
+              const { inserted, warning, partial } = await (connections as TrackedBankConnections).register(id);
               setItemId("");
-              // The warning already says that the transactions came in, so the count is not repeated next to it.
-              return outcome(warning ? "Conexão vinculada." : `Conexão vinculada. ${imported(inserted)}`, warning);
+              return linkedOutcome(inserted, warning, partial);
             });
           }}
         >
@@ -142,12 +180,11 @@ export function BankConnectionsPanel({
           <button
             className="button secondary"
             disabled={busy !== null}
-            onClick={() => void run("sync", async () => {
-              const { inserted, warning } = await connections.sync();
-              return outcome(warning ? "" : imported(inserted), warning);
-            })}
+            onClick={() => void syncAll()}
           >
-            <Icon name="repeat" size={15} /> {busy === "sync" ? "Sincronizando…" : "Sincronizar"}
+            <Icon name="repeat" size={15} /> {busy !== "sync" ? "Sincronizar"
+              : progress.length > 1 ? `Sincronizando ${progress.filter(({ status }) => status === "done" || status === "failed").length} de ${progress.length}`
+              : "Sincronizando…"}
           </button>
         )}
       </header>
@@ -163,17 +200,24 @@ export function BankConnectionsPanel({
           <Icon name="bank" size={15} /> Configurar a Pluggy e vincular uma conexão
         </button>
       )}
-      {list.map((item) => (
+      {list.map((item) => {
+        const step = progress.find(({ itemId }) => itemId === item.itemId);
+        return (
         <div className="bank-connection" key={item.itemId}>
           <div className="transaction">
             <BankIcon bank={item.bank} />
             <span className="transaction-info">
               <strong>{item.bank}</strong>
-              <span>{needsAttention(item.status) ? "Precisa reconectar"
+              <span aria-live="polite">{step ? progressLabel(step)
+                : needsAttention(item.status) ? "Precisa reconectar"
                 : item.investments === "reconnect" ? "Esta conexão ainda não traz os seus investimentos"
+                : item.bankUpdatedAt ? `Banco atualizou ${bankMoment(item.bankUpdatedAt)}`
                 : syncedLabel(item.lastSyncedAt)}</span>
             </span>
           </div>
+          {!step && !needsAttention(item.status) && failedSince(item.lastProblem?.at, item.lastSyncedAt) && (
+            <p className="evo-source"><Icon name="alert" size={14} /> {failedSyncText}</p>
+          )}
           <div className="bank-connection-actions">
             {(needsAttention(item.status) || item.investments === "reconnect") && (
               <span className="subtle">Atualize esta conexão no Pluggy Passport e toque em Sincronizar.</span>
@@ -201,7 +245,8 @@ export function BankConnectionsPanel({
             )}
           </div>
         </div>
-      ))}
+        );
+      })}
     </section>
   );
 

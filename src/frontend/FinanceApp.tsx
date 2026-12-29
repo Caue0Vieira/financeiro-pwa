@@ -1,10 +1,18 @@
-import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LazyMotion, MotionConfig } from "motion/react";
-import type { Action, Dashboard as DashboardData } from "../contracts";
+import type { Action, Invoice } from "../contracts";
+import { paidQueue, withAnswered, type Answered } from "./paidConfirm";
+import type { PanelDashboard as DashboardData } from "../backend/panel";
+import { useMatchActions, undoMs } from "./useMatchActions";
 import InvoiceAlerts, { useInvoiceAlerts } from "./components/InvoiceAlerts";
+import { MonthPending, type MonthProblem } from "./components/MonthPending";
 import { Avatar, BackNavigation, Icon, MonthControl, PageHeading } from "./components/common";
 import { MobileNav, Sidebar } from "./components/Navigation";
 import { AssistantBubble } from "./components/AssistantBubble";
+import { PartError } from "./components/BankNumbers";
+import { ReviewCard } from "./components/ReviewCard";
+import { reviewWeek, weekLabel } from "./insights/week";
+import { todayInSaoPaulo } from "../date";
 import { observeGoals } from "./nix/goals";
 import { PageSkeleton } from "./components/Skeleton";
 import type { ActivityFilter } from "./pages/Activity";
@@ -20,6 +28,7 @@ import "./styles/reference.css";
 import "./styles/liquid-glass.css";
 import "./styles/tabbar.css";
 import "./styles/screen-change.css";
+import "./styles/evo.css";
 import { useEntrance, useSpotlight } from "./motion/liquid";
 import { usePageGestures } from "./motion/gestures";
 import { changeBetween, prefersReducedMotion, useScreenChange, type Origin } from "./motion/screens";
@@ -36,6 +45,8 @@ const Activity = lazyScreen(() => import("./pages/Activity").then((module) => mo
 const Commitments = lazyScreen(() => import("./pages/Commitments").then((module) => module.default));
 const CommitmentDetail = lazyScreen(() => import("./pages/Commitments").then((module) => module.CommitmentDetail));
 const Cards = lazyScreen(() => import("./pages/Cards").then((module) => module.default));
+const BillView = lazyScreen(() => import("./pages/BillView").then((module) => module.default));
+const WeekReview = lazyScreen(() => import("./pages/WeekReview").then((module) => module.default));
 const Investments = lazyScreen(() => import("./pages/Investments").then((module) => module.default));
 const NetWorth = lazyScreen(() => import("./pages/NetWorth").then((module) => module.default));
 const Assistant = lazyScreen(() => import("./pages/Assistant").then((module) => module.default));
@@ -57,15 +68,19 @@ type Props = {
   onSignOut: () => Promise<void>;
   /** A screen is on the page (not its placeholder). */
   onScreenReady?: () => void;
+  /** Set while the panel on screen is the one kept on the device and the new one is on its way. */
+  updating?: string;
+  /** Why the selected month is not arriving, when it is not data.month. */
+  monthProblem?: MonthProblem;
 };
 
-type Notice = { message: string; kind: "success" | "error" | "warning"; exiting?: boolean };
+type Notice = { message: string; kind: "success" | "error" | "warning"; exiting?: boolean; undo?: () => void };
 const toastVisibleMs = 1500;
 /** Pages of the phone tab bar, in order, for swiping between them. */
 const swipeTabs: Page[] = ["home", "analytics", "goals", "profile"];
 const toastExitMs = 180;
 /** Screens a link can open (`/?abrir=commitments`): push notifications and the manifest shortcuts. */
-const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "networth", "connections", "assistant", "profile", "subscriptions"];
+const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "networth", "connections", "assistant", "profile", "subscriptions", "review"];
 export function pageFromLink(href: string): Page | undefined {
   try {
     const page = new URL(href, window.location.origin).searchParams.get("abrir") as Page | null;
@@ -76,7 +91,7 @@ export function pageFromLink(href: string): Page | undefined {
 }
 
 export default function FinanceApp({
-  data,
+  data: panel,
   selectedMonth,
   onMonth,
   commands,
@@ -85,7 +100,12 @@ export default function FinanceApp({
   email,
   onSignOut,
   onScreenReady,
+  updating,
+  monthProblem,
 }: Props) {
+  /** Invoices answered with "Já paguei" and not written yet: the screens show them as they will be. */
+  const [answered, setAnswered] = useState<Answered>(() => new Map());
+  const data = useMemo(() => withAnswered(panel, answered), [panel, answered]);
   const [page, setPage] = useState<Page>(() => pageFromLink(window.location.href) ?? "home");
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
   const [activityMonth, setActivityMonth] = useState(data.month);
@@ -102,7 +122,7 @@ export default function FinanceApp({
   const shell = useRef<HTMLDivElement>(null);
   const moveFocus = useRef(false);
   const month = data.month;
-  const invoiceAlerts = useInvoiceAlerts(data, commands.invoices);
+  const invoiceAlerts = useInvoiceAlerts(panel, commands.invoices);
   usePreloadScreens();
   useSpotlight(shell);
   useEntrance(shell);
@@ -200,13 +220,15 @@ export default function FinanceApp({
     const nextNotice = notice.exiting ? undefined : { ...notice, exiting: true };
     const timer = window.setTimeout(() => {
       setNotice((current) => (current === notice ? nextNotice : current));
-    }, notice.exiting ? toastExitMs : toastVisibleMs);
+    }, notice.exiting ? toastExitMs : notice.undo ? undoMs : toastVisibleMs);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  function showNotice(message: string, kind: Notice["kind"] = "success") {
-    setNotice({ message, kind });
+  function showNotice(message: string, kind: Notice["kind"] = "success", undo?: () => void) {
+    setNotice({ message, kind, undo });
   }
+
+  const matchActions = useMatchActions(commands.bankNumbers, commands.refresh, showNotice);
 
   function navigate(next: Page, filter: ActivityFilter = "all") {
     if (page === next) return;
@@ -221,6 +243,18 @@ export default function FinanceApp({
     }
     changeTo(next);
   }
+
+  /** "Fatura do banco" of one card and invoice month, opened from Bancos, Contas a pagar or Início. */
+  const [billRef, setBillRef] = useState<{ cardId: string; month: string }>();
+  function openBill(cardId: string, billMonth: string) {
+    setBillRef({ cardId, month: billMonth });
+    if (billMonth !== month) onMonth(billMonth);
+    navigate("bill");
+  }
+  // Going back to an invoice after choosing another month elsewhere asks for its month again.
+  useEffect(() => {
+    if (page === "bill" && billRef && selectedMonth !== billRef.month) onMonth(billRef.month);
+  }, [page]);
 
   function goBack() {
     moveFocus.current = true;
@@ -261,27 +295,56 @@ export default function FinanceApp({
     }
   }
 
+  // "Já paguei": the difference the bank charged comes out of what the linked payment has free.
+  const paidDeps = useRef({ write: commands.mutate, refresh: commands.refresh, notify: showNotice, changed: setAnswered });
+  paidDeps.current = { write: commands.mutate, refresh: commands.refresh, notify: showNotice, changed: setAnswered };
+  const [paid] = useState(() => paidQueue(() => paidDeps.current, undoMs));
+  // Leaving (closing the app or signing out) sends what was still waiting for "Desfazer".
+  useEffect(() => {
+    window.addEventListener("pagehide", paid.flush);
+    return () => {
+      window.removeEventListener("pagehide", paid.flush);
+      paid.flush();
+    };
+  }, [paid]);
+
   const add = () => openEditor({ type: "entry" });
   const activeCards = data.cards.filter((card) => !card.archived);
   const monthControl = <MonthControl month={selectedMonth} onMonth={onMonth} />;
-  const invoiceReminders = (
+  // Until the month chosen is here, the screens of the month show this instead of another's numbers.
+  const monthPending = selectedMonth === month ? undefined : (
+    <MonthPending
+      month={selectedMonth}
+      last={month}
+      problem={monthProblem}
+      onBack={() => onMonth(month)}
+      onRetry={() => void commands.refresh().catch(() => {})}
+    />
+  );
+  const invoiceReminders = data.failedParts?.includes("invoices") ? (
+    <section className="panel invoice-alerts">
+      <header className="panel-head"><h2>Faturas a pagar</h2></header>
+      <PartError onRetry={commands.refresh}>As faturas não vieram. Não mostro um total sem elas.</PartError>
+    </section>
+  ) : (
     <InvoiceAlerts
       alerts={invoiceAlerts}
       data={data}
-      onOpen={(invoiceMonth) => {
-        if (invoiceMonth !== month) onMonth(invoiceMonth);
-        navigate("commitments");
-      }}
+      onOpen={openBill}
     />
   );
   const pages: Record<Page, ReactNode> = {
     home: (
       <Dashboard
         data={data}
+        placeholder={monthPending}
         monthControl={monthControl}
         invoiceReminders={invoiceReminders}
         openEditor={openEditor}
         navigate={navigate}
+        matchActions={matchActions}
+        refresh={commands.refresh}
+        review={<ReviewCard entries={commands.entries} revision={data} visible={balanceVisible} onOpen={() => navigate("review")} />}
         balanceVisible={balanceVisible}
         onToggleBalance={() => setBalanceVisible((visible) => !visible)}
         onDismissSummary={(summaryMonth) => {
@@ -318,7 +381,28 @@ export default function FinanceApp({
       <Planning
         key={planningTab}
         initialTab={planningTab}
+        placeholder={monthPending}
         summaries={commands.summaries}
+        analyticsTop={(
+          <section className="panel screen-list evo-top">
+            <button
+              type="button"
+              className="transaction card-row"
+              onClick={() => {
+                // Coming back lands on the same tab.
+                setPlanningTab("analytics");
+                navigate("review");
+              }}
+            >
+              <span className="transaction-icon tone-mint" data-tone="mint"><Icon name="calendar" size={18} /></span>
+              <span className="transaction-info">
+                <strong>Revisão da semana</strong>
+                <span>{weekLabel(reviewWeek(todayInSaoPaulo()).start, reviewWeek(todayInSaoPaulo()).end)}</span>
+              </span>
+              <Icon name="chevronRight" size={16} />
+            </button>
+          </section>
+        )}
         data={data}
         monthControl={monthControl}
         analyze={commands.analysis}
@@ -327,8 +411,41 @@ export default function FinanceApp({
       />
     ),
     cards: (
-      <Cards cards={activeCards} accounts={data.accounts} invoices={data.invoices} month={data.month} openEditor={openEditor} />
+      <Cards data={data} cards={activeCards} commands={commands} openEditor={openEditor} navigate={navigate} showNotice={showNotice} openBill={openBill} />
     ),
+    review: (
+      <WeekReview
+        data={data}
+        entries={commands.entries}
+        alerts={invoiceAlerts}
+        hidden={matchActions.hidden}
+        openEditor={openEditor}
+        openBill={openBill}
+        navigate={navigate}
+        refresh={commands.refresh}
+      />
+    ),
+    bill: billRef ? (
+      <BillView
+        key={`${billRef.cardId}:${billRef.month}`}
+        data={data}
+        cardId={billRef.cardId}
+        month={billRef.month}
+        commands={commands}
+        openEditor={openEditor}
+        confirmPaid={paid.confirm}
+        matchActions={matchActions}
+        unavailable={monthProblem && selectedMonth === billRef.month ? (
+          <MonthPending
+            month={billRef.month}
+            last={month}
+            problem={monthProblem}
+            onBack={() => { onMonth(month); goBack(); }}
+            onRetry={() => void commands.refresh().catch(() => {})}
+          />
+        ) : undefined}
+      />
+    ) : null,
     connections: (
       <OpenFinance
         connections={commands.bankConnections}
@@ -340,8 +457,13 @@ export default function FinanceApp({
     commitments: (
       <Commitments
         data={data}
+        placeholder={monthPending}
         monthControl={monthControl}
         setModal={openEditor}
+        matchActions={matchActions}
+        refresh={commands.refresh}
+        openBill={openBill}
+        confirmPaid={paid.confirm}
         openView={(view) => {
           setCommitmentView(view);
           navigate("commitment-detail");
@@ -349,7 +471,7 @@ export default function FinanceApp({
       />
     ),
     "commitment-detail": (
-      <CommitmentDetail view={commitmentView} data={data} monthControl={monthControl} setModal={openEditor} />
+      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} refresh={commands.refresh} confirmPaid={paid.confirm} />
     ),
     investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} onChanged={commands.refresh} />,
     networth: <NetWorth data={data} navigate={navigate} />,
@@ -389,6 +511,7 @@ export default function FinanceApp({
           Ir para o conteúdo
         </a>
         <Sidebar page={page} navigate={navigate} profile={data.profile} preview={preview} />
+        {updating && <p className="updating-label" role="status">{updating}</p>}
         <main className="main" id="conteudo" ref={main} tabIndex={-1}>
           <div className="topbar">
             {preview && (
@@ -434,8 +557,13 @@ export default function FinanceApp({
           </div>
           <div role="status">
             {notice?.kind === "success" && (
-              <div className="success-toast" data-exiting={notice.exiting}>
+              <div className={notice.undo ? "success-toast evo-toast" : "success-toast"} data-exiting={notice.exiting}>
                 <span>{notice.message}</span>
+                {notice.undo && (
+                  <button type="button" className="text-button evo-tap" onClick={() => { const undo = notice.undo!; setNotice(undefined); undo(); }}>
+                    Desfazer
+                  </button>
+                )}
               </div>
             )}
           </div>

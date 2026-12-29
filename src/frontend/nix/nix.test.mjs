@@ -112,3 +112,10 @@ test("goal marks persist as nix-meta:<id>", () => {
   assert.equal(markKey("abc"), "nix-meta:abc");
   assert.ok(m.has("abc"));
 });
+
+test("com o painel já no aparelho a capa sai assim que ele está na tela", async () => {
+  const { gateStep } = await import("./gate.ts");
+  assert.deepEqual(gateStep("panel", 0.3, 0.6, false, true), { skip: true });
+  assert.equal(gateStep("panel", 0.3, 0.6, false).skip, false);
+  assert.equal(gateStep("offline", 0.3, 0.6, false, true).skip, false);
+});

@@ -24,10 +24,12 @@ type GateProps = {
   /** Seconds from the start of the session check to its answer, and to the current state. */
   answeredAfter: number;
   changedAfter: number;
+  /** The panel came from the device: the cover goes as soon as it is on screen. */
+  brief?: boolean;
   onDone: () => void;
 };
 
-function Gate({ state, answeredAfter, changedAfter, onDone }: GateProps) {
+function Gate({ state, answeredAfter, changedAfter, brief = false, onDone }: GateProps) {
   const [phase, setPhase] = useState<GatePhase>("espera");
   const [late, setLate] = useState(false);
   const [flight, setFlight] = useState<CSSProperties>({});
@@ -73,7 +75,7 @@ function Gate({ state, answeredAfter, changedAfter, onDone }: GateProps) {
 
   useEffect(() => {
     if (leaving.current || state === "checking") return;
-    const step = gateStep(state, answeredAfter, changedAfter, prefersReducedMotion());
+    const step = gateStep(state, answeredAfter, changedAfter, prefersReducedMotion(), brief);
     if (step.skip) { leaving.current = true; done.current(); return; }
     const elapsed = (performance.now() - started.current) / 1000;
     const timer = setTimeout(() => leave(state), Math.max(0, step.at - elapsed) * 1000);

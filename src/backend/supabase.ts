@@ -1248,6 +1248,7 @@ export function createSupabaseService(
         redeemedInvestments: redeemedRecently(investments, today),
         recurrences: [...typedRules, ...(detected?.recurrences ?? [])],
         dismissedBills: detected?.dismissed ?? [],
+        ...(detected && { countedSubscriptions: detected.subscriptions }),
         invoices: invoiceList,
         ...(failedParts.length && { failedParts }),
         projectedInstallments: projected,

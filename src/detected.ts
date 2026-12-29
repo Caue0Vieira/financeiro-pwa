@@ -341,6 +341,8 @@ export interface DetectedMonth {
   planned: Entry[];
   /** Found, but the user said it is not one. */
   dismissed: { key: string; name: string; income: boolean }[];
+  /** Merchant keys of the subscription series, whatever the month. */
+  subscriptions: string[];
 }
 
 /**
@@ -359,7 +361,10 @@ export function detectedInMonth({ series, decisions, rules, monthEntries, month,
 }): DetectedMonth {
   const period = month.slice(0, 7);
   const current = today.slice(0, 7);
-  const result: DetectedMonth = { recurrences: [], planned: [], dismissed: [] };
+  const result: DetectedMonth = {
+    recurrences: [], planned: [], dismissed: [],
+    subscriptions: series.filter((item) => !item.key.startsWith('fixa:')).map((item) => item.key),
+  };
   const typed = monthEntries.filter((entry) => !entry.recurrenceId && (entry.source === 'manual' || entry.source === 'installment')
     && (entry.kind === 'expense' || entry.kind === 'income'));
   for (const item of series) {

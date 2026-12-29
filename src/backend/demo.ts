@@ -296,6 +296,7 @@ export function createDemoService(): FinanceService {
         accounts: [...accounts], cards: [...cards], investments: [...investments],
         recurrences: [...recurrences, ...detected.recurrences],
         dismissedBills: detected.dismissed,
+        countedSubscriptions: detected.subscriptions,
         redeemedInvestments: [...redeemed.values()].map(({ id, name }) => ({ id, name, redeemedOn: today })),
         invoices: monthInvoices, coverage: coverage.filter((item) => item.month === period),
         summary: dismissedSummaries.has(lastMonth()) ? null : summaryOf(lastMonth()),

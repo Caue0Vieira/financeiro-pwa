@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LazyMotion, MotionConfig } from "motion/react";
-import type { Action, Invoice, Recurrence } from "../contracts";
+import type { Action, Invoice, Recurrence, SubscriptionStatus } from "../contracts";
 import { paidQueue, withAnswered, type Answered } from "./paidConfirm";
 import type { PanelDashboard as DashboardData } from "../backend/panel";
 import { useMatchActions, undoMs } from "./useMatchActions";
@@ -276,8 +276,8 @@ export default function FinanceApp({
     setModal(found ? { type: "detected", item: found } : next);
   }
 
-  /** "Não é conta fixa" (ignored, remembered) and the way back from it (null). */
-  async function decideDetected(key: string, status: "ignored" | null, message: string, undo?: () => void) {
+  /** "Não é conta fixa" (ignored, remembered), "Cancelei" and the way back from them. */
+  async function decideDetected(key: string, status: SubscriptionStatus | null, message: string, undo?: () => void) {
     const detector = commands.subscriptions;
     if (!detector || busy) return;
     setBusy(true);
@@ -305,6 +305,10 @@ export default function FinanceApp({
   const dismissDetected = (rule: Recurrence) => void decideDetected(
     rule.detected!.key, "ignored", `${rule.description} não é mais contada como ${detectedKind(rule)}.`,
     () => restoreDetected(rule.detected!.key, rule.description),
+  );
+  const cancelDetected = (rule: Recurrence) => void decideDetected(
+    rule.detected!.key, "cancelled", `${rule.description} marcada como cancelada. Se cobrar de novo, o aviso aparece em Assinaturas.`,
+    () => void undoDetected.current(rule.detected!.key, "confirmed", `${rule.description} voltou a ser contada.`),
   );
 
   async function mutate(action: Action, savedMonth?: string) {
@@ -516,7 +520,11 @@ export default function FinanceApp({
     investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} onChanged={commands.refresh} />,
     networth: <NetWorth data={data} navigate={navigate} />,
     goals: <Goals data={data} openEditor={openEditor} />,
-    subscriptions: <Subscriptions detector={commands.subscriptions} showNotice={showNotice} onChanged={commands.refresh} />,
+    subscriptions: (
+      <Subscriptions detector={commands.subscriptions} loadRules={commands.expenseRecurrences} rulesVersion={data.recurrences}
+        counted={data.countedSubscriptions} onEditRule={(item) => openEditor({ type: "recurrence", item })}
+        showNotice={showNotice} onChanged={commands.refresh} />
+    ),
     assistant: <Assistant data={data} commands={commands} showNotice={showNotice} />,
     import: (
       <>
@@ -683,8 +691,10 @@ export default function FinanceApp({
                 note={`${modal.item.kind === "income" ? "Entra" : "Vence"} por volta do dia ${modal.item.day}. Achada no histórico do banco${modal.item.detected!.variable ? "; o valor muda de um mês para o outro" : ""}.`}
                 charges={modal.item.detected!.recent}
                 kind={detectedKind(modal.item)}
+                yearly={modal.item.detected!.cadence === "yearly"}
                 busy={busy}
                 onDismiss={() => dismissDetected(modal.item)}
+                onCancel={detectedKind(modal.item) === "assinatura" ? () => cancelDetected(modal.item) : undefined}
                 onClose={() => setModal(undefined)}
               />
             ) : modal && (

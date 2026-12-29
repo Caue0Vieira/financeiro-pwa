@@ -289,6 +289,11 @@ export interface Dashboard {
   budgetSource?: BudgetSource;
   /** Detected bills and incomes the user said are not ones (to bring back). */
   dismissedBills?: { key: string; name: string; income: boolean }[];
+  /**
+   * Merchant keys of the subscriptions found at the bank that the bills count, so the subscriptions
+   * screen lists the same ones. Absent when the detection failed.
+   */
+  countedSubscriptions?: string[];
   targets: SavingsTarget[];
   valuations: Valuation[];
   saved: number;

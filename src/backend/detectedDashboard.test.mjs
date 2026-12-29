@@ -82,6 +82,8 @@ test('the panel finds the fixed bills in the bank history, remembers "not a bill
     // Five complete months: the odd one (R$ 2.602,40) doesn't move the median of R$ 1.008,90.
     assert.deepEqual(panel.budgetSource, { kind: 'estimate', months: 5 });
     assert.equal(panel.budget, 101000);
+    // No subscription in this history: the screen lists none as counted.
+    assert.deepEqual(panel.countedSubscriptions, []);
     // Nothing was written for any of this.
     assert.equal(Number((await mock.query('select count(*) as n from public.recurring_rules'))[0].n), 0);
     assert.equal(Number((await mock.query("select count(*) as n from public.transactions where source = 'recurring'"))[0].n), 0);

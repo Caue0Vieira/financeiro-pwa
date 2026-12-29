@@ -729,4 +729,5 @@
 .detected-charges { margin: 0 0 12px; padding: 0; list-style: none; }
 .detected-charges li { display: flex; justify-content: space-between; gap: 10px; padding-block: 8px; }
 .detected-charges li + li { border-top: 1px solid var(--line); }
+.detected-cancel { display: block; min-height: 44px; margin: 4px auto -8px; color: var(--muted); font-size: .82rem; }
 .budget-card .panel-head small { display: block; max-width: 34ch; margin-top: 4px; font-size: .78rem; opacity: .85; }

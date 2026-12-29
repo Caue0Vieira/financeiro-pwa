@@ -246,7 +246,7 @@ export function assistantFacts(data: Dashboard, topics: readonly AssistantTopic[
         " (" + (item.installmentNumber ?? "?") + "/" + (item.installmentCount ?? "?") + ")") +
       ". Recorrências de despesa ativas: " + rows(data.recurrences.filter((item) => item.kind === "expense" &&
         item.startMonth <= data.month && (!item.endMonth || item.endMonth >= data.month)),
-      (item) => item.description + " " + money(Math.abs(item.amount))),
+      (item) => item.description + " " + money(Math.abs(item.amount)) + (item.detected?.cadence === "yearly" ? " por ano" : "")),
     goals: () => "Meta mensal " + money(data.goal) + ". Metas: " +
       rows(data.targets, (item) => item.name + " " + money(item.saved) + " de " + money(item.amount)),
     portfolio: () => "Carteira registrada: " + money(data.invested) +

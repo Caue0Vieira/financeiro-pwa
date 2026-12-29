@@ -1,5 +1,5 @@
 import type { Recurrence } from "../../contracts";
-import { dateLabel, money } from "../format";
+import { dateLabel, dateWithYear, money } from "../format";
 import { isSubscription } from "../commitments";
 import { useOnline } from "../useOnline";
 import { Overlay } from "./Overlay";
@@ -15,8 +15,10 @@ export function DetectedSheet({
   note,
   charges,
   kind,
+  yearly,
   busy,
   onDismiss,
+  onCancel,
   onClose,
 }: {
   title: string;
@@ -26,8 +28,11 @@ export function DetectedSheet({
   /** Newest first. */
   charges: { date: string; amount: number }[];
   kind: string;
+  yearly?: boolean;
   busy: boolean;
   onDismiss: () => void;
+  /** Subscriptions only: the user ended the service (it leaves the totals; a new charge is flagged). */
+  onCancel?: () => void;
   onClose: () => void;
 }) {
   const online = useOnline();
@@ -39,7 +44,7 @@ export function DetectedSheet({
         <ul className="detected-charges" aria-label="Últimos lançamentos do banco">
           {charges.map((charge) => (
             <li key={charge.date + charge.amount}>
-              <span>{dateLabel(charge.date)}</span>
+              <span>{(yearly ? dateWithYear : dateLabel)(charge.date)}</span>
               <strong>{money(charge.amount)}</strong>
             </li>
           ))}
@@ -51,6 +56,11 @@ export function DetectedSheet({
         </button>
         <button type="button" className="button" onClick={onClose}>Fechar</button>
       </div>
+      {onCancel && (
+        <button type="button" className="text-button detected-cancel" disabled={busy || !online} onClick={onCancel}>
+          Cancelei
+        </button>
+      )}
     </Overlay>
   );
 }

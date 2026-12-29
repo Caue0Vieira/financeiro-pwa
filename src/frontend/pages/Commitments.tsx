@@ -338,10 +338,9 @@ export function CommitmentDetail({
   if (view === "fixed" || view === "subscriptions" || view === "income") {
     const items = groups[view];
     const monthly = monthlyTotal(items);
+    // A yearly charge counts whole in its month; the average per month is on the subscriptions screen.
     detail = items.length
-      ? view === "subscriptions"
-        ? `${money(monthly)} por mês · ${money(monthly * 12)} por ano`
-        : `${money(monthly)} por mês`
+      ? view === "subscriptions" ? `${money(monthly)} neste mês` : `${money(monthly)} por mês`
       : undefined;
     body = items.length ? rows.recurring(items) : (
       <p className="empty">
@@ -623,6 +622,7 @@ function RecurringRow({
     rule.cardId && (cardName ? cardLabel(cardName) : "Cartão excluído"),
     status,
     pending && rule.detected?.variable && "valor estimado",
+    rule.detected?.cadence === "yearly" && "anual",
     pending && rule.autoRecord && "lança sozinho",
     laterInvoice && `fatura de ${monthOnly(laterInvoice)}`,
     rule.endMonth && `até ${shortMonth(rule.endMonth)}`,
@@ -637,7 +637,7 @@ function RecurringRow({
     <button
       className="transaction card-row commitment-row"
       onClick={onOpen}
-      aria-label={`${rule.description}, ${amount} por mês, ${said ?? detail}. ${proof ? "Ver o que aconteceu" : rule.detected ? "Ver detalhes" : "Editar"}`}
+      aria-label={`${rule.description}, ${amount} por ${rule.detected?.cadence === "yearly" ? "ano" : "mês"}, ${said ?? detail}. ${proof ? "Ver o que aconteceu" : rule.detected ? "Ver detalhes" : "Editar"}`}
     >
       <EntryBadge entry={rule} />
       <span className="transaction-info">

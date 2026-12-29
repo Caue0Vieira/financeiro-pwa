@@ -1,5 +1,6 @@
-import type { Dashboard, Entry, Recurrence } from "../contracts.ts";
+import type { Dashboard, DetectedSubscription, Entry, Recurrence } from "../contracts.ts";
 import { shiftMonth } from "../date.ts";
+import { sameBill } from "../detected.ts";
 import { invoicesSummary } from "./invoiceAmounts.ts";
 
 /**
@@ -12,6 +13,28 @@ export const bankConnected = (data: Pick<Dashboard, "accounts" | "cards"> & { ba
 export const SUBSCRIPTION_CATEGORY = "Assinaturas";
 export const isSubscription = (category: string) =>
   category.trim().toLocaleLowerCase("pt-BR") === SUBSCRIPTION_CATEGORY.toLocaleLowerCase("pt-BR");
+
+/**
+ * What the subscriptions screen lists as running, the same the bills count: the typed ones and, of
+ * those found at the bank, the ones no typed bill covers (never twice). A yearly plan paid in
+ * installments is listed only there: the bills show its installments.
+ */
+export function listedSubscriptions(
+  found: DetectedSubscription[],
+  rules: Recurrence[],
+  counted: string[] | undefined,
+  month: string,
+) {
+  const running = rules.filter((rule) => !rule.detected && (!rule.endMonth || rule.endMonth >= month));
+  return {
+    typed: running.filter((rule) => rule.kind === "expense" && isSubscription(rule.category)),
+    found: found.filter((item) => (item.status === "suggested" || item.status === "confirmed")
+      && (item.installments || !counted || counted.includes(item.key))
+      && !running.some((rule) => sameBill(rule, {
+        name: item.name, kind: "expense", amount: item.amount, day: Number(item.lastDate.slice(8, 10)), category: SUBSCRIPTION_CATEGORY,
+      }))),
+  };
+}
 
 const isOutflow = (entry: Entry) => entry.kind === "expense" || entry.kind === "refund";
 

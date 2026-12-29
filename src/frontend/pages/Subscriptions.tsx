@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import type { DetectedSubscription, SubscriptionDetector, SubscriptionStatus } from "../../contracts";
+import type { DetectedSubscription, Recurrence, SubscriptionDetector, SubscriptionStatus } from "../../contracts";
+import { currentMonth } from "../../date";
 import { subscriptionTotals } from "../../subscriptions";
+import { listedSubscriptions } from "../commitments";
 import { EntryBadge, Icon, PageHeading } from "../components/common";
 import { DetectedSheet } from "../components/DetectedSheet";
 import { PageSkeleton } from "../components/Skeleton";
-import { dateLabel, money } from "../format";
+import { dateLabel, dateWithYear, money, monthName } from "../format";
 import { EmptyScene } from "../nix/scenes/PageScenes";
 import { useListLoading } from "../nix/stage";
 
@@ -12,18 +14,32 @@ const cadenceLabel = { monthly: "por mês", yearly: "por ano" } as const;
 /** Rows before "Ver todas", to keep the screen short. */
 const shown = 6;
 
-/** Recurring charges the app found in the history: they count by themselves; a tap can take one out. */
+/**
+ * The same subscriptions the bills count: those the app found in the history (they count by
+ * themselves; a tap can take one out or mark it cancelled) and those typed by hand.
+ */
 export default function Subscriptions({
   detector,
+  loadRules,
+  rulesVersion,
+  counted,
+  onEditRule,
   showNotice,
   onChanged,
 }: {
   detector?: SubscriptionDetector;
+  /** Typed rules still running in a month or later. */
+  loadRules: (month: string) => Promise<Recurrence[]>;
+  /** Changes when the panel is read again, after a rule was edited. */
+  rulesVersion: unknown;
+  counted?: string[];
+  onEditRule: (rule: Recurrence) => void;
   showNotice: (message: string, kind?: "success" | "error") => void;
   /** The panel's forecast counts these: read it again after a change. */
   onChanged: () => Promise<void>;
 }) {
   const [items, setItems] = useState<DetectedSubscription[]>();
+  const [rules, setRules] = useState<Recurrence[]>([]);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState<string>();
@@ -35,9 +51,11 @@ export default function Subscriptions({
     if (!detector) return;
     let active = true;
     setFailed(false);
-    detector.list()
-      .then((list) => {
-        if (active) setItems(list);
+    Promise.all([detector.list(), loadRules(currentMonth())])
+      .then(([list, typed]) => {
+        if (!active) return;
+        setRules(typed);
+        setItems(list);
       })
       .catch(() => {
         if (active) setFailed(true);
@@ -45,7 +63,7 @@ export default function Subscriptions({
     return () => {
       active = false;
     };
-  }, [detector, attempt]);
+  }, [detector, loadRules, rulesVersion, attempt]);
 
   async function decide(item: DetectedSubscription, status: SubscriptionStatus | null, outcome: string) {
     if (!detector) return;
@@ -81,16 +99,30 @@ export default function Subscriptions({
   }
   if (!items) return <>{heading}<PageSkeleton label="Procurando cobranças recorrentes…" rows={4} /></>;
 
-  const totals = subscriptionTotals(items);
+  const month = currentMonth();
+  const listed = listedSubscriptions(items, rules, counted, month);
+  const found = subscriptionTotals(items.filter((item) => item.status === "cancelled" || listed.found.includes(item)));
+  // A typed one that only starts later is listed but costs nothing yet.
+  const typedMonthly = listed.typed.reduce((sum, rule) => sum + (rule.startMonth <= month ? Math.abs(rule.amount) : 0), 0);
+  const totals = { ...found, monthly: found.monthly + typedMonthly, yearly: found.yearly + typedMonthly * 12 };
   // Newest and price changes first; the rest by what they cost.
-  const active = items.filter(({ status }) => status === "suggested" || status === "confirmed")
-    .sort((a, b) => Number(b.isNew || b.priceChange > 0) - Number(a.isNew || a.priceChange > 0) || b.yearlyCost - a.yearlyCost);
+  const active = [
+    ...listed.found.map((item) => ({ item, rule: undefined, first: item.isNew || item.priceChange > 0, cost: item.yearlyCost })),
+    ...listed.typed.map((rule) => ({ item: undefined, rule, first: false, cost: Math.abs(rule.amount) * 12 })),
+  ].sort((a, b) => Number(b.first) - Number(a.first) || b.cost - a.cost);
+  const yearlyOnce = listed.found.some((item) => item.cadence === "yearly" && !item.installments);
+  const yearlyPlan = listed.found.some((item) => item.installments);
   const ignored = items.filter(({ status }) => status === "ignored");
   const cancelled = items.filter(({ status }) => status === "cancelled");
-  const chosen = active.find((item) => item.key === open);
+  const chosen = listed.found.find((item) => item.key === open);
+  // A yearly date says its year: "02 de dez" alone reads as one that already passed.
+  const day = (item: DetectedSubscription, date: string) => (item.cadence === "yearly" ? dateWithYear(date) : dateLabel(date));
   const next = (item: DetectedSubscription) => item.installments
-    ? `Plano anual em ${item.installments.count}× · renova por volta de ${dateLabel(item.nextDate)}`
-    : `Próxima por volta de ${dateLabel(item.nextDate)}`;
+    ? `Plano anual em ${item.installments.count}× · renova por volta de ${day(item, item.nextDate)}`
+    : `Próxima por volta de ${day(item, item.nextDate)}`;
+  const typedNext = (rule: Recurrence) => rule.startMonth > month
+    ? `Cadastrada à mão · começa em ${monthName(rule.startMonth)}`
+    : `Cadastrada à mão · todo dia ${rule.day}`;
   const badge = (item: DetectedSubscription) => item.priceChange > 0 ? <span className="badge warning">Subiu {money(item.priceChange)}</span>
     : item.isNew ? <span className="badge">Nova</span>
       : item.priceChange < 0 ? <span className="badge">Caiu {money(-item.priceChange)}</span> : null;
@@ -107,15 +139,19 @@ export default function Subscriptions({
           <span>Por ano</span>
           <strong>{money(totals.yearly)}</strong>
         </div>
-        <small>Canceladas e as que você disse que não são assinatura ficam de fora.</small>
+        <small>
+          Canceladas e as que você disse que não são assinatura ficam de fora.
+          {yearlyOnce && " A anual entra aqui dividida por 12 e, em Contas a pagar, inteira no mês da cobrança."}
+          {yearlyPlan && " O plano anual parcelado aparece em Contas a pagar como parcela."}
+        </small>
       </section>
       <div className="screen-stack">
-        {items.length === 0 && (
+        {items.length === 0 && active.length === 0 && (
           <EmptyScene kind="ass"><p className="empty">Nenhuma cobrança recorrente nos últimos 13 meses. Elas aparecem sozinhas depois que o banco mostra a repetição.</p></EmptyScene>
         )}
         {active.length > 0 && (
           <section className="panel screen-list" aria-label="Assinaturas ativas">
-            {(all ? active : active.slice(0, shown)).map((item) => (
+            {(all ? active : active.slice(0, shown)).map(({ item, rule }) => item ? (
               <button type="button" key={item.key} className="transaction card-row commitment-row" onClick={() => setOpen(item.key)}
                 aria-label={`${item.name}, ${money(item.amount)} ${cadenceLabel[item.cadence]}, ${next(item)}. Ver detalhes`}>
                 <EntryBadge entry={{ description: item.name, category: "Assinaturas", kind: "expense", amount: -item.amount }} />
@@ -124,7 +160,18 @@ export default function Subscriptions({
                   <span>{next(item)}</span>
                   {badge(item) && <span className="subscription-badges">{badge(item)}</span>}
                 </span>
-                <span className="transaction-amount">{money(item.amount)}</span>
+                <span className="transaction-amount">{money(item.amount)}{item.cadence === "yearly" && <small>por ano</small>}</span>
+                <Icon name="chevronRight" size={15} />
+              </button>
+            ) : (
+              <button type="button" key={rule.id} className="transaction card-row commitment-row" onClick={() => onEditRule(rule)}
+                aria-label={`${rule.description}, ${money(Math.abs(rule.amount))} por mês, ${typedNext(rule)}. Editar`}>
+                <EntryBadge entry={rule} />
+                <span className="transaction-info">
+                  <strong>{rule.description}</strong>
+                  <span>{typedNext(rule)}</span>
+                </span>
+                <span className="transaction-amount">{money(Math.abs(rule.amount))}</span>
                 <Icon name="chevronRight" size={15} />
               </button>
             ))}
@@ -177,12 +224,14 @@ export default function Subscriptions({
           title={chosen.name}
           amount={`${money(chosen.amount)} ${cadenceLabel[chosen.cadence]}`}
           note={chosen.installments
-            ? `Plano anual em ${chosen.installments.count}× de ${money(chosen.installments.amount)} no cartão, contratado em ${dateLabel(chosen.lastDate)}.`
+            ? `Plano anual em ${chosen.installments.count}× de ${money(chosen.installments.amount)} no cartão, contratado em ${day(chosen, chosen.lastDate)}.`
             : `${chosen.cadence === "monthly" ? `${money(chosen.yearlyCost)} por ano` : `${money(chosen.monthlyCost)} por mês`}. ${next(chosen)}.`
               + (chosen.priceChange > 0 ? ` Antes era ${money(chosen.previousAmount ?? 0)}.` : "")}
           charges={chosen.installments ? [] : [{ date: chosen.lastDate, amount: chosen.amount }]}
           kind="assinatura"
+          yearly={chosen.cadence === "yearly"}
           busy={busy === chosen.key}
+          onCancel={() => void decide(chosen, "cancelled", "marcada como cancelada. Se cobrar de novo, o aviso aparece aqui")}
           onDismiss={() => void decide(chosen, "ignored", "não é mais contada como assinatura")}
           onClose={() => setOpen(undefined)}
         />

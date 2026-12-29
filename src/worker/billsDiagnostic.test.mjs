@@ -4,12 +4,18 @@ import { billsDiagnostic, chunks } from './billsDiagnostic.ts';
 
 const secret = ['PADARIA DO JOAO', '1234.56', '123456', 'Fulano', 'dono@example.com'];
 
-function fakeDb(written) {
+/** `fails(rows)` makes that insert fail, as the database would. */
+function fakeDb(written, fails = () => false) {
   const query = (table) => {
     const q = {
       select: () => q, eq: () => q, order: () => q,
       limit: async () => ({ data: [{ item_id: 'item', own_app: true }], error: null }),
-      insert: async (rows) => { written.push(...rows); return { error: null }; },
+      insert: async (rows) => {
+        const list = [rows].flat();
+        if (fails(list)) return { error: { message: 'falha' } };
+        written.push(...list);
+        return { error: null };
+      },
       then: (resolve) => resolve({ count: written.length, error: null }),
     };
     return q;
@@ -47,6 +53,25 @@ test('records only counts and filled flags, once, for the owner', async () => {
   assert.match(text, /comprasNaFaturaPeloMelhorDia=2\/2/);
   assert.match(text, /creditCards=nao/);
   assert.equal(await billsDiagnostic(db, 'dono@example.com', async () => pluggy), false, 'runs only once');
+});
+
+test('a failed final write still counts as run: it never takes the cron again', async () => {
+  const written = [];
+  const db = fakeDb(written, (rows) => rows[0].ref !== '000 inicio');
+  assert.equal(await billsDiagnostic(db, 'dono@example.com', async () => pluggy), true);
+  assert.deepEqual(written.map((row) => row.ref), ['000 inicio']);
+  let calls = 0;
+  assert.equal(await billsDiagnostic(db, 'dono@example.com', async () => { calls++; return pluggy; }), false);
+  assert.equal(calls, 0);
+});
+
+test('without the start row it does not run, so the cron follows its normal schedule', async () => {
+  let calls = 0;
+  const written = [];
+  const db = fakeDb(written, () => true);
+  assert.equal(await billsDiagnostic(db, 'dono@example.com', async () => { calls++; return pluggy; }), false);
+  assert.equal(calls, 0);
+  assert.equal(written.length, 0);
 });
 
 test('does nothing without an owner', async () => {

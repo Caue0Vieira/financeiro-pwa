@@ -8,7 +8,8 @@ import type { Pluggy, PluggyBill, PluggyItem } from "./pluggy.ts";
  * Temporary, one-off and read-only: finds out what the owner's banks send about card invoices
  * (/bills, billId on purchases, finance charges). Writes only counts and filled/empty flags to
  * notification_log (kind "diag_faturas"), which no signed-in user can read: no amounts, dates,
- * descriptions or names. Runs once, from the cron; delete those rows to run it again.
+ * descriptions or names. Runs at most once, from the cron (a start row is written before anything
+ * else, so a failure or the subrequest limit never repeats it); delete those rows to run it again.
  */
 const kind = "diag_faturas";
 
@@ -100,7 +101,7 @@ export function chunks(lines: string[]) {
   const rows: string[] = [];
   for (const line of lines) {
     for (let at = 0; at < line.length || at === 0; at += 180) {
-      rows.push(`${String(rows.length).padStart(3, "0")} ${line.slice(at, at + 180)}`);
+      rows.push(`${String(rows.length + 1).padStart(3, "0")} ${line.slice(at, at + 180)}`);
     }
   }
   return rows;
@@ -124,6 +125,13 @@ export async function billsDiagnostic(
   if (!owner) return false;
   const items = await db.from("pluggy_items").select("item_id, own_app").eq("user_id", owner.id).order("created_at").limit(5);
   if (items.error) return false;
+  const row = (ref: string) => ({ user_id: owner.id, kind, ref });
+  // Written first: without it the diagnostic doesn't run and the cron follows its normal schedule.
+  const started = await db.from("notification_log").insert(row("000 inicio"));
+  if (started.error) {
+    console.error("bills diagnostic start", started.error.message);
+    return false;
+  }
   const today = saoPauloDate(new Date().toISOString());
   const lines = [`diagnostico conexoes=${items.data.length}`];
   for (const [index, item] of items.data.entries()) {
@@ -134,7 +142,7 @@ export async function billsDiagnostic(
       lines.push(`banco${index + 1} erro=${problem(failure)}`);
     }
   }
-  const saved = await db.from("notification_log").insert(chunks(lines).map((ref) => ({ user_id: owner.id, kind, ref })));
+  const saved = await db.from("notification_log").insert(chunks(lines).map(row));
   if (saved.error) console.error("bills diagnostic", saved.error.message);
   return true;
 }

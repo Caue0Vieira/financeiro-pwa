@@ -98,4 +98,12 @@ test("a marked charge of an invoice whose bill lists charges is not counted twic
   assert.deepEqual(costsByBank([bill(133510)], [fee], cards), [{ accountId: "a", amount: 3840 }]);
   assert.deepEqual(costsByBank([charged], [{ ...fee, invoiceMonth: "2026-11" }], cards), [{ accountId: "a", amount: 7680 }]);
   assert.deepEqual(costsByBank([charged], [{ ...fee, cardId: undefined, accountId: "a" }], cards), [{ accountId: "a", amount: 7680 }]);
+  // Each side may name a late payment its own way; an annual fee is not one of them.
+  assert.deepEqual(costsByBank([charged], [{ ...fee, bankFee: "late_fee" }], cards), [{ accountId: "a", amount: 3840 }]);
+  const annual = { ...fee, bankFee: "fee", amount: -1500 };
+  assert.deepEqual(costsByBank([charged], [annual], cards), [{ accountId: "a", amount: 5340 }]);
+  for (const kind of ["fee", "other"]) {
+    const listed = { ...charged, financeCharges: [{ kind, amount: 1500 }] };
+    assert.deepEqual(costsByBank([listed], [annual], cards), [{ accountId: "a", amount: 1500 }]);
+  }
 });

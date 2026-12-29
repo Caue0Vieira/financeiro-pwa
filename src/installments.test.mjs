@@ -30,3 +30,8 @@ test('two equal purchases stay two, another amount is another purchase, and one 
   assert.deepEqual(seen([parcel('a', 3, '2026-11')], '2027-02'), []);
   assert.deepEqual(seen([parcel('a', 3, '2027-01', { cardId: undefined })], '2027-02'), []);
 });
+
+test('installments paid ahead share the current invoice: one purchase, nothing counted twice', () => {
+  const ahead = [parcel('z1', 1, '2026-12'), parcel('c', 2, '2027-01'), parcel('b', 3, '2027-01'), parcel('a', 4, '2027-01')];
+  assert.deepEqual(seen(ahead, '2027-02').map(([number]) => number), [5]);
+});

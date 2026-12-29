@@ -27,7 +27,7 @@ export function projectedInstallments(known: readonly Entry[], month: string, to
   // One purchase: same card, text and count, about the same amount, and the same first month.
   const purchases = new Map<string, Purchase[]>();
   const rows = known.filter((entry) => entry.cardId && entry.installmentNumber && (entry.installmentCount ?? 0) > 1)
-    .sort((a, b) => monthOf(a).localeCompare(monthOf(b)) || a.id.localeCompare(b.id));
+    .sort((a, b) => monthOf(a).localeCompare(monthOf(b)) || a.installmentNumber! - b.installmentNumber! || a.id.localeCompare(b.id));
   for (const entry of rows) {
     const number = entry.installmentNumber!;
     const start = monthNumber(monthOf(entry)) - (number - 1);

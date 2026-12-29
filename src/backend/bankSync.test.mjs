@@ -167,3 +167,18 @@ test("depois de terminar, de falhar ou de trocar de conta, começa outra rodada"
   runs[2].resolve("nova");
   assert.equal(await next, "nova");
 });
+
+test("enquanto uma conexão é vinculada, sincronizar espera por ela em vez de importar de novo", async () => {
+  const { runs, flight } = held();
+  let linked;
+  const link = flight.follow(new Promise((resolve) => { linked = resolve; }));
+  assert.equal(flight.running(), true);
+  const asked = flight.start();
+  assert.equal(runs.length, 0);
+  linked({ inserted: 4 });
+  assert.deepEqual([await link, await asked], [{ inserted: 4 }, { inserted: 4 }]);
+  assert.equal(flight.running(), false);
+  // Vincular que falha também libera.
+  await assert.rejects(flight.follow(Promise.reject(new Error("ID inválido"))), /ID inválido/);
+  assert.equal(flight.running(), false);
+});

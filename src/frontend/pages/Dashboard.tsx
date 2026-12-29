@@ -86,7 +86,9 @@ export default function Dashboard({
       </div>
     </header>
   );
-  if (placeholder) return <>{heading}{placeholder}</>;
+  // The empty first slot is the place of the old-data notice: the month selector stays where it is
+  // in the tree while a month loads, so the keyboard focus stays on it.
+  if (placeholder) return <>{null}{heading}{placeholder}</>;
 
   // Nothing came yet: say how the numbers arrive instead of showing zeros.
   const nothingYet = !data.failedParts?.length && !data.accounts.length && !data.cards.length
@@ -95,6 +97,7 @@ export default function Dashboard({
   if (nothingYet) {
     return (
       <>
+        {null}
         {heading}
         <section className="panel evo-empty">
           <Icon name="bank" size={28} />

@@ -1,4 +1,6 @@
+import type { BankFeeKind } from "../contracts.ts";
 import { dateInMonth, dayInSaoPaulo, invoiceMonthOf, shiftMonth } from "../date.ts";
+import type { PluggyBill } from "./pluggy.ts";
 
 /** Pure mapping of Pluggy accounts and transactions to app rows. No I/O, so it is unit tested. */
 
@@ -243,6 +245,79 @@ export function mapTransaction(
     kind: income ? "income" : name === "Investimentos" ? "investment" : "expense",
     category: name,
   };
+}
+
+/** Operations the bank itself classifies as a charge of its own. */
+const feeOperations = new Set(["TARIFA", "PACOTE_TARIFA_SERVICOS", "TARIFA_SERVICOS_AVULSOS", "ENCARGOS_JUROS_CHEQUE_ESPECIAL"]);
+
+/** Interest, IOF, late fee or bank fee: only when the bank says it is a charge; the text only tells which. */
+export function bankFeeOf(tx: Pick<PluggyTransaction, "operationType" | "description">): BankFeeKind | null {
+  if (!feeOperations.has(tx.operationType ?? "")) return null;
+  const text = plain(tx.description);
+  if (/\biof\b/.test(text)) return "iof";
+  if (/\bmulta\b/.test(text)) return "late_fee";
+  if (tx.operationType === "ENCARGOS_JUROS_CHEQUE_ESPECIAL" || /\b(juros|encargos?|rotativo|mora)\b/.test(text)) return "interest";
+  return "fee";
+}
+
+const chargeKinds: Record<string, BankFeeKind> = {
+  LATE_PAYMENT_REMUNERATIVE_INTEREST: "interest",
+  LATE_PAYMENT_INTEREST: "interest",
+  LATE_PAYMENT_FEE: "late_fee",
+  IOF: "iof",
+};
+
+/** OTHER lines may be a balance or a total of lines already listed, not a charge (Pluggy warns about it). */
+function chargeKind(charge: { type?: string; additionalInfo?: string | null }): BankFeeKind | null {
+  const known = chargeKinds[charge.type ?? ""];
+  if (known) return known;
+  const text = plain(charge.additionalInfo ?? "");
+  if (/\b(saldo|divida|total|parcelamento|financiado)\b/.test(text)) return null;
+  return /\b(tarifa|anuidade|taxa|seguro)\b/.test(text) ? "fee" : "other";
+}
+
+const daysAfter = (date: string, days: number) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The bank's bills as they are stored (cents). A bill's payment is usually listed on the next one,
+ * so what was paid is every payment dated after the bill closed and up to the next closing.
+ */
+export function officialBills(bills: readonly PluggyBill[]) {
+  const cents = (value: number | null | undefined) => (typeof value === "number" ? Math.round(value * 100) : null);
+  const dated = bills.map((bill) => {
+    const due = calendarDay(bill.dueDate);
+    const closing = bill.billClosingDate ? calendarDay(bill.billClosingDate) : null;
+    return { bill, due, closing, from: closing ?? daysAfter(due, -10) };
+  }).sort((a, b) => a.due.localeCompare(b.due));
+  const payments = new Map<string, { date: string; cents: number }>();
+  for (const { bill } of dated) {
+    for (const payment of bill.payments ?? []) {
+      if (!payment.paymentDate || !payment.amount) continue;
+      const date = calendarDay(payment.paymentDate);
+      payments.set(payment.id ?? `${date}:${payment.amount}`, { date, cents: Math.abs(cents(payment.amount)!) });
+    }
+  }
+  return dated.map(({ bill, due, closing, from }, index) => {
+    const next = dated[index + 1];
+    const until = next?.from ?? daysAfter(due, 25);
+    const paid = [...payments.values()].filter((payment) => payment.date > from && payment.date <= until);
+    return {
+      id: bill.id,
+      due,
+      closing,
+      total: cents(bill.totalAmount),
+      minimum: cents(bill.minimumPaymentAmount),
+      charges: Array.isArray(bill.financeCharges)
+        ? bill.financeCharges.flatMap((charge) => {
+          const kind = chargeKind(charge);
+          const amount = cents(charge.amount);
+          return kind && amount ? [{ kind, amount }] : [];
+        })
+        : null,
+      // A bank that never lists payments didn't say; neither did it about the newest bill without one.
+      paid: paid.length ? paid.reduce((sum, payment) => sum + payment.cents, 0) : next && payments.size ? 0 : null,
+    };
+  });
 }
 
 /**

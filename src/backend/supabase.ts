@@ -7,7 +7,7 @@ import { spendingWindow, summarizeSpending } from "./spending";
 import { autoRecordDate, chargeDate, chargeInvoiceMonth } from "../recurring";
 import { normalizePreferences } from "../notices";
 import { summaryFrom } from "../summary";
-import { buildInvoices, cardDaysOf, loadInvoices, pendingCardCharges, type DateOverride } from "./invoices";
+import { buildInvoices, cardDaysOf, loadBills, loadInvoices, pendingCardCharges, type DateOverride } from "./invoices";
 import { investmentFromRow, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { endSession } from "../frontend/signOut";
@@ -60,6 +60,8 @@ const entry = (r: any): Entry => ({
   installmentNumber: r.installment_number ?? undefined,
   installmentCount: r.installment_count ?? undefined,
   invoiceMonth: r.invoice_month?.slice(0, 7),
+  ...(r.bill_id && { billId: r.bill_id }),
+  ...(r.bank_fee && { bankFee: r.bank_fee }),
   allocatedAmount:
     r.allocated_amount_cents == null
       ? undefined
@@ -1015,7 +1017,8 @@ export function createSupabaseService(
       const paid = new Map<string, number>(invoices.map((i: any) => [i.card_id, payments
         .filter((p: any) => p.invoice_id === i.id)
         .reduce((total: number, p: any) => total + Number(p.amount_cents), 0)]));
-      const invoiceList = buildInvoices({ month, cards: cards as any[], charges: invoiceEntries, paid, overrides: dateOverrides });
+      const bills = await loadBills(db);
+      const invoiceList = buildInvoices({ month, cards: cards as any[], charges: invoiceEntries, paid, overrides: dateOverrides, bills });
       const received = sum(income.filter((e) => e.status === "confirmed")),
         expectedIncome = sum(income),
         expenseTotal = -sum(expenses),
@@ -1028,7 +1031,8 @@ export function createSupabaseService(
                 ["expense", "refund"].includes(e.kind),
             ),
           ) +
-          invoiceList.reduce((a, i) => a + Math.max(i.total - i.paid, 0), 0),
+          // The bank's own total, once it sends the bill.
+          invoiceList.reduce((a, i) => a + Math.max((i.bill?.total ?? i.total) - i.paid, 0), 0),
         projectedExpenses = -sum(
           entries.filter((e) => ["expense", "refund"].includes(e.kind)),
         );
@@ -1087,6 +1091,7 @@ export function createSupabaseService(
           ...(x.available_limit_cents != null && { availableLimit: Number(x.available_limit_cents) }),
           ...(x.bill_balance_cents != null && { billBalance: Number(x.bill_balance_cents) }),
           connected: (bankBalances.data ?? []).some((row) => row.card_id === x.id),
+          ...(bills && (bankBalances.data ?? []).some((row) => row.card_id === x.id) && { sendsBills: bills.some((bill) => bill.cardId === x.id) }),
           ...(x.limits_synced_at && { limitsUpdatedAt: x.limits_synced_at }),
         })),
         investments: portfolio,

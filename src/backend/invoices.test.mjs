@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createDemoService } from './demo.ts';
-import { buildInvoices, cardDaysOf, loadInvoices, pendingCardCharges } from './invoices.ts';
+import { buildInvoices, cardDaysOf, loadBills, loadInvoices, pendingCardCharges } from './invoices.ts';
 import { currentMonth, shiftMonth } from '../date.ts';
 
 /** Answers each table with fixed rows, whatever the filters, and keeps the filters used. */
@@ -29,6 +29,22 @@ const cards = [
 ];
 const rule = (id, card_id, day_of_month, extra) => ({
   id, card_id, day_of_month, starts_on: '2026-01-01', ends_on: null, kind: 'expense', amount_cents: '-5000', ...extra,
+});
+
+const billRow = (id, card_id, due_on, extra) => ({ id, card_id, month: `${due_on.slice(0, 7)}-01`, due_on, closing_on: null,
+  total_cents: '12345', minimum_cents: null, finance_charges: null, paid_cents: null, ...extra });
+
+test("the bank's official bill goes on its card's month, the latest due one; unread bills are not an empty list", async () => {
+  const db = fakeDb({
+    cards,
+    card_bills: [billRow('early', 'nu', '2027-01-05'), billRow('late', 'nu', '2027-01-20', { minimum_cents: 100, finance_charges: [{ kind: 'iof', amount: 7 }] }),
+      billRow('other-month', 'inter', '2027-02-10')],
+  });
+  const [nu, inter] = await loadInvoices(db, '2027-01');
+  assert.deepEqual(nu.bill, { id: 'late', cardId: 'nu', month: '2027-01', dueDate: '2027-01-20', closingDate: null, total: 12345,
+    minimumPayment: 100, financeCharges: [{ kind: 'iof', amount: 7 }], paid: null });
+  assert.equal(inter.bill, undefined);
+  assert.equal(await loadBills(fakeDb({ card_bills: new Error('relation does not exist') })), null);
 });
 
 test('a month of invoices adds purchases, refunds, recurring charges still to come and payments', async () => {

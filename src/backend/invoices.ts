@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { EntryKind, Invoice } from "../contracts";
+import type { CardBill, EntryKind, Invoice } from "../contracts";
 import { invoiceDates, shiftMonth } from "../date.ts";
 import { chargesInInvoice, type CardDays } from "../recurring.ts";
 import { allRows } from "./investmentData.ts";
@@ -12,6 +12,28 @@ type RecordedRow = { recurring_rule_id: string; occurred_on: string; status: str
 type ChargeRow = { card_id: string; kind: EntryKind; amount_cents: number | string };
 type PaidRow = { card_id: string; invoice_payments: { amount_cents: number | string }[] | null };
 export type DateOverride = { card_id: string; closing_on: string | null; due_on: string | null };
+
+export type BillRow = {
+  id: string; card_id: string; month: string; due_on: string; closing_on: string | null; total_cents: number | string;
+  minimum_cents: number | string | null; finance_charges: CardBill["financeCharges"]; paid_cents: number | string | null;
+};
+export const billColumns = "id, card_id, month, due_on, closing_on, total_cents, minimum_cents, finance_charges, paid_cents";
+export const billFromRow = (row: BillRow): CardBill => ({
+  id: row.id,
+  cardId: row.card_id,
+  month: row.month.slice(0, 7),
+  dueDate: row.due_on,
+  closingDate: row.closing_on,
+  total: Number(row.total_cents),
+  minimumPayment: row.minimum_cents == null ? null : Number(row.minimum_cents),
+  financeCharges: row.finance_charges,
+  paid: row.paid_cents == null ? null : Number(row.paid_cents),
+});
+
+/** The banks' official invoices; null when they can't be read (migration not applied yet). */
+export const loadBills = (db: SupabaseClient): Promise<CardBill[] | null> =>
+  allRows<BillRow>((from, to) => db.from("card_bills").select(billColumns).order("card_id").order("id").range(from, to))
+    .then((rows) => rows.map(billFromRow), () => null);
 
 export const cardDaysOf = (cards: CardRow[]) => new Map<string, CardDays>(
   cards.map((card) => [card.id, { closingDay: card.closing_day ?? null, dueDay: card.due_day ?? null }]),
@@ -27,19 +49,23 @@ export function pendingCardCharges<R extends RuleRow>(rules: R[], recorded: Set<
 }
 
 /** One invoice per card; an archived card only shows up while something was charged or paid. */
-export function buildInvoices({ month, cards, charges, paid, overrides }: {
+export function buildInvoices({ month, cards, charges, paid, overrides, bills }: {
   month: string;
   cards: CardRow[];
   charges: { cardId?: string; kind: EntryKind; amount: number }[];
   /** Cents paid by card id. */
   paid: Map<string, number>;
   overrides: DateOverride[];
+  bills?: CardBill[] | null;
 }): Invoice[] {
   return cards.flatMap((card) => {
     const own = charges.filter((charge) => charge.cardId === card.id && ["expense", "refund"].includes(charge.kind));
     const settled = paid.get(card.id) ?? 0;
     if (card.archived === true && own.length === 0 && settled === 0) return [];
     const override = overrides.find((dates) => dates.card_id === card.id);
+    // Two bills in one month: the latest due.
+    const bill = bills?.filter((item) => item.cardId === card.id && item.month === month.slice(0, 7))
+      .sort((a, b) => b.dueDate.localeCompare(a.dueDate))[0];
     return [{
       cardId: card.id,
       month,
@@ -49,6 +75,7 @@ export function buildInvoices({ month, cards, charges, paid, overrides }: {
       }),
       total: -own.reduce((sum, charge) => sum + charge.amount, 0),
       paid: settled,
+      ...(bill && { bill }),
     }];
   });
 }
@@ -59,7 +86,7 @@ export async function loadInvoices(db: SupabaseClient, month: string): Promise<I
   const next = firstDay(shiftMonth(month.slice(0, 7), 1));
   // A card charge can be billed up to two months after its date.
   const earliest = firstDay(shiftMonth(month.slice(0, 7), -2));
-  const [cards, charges, rules, recordedRows, paid, dates] = await Promise.all([
+  const [cards, charges, rules, recordedRows, paid, dates, bills] = await Promise.all([
     allRows<CardRow>((from, to) => db.from("cards").select("id, closing_day, due_day, archived").order("id").range(from, to)),
     allRows<ChargeRow>((from, to) => db.from("transactions").select("card_id, kind, amount_cents")
       .not("card_id", "is", null).neq("status", "review")
@@ -74,6 +101,7 @@ export async function loadInvoices(db: SupabaseClient, month: string): Promise<I
     allRows<PaidRow>((from, to) => db.from("invoices").select("card_id, invoice_payments(amount_cents)")
       .eq("month", start).order("id").range(from, to)),
     db.from("card_invoice_dates").select("card_id, closing_on, due_on").eq("month", start),
+    loadBills(db),
   ]);
   // Like the dashboard, a charge of this month still under review does not count as recorded.
   const recorded = new Set(recordedRows
@@ -89,5 +117,6 @@ export async function loadInvoices(db: SupabaseClient, month: string): Promise<I
     ],
     paid: new Map(paid.map((row) => [row.card_id, (row.invoice_payments ?? []).reduce((sum, item) => sum + Number(item.amount_cents), 0)])),
     overrides: dates.error ? [] : dates.data as DateOverride[],
+    bills,
   });
 }

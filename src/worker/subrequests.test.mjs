@@ -196,6 +196,7 @@ for (const [banks, cards, perAccount] of [[1, 3, 1200], [2, 2, 2500]]) {
     env.within('sincronizar de novo', again);
     assert.equal(await env.count('select count(*) as n from public.transactions'), env.pluggy.total);
     assert.equal(await env.count('select count(*) as n from public.cards where bills_read_at is not null'), cards);
+    assert.ok(await env.count('select count(*) as n from public.card_bills') >= 5 * cards);
   });
 }
 

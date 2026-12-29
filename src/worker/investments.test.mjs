@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { appliedFrom, assetClassOf, mapInvestment, mapMovement, movementKindOf, syncInvestments, yieldTerms } from './investments.ts';
 import { marketRefreshDue, refreshMarketData, refreshMarketRates, refreshTreasuryPrices } from './marketData.ts';
+import { saoPauloDate } from './mapping.ts';
 import { PluggyError } from './pluggy.ts';
 
 /**
@@ -83,6 +84,7 @@ const fund = { ...nulls, id: 'inv-fund', name: 'Fundo Multimercado', code: '12.3
 const sold = { ...nulls, id: 'inv-sold', name: 'CDB Resgatado', type: 'FIXED_INCOME', subtype: 'CDB', balance: 0, amount: 0, status: 'TOTAL_WITHDRAWAL' };
 
 const buy = (id, date, amount) => ({ id, date, type: 'BUY', amount, netAmount: amount, movementType: 'DEBIT' });
+const sell = (id, date, amount) => ({ id, date, type: 'SELL', amount, netAmount: amount });
 const transactionsOf = {
   'inv-cdb': [buy('tx-1', '2026-06-01', 6_000), buy('tx-2', '2026-08-10', 4_000), { id: 'tx-tax', date: '2026-08-10', type: 'TAX', amount: 3 },
     { id: 'tx-int', date: '2026-09-30', type: 'INTEREST', amount: 120.5 }],
@@ -197,11 +199,67 @@ test('an investment that left Pluggy is taken out of the portfolio, but an empty
   await syncInvestments(db, pluggyFake({ investments: [cdb, stock] }), user, item);
   await syncInvestments(db, pluggyFake({ investments: [] }), user, item);
   assert.deepEqual(db.tables().investments.map((row) => row.closed), [false, false]);
-  await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, item);
+  await syncInvestments(db, pluggyFake({ investments: [cdb], transactions: { 'inv-petr4': [sell('tx-out', '2026-12-18', 3_480)] } }), user, item);
   const byId = Object.fromEntries(db.tables().investments.map((row) => [row.external_id, row]));
   assert.equal(byId['inv-petr4'].closed, true);
   assert.equal(byId['inv-petr4'].value_cents, 0);
   assert.equal(byId['inv-cdb'].closed, false);
+});
+
+const withdrawn = (investment) => ({ ...investment, status: 'TOTAL_WITHDRAWAL', balance: 0, amount: 0, quantity: 0, date: '2026-12-28' });
+const today = saoPauloDate(new Date().toISOString());
+const state = (db) => Object.fromEntries(db.tables().investments.map((row) => [row.external_id,
+  [row.closed, row.value_cents, row.as_of, row.bank_silent_since ?? null]]));
+
+test('withdrawn with no redemption to explain it: the last value stays, marked, until the bank informs again', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: [cdb, stock] }), user, item);
+  const silent = pluggyFake({ investments: [withdrawn(cdb), { ...stock, balance: 0, amount: 0 }] });
+  await syncInvestments(db, silent, user, item);
+  await syncInvestments(db, silent, user, item);
+  assert.deepEqual(state(db), {
+    'inv-cdb': [false, 1_045_033, '2026-12-18', today],
+    'inv-petr4': [false, 350_000, '2026-12-18', today],
+  });
+  assert.equal(db.tables().investments[0].gross_cents, 1_050_010);
+  await syncInvestments(db, pluggyFake({ investments: [cdb, stock] }), user, item);
+  assert.deepEqual(state(db)['inv-cdb'], [false, 1_045_033, '2026-12-18', null]);
+});
+
+test('a redemption the bank reports still closes it, read now or saved earlier', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: [cdb, lci] }), user, item);
+  await syncInvestments(db, pluggyFake({ investments: [withdrawn(cdb), lci], transactions: { 'inv-cdb': [sell('tx-r', '2026-12-28', 10_300)] } }), user, item);
+  assert.deepEqual(state(db)['inv-cdb'].slice(0, 2), [true, 0]);
+  // Saved by an earlier sync; this one reads no movements at all.
+  db.tables().investment_movements.push({ user_id: user, investment_id: db.tables().investments[1].id, external_id: 'tx-l', occurred_on: '2026-12-17', kind: 'withdrawal', amount_cents: 520_000 });
+  await syncInvestments(db, pluggyFake({ investments: [cdb, withdrawn(lci)] }), user, item, { maxMovementReads: 0 });
+  assert.deepEqual(state(db)['inv-lci'].slice(0, 2), [true, 0]);
+});
+
+test('an old or small withdrawal does not explain it, and a balance above zero is never zeroed', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: [cdb, stock, lci] }), user, item);
+  await syncInvestments(db, pluggyFake({
+    investments: [withdrawn(cdb), withdrawn(stock), { ...withdrawn(lci), balance: 5_250 }],
+    transactions: {
+      'inv-cdb': [sell('tx-old', '2026-06-29', 11_000)],
+      'inv-petr4': [sell('tx-part', '2026-12-28', 500)],
+      'inv-lci': [sell('tx-all', '2026-12-28', 5_200)],
+    },
+  }), user, item);
+  assert.deepEqual(Object.values(state(db)).map(([closed, value]) => [closed, value]), [[false, 1_045_033], [false, 350_000], [false, 520_000]]);
+});
+
+test('many positions vanishing at once stay, marked', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: [cdb, stock, lci, treasury, reit, fund] }), user, item);
+  const before = state(db);
+  await syncInvestments(db, pluggyFake({ investments: [cdb], transactions: {} }), user, item);
+  const after = state(db);
+  for (const id of ['inv-petr4', 'inv-lci', 'inv-tesouro', 'inv-fii', 'inv-fund']) {
+    assert.deepEqual(after[id], [...before[id].slice(0, 3), today], id);
+  }
 });
 
 test('a connection that is updating or failing never closes positions: its list may be partial', async () => {
@@ -212,7 +270,8 @@ test('a connection that is updating or failing never closes positions: its list 
     assert.deepEqual(db.tables().investments.map((row) => [row.external_id, row.closed, row.value_cents > 0]), [['inv-cdb', false, true], ['inv-petr4', false, true]], JSON.stringify(unhealthy));
   }
   await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, { ...item, executionStatus: 'SUCCESS' });
-  assert.equal(db.tables().investments.find((row) => row.external_id === 'inv-petr4').closed, true, 'a healthy sync closes it');
+  const petr4 = db.tables().investments.find((row) => row.external_id === 'inv-petr4');
+  assert.deepEqual([petr4.closed, petr4.value_cents, petr4.bank_silent_since], [false, 350_000, saoPauloDate(new Date().toISOString())], 'a healthy sync marks it');
 });
 
 test('a repeated id and a record outside the table checks do not take the whole batch down', async () => {

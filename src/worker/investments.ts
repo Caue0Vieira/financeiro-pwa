@@ -1,6 +1,7 @@
 import { DatabaseError, errorDetail } from "./connections.ts";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { saoPauloDate } from "./mapping.ts";
+import { addDays } from "../date.ts";
 import { PluggyError, type Pluggy, type PluggyItem } from "./pluggy.ts";
 
 /**
@@ -122,6 +123,16 @@ export function appliedFrom(movements: readonly MappedMovement[]) {
   return applied > 0 ? Math.max(0, applied - withdrawn) : null;
 }
 
+/**
+ * Whether the withdrawals around the last balance account for it: from a few days before its date
+ * (settlement), at least 80% of the value (taxes and fees come off what is paid out).
+ */
+export function redeemed(last: { value_cents: number; as_of: string }, movements: readonly MappedMovement[]) {
+  const from = addDays(last.as_of, -5);
+  const paid = movements.reduce((sum, { kind, occurred_on, amount_cents }) => (kind === "withdrawal" && occurred_on >= from ? sum + amount_cents : sum), 0);
+  return paid >= Number(last.value_cents) * 0.8;
+}
+
 /** The `investments` row for a Pluggy investment; null when it has no usable balance. */
 export function mapInvestment(
   investment: PluggyInvestment,
@@ -165,7 +176,12 @@ export function mapInvestment(
   };
 }
 
-type Existing = { id: string; external_id: string; contributed_cents: number; movements_synced_at: string | null; closed: boolean };
+type Existing = {
+  id: string; external_id: string; contributed_cents: number; movements_synced_at: string | null; closed: boolean;
+  value_cents: number; gross_cents: number | null; as_of: string; quantity: number | null; bank_silent_since: string | null;
+};
+/** A position with money in it: only a redemption the bank also reports takes it to zero. */
+const holds = (row: Existing | undefined): row is Existing => Boolean(row && !row.closed && Number(row.value_cents) > 0);
 
 /**
  * Imports the connection's investments (position, terms and movements) into `investments` and
@@ -224,50 +240,98 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   }
 
   const existing = await db.from("investments")
-    .select("id, external_id, contributed_cents, movements_synced_at, closed").eq("user_id", userId).eq("pluggy_item_id", item.id);
+    .select("id, external_id, contributed_cents, movements_synced_at, closed, value_cents, gross_cents, as_of, quantity, bank_silent_since")
+    .eq("user_id", userId).eq("pluggy_item_id", item.id);
   fail(existing.error);
   const known = new Map(((existing.data ?? []) as Existing[]).map((row) => [row.external_id, row]));
 
-  // Movements: new investments first, then the ones read longest ago.
-  const open = list.filter((investment) => investment.status !== "TOTAL_WITHDRAWAL" || !known.get(investment.id)?.movements_synced_at);
-  const queue = open
-    .sort((a, b) => (known.get(a.id)?.movements_synced_at ?? "").localeCompare(known.get(b.id)?.movements_synced_at ?? ""))
+  // Gone from the list (sold, or moved). An empty answer never gets here, and neither does a
+  // connection that is updating or failing: its list may be partial, and the next healthy sync decides.
+  const healthy = item.status === "UPDATED" && (!item.executionStatus || item.executionStatus === "SUCCESS");
+  const gone = [...known.values()].filter((row) => !row.closed && (
+    (healthy && !list.some((investment) => investment.id === row.external_id))
+    // Reported as withdrawn with no balance at all: there is no row to save, so it is decided like the gone ones.
+    || list.some((investment) => investment.id === row.external_id && investment.status === "TOTAL_WITHDRAWAL"
+      && (investment.balance ?? investment.amount ?? null) === null)));
+  /** Had money and the bank now says nothing or zero: it needs its movements to know why. */
+  const emptied = new Set([
+    ...gone.filter(holds).map((row) => row.external_id),
+    ...list.filter((investment) => holds(known.get(investment.id))
+      && (investment.status === "TOTAL_WITHDRAWAL" || (investment.balance ?? investment.amount) === 0)).map((investment) => investment.id),
+  ]);
+
+  // Movements: what was just emptied first, then new investments, then the ones read longest ago.
+  const urgent = (id: string) => Number(emptied.has(id) && !known.get(id)?.bank_silent_since);
+  const queue = [...new Set([
+    ...list.filter((investment) => investment.status !== "TOTAL_WITHDRAWAL" || !known.get(investment.id)?.movements_synced_at)
+      .map((investment) => investment.id),
+    ...emptied,
+  ])]
+    .sort((a, b) => urgent(b) - urgent(a) || (known.get(a)?.movements_synced_at ?? "").localeCompare(known.get(b)?.movements_synced_at ?? ""))
     .slice(0, maxReads);
   const movements = new Map<string, MappedMovement[]>();
   const read: string[] = [];
-  await Promise.all(queue.map(async (investment) => {
+  await Promise.all(queue.map(async (id) => {
     try {
-      const transactions = await pluggy.investmentTransactions(investment.id);
-      movements.set(investment.id, transactions.map(mapMovement).filter((movement) => movement !== null));
-      read.push(investment.id);
+      const transactions = await pluggy.investmentTransactions(id);
+      movements.set(id, transactions.map(mapMovement).filter((movement) => movement !== null));
+      read.push(id);
     } catch (failure) {
       if (failure instanceof PluggyError && failure.status >= 400 && failure.status < 500 && failure.status !== 401 && failure.status !== 429) {
-        movements.set(investment.id, []);
-        read.push(investment.id);
-      } else console.error("pluggy investment transactions", investment.id, failure);
+        movements.set(id, []);
+        read.push(id);
+      } else console.error("pluggy investment transactions", id, failure);
     }
   }));
+  // Withdrawals saved by earlier syncs count too: the bank may stop sending them along with the balance.
+  const saved = new Map<string, MappedMovement[]>();
+  if (emptied.size) {
+    const rows = await db.from("investment_movements").select("investment_id, external_id, occurred_on, kind, amount_cents")
+      .eq("user_id", userId).eq("kind", "withdrawal").in("investment_id", [...emptied].map((id) => known.get(id)!.id));
+    fail(rows.error);
+    for (const row of (rows.data ?? []) as (MappedMovement & { investment_id: string })[]) {
+      saved.set(row.investment_id, [...(saved.get(row.investment_id) ?? []), { ...row, amount_cents: Number(row.amount_cents) }]);
+    }
+  }
+  const isRedeemed = (row: Existing) => redeemed(row, [...new Map(
+    [...(saved.get(row.id) ?? []), ...(movements.get(row.external_id) ?? [])].map((movement) => [movement.external_id, movement]),
+  ).values()]);
 
   const rows = list.map((investment) => mapInvestment(investment, {
     userId, itemId: item.id, bankName: item.connector.name, today,
     contributedCents: appliedFrom(movements.get(investment.id) ?? []) ?? (known.has(investment.id) ? Number(known.get(investment.id)!.contributed_cents) : null),
-  })).filter((row) => row !== null);
+  })).filter((row) => row !== null).map((row) => {
+    const before = known.get(row.external_id);
+    if (!holds(before) || row.value_cents > 0) return { ...row, bank_silent_since: null };
+    const sent = list.find((investment) => investment.id === row.external_id)!;
+    if (!((sent.balance ?? sent.amount ?? 0) > 0) && isRedeemed(before)) return { ...row, bank_silent_since: null };
+    // No redemption to explain it: the last value stays, marked with the day the bank stopped informing.
+    return {
+      ...row, value_cents: before.value_cents, gross_cents: before.gross_cents, as_of: before.as_of, quantity: before.quantity,
+      closed: false, bank_silent_since: before.bank_silent_since ?? today,
+    };
+  });
 
-  const ids = new Map<string, string>();
+  const ids = new Map([...known].map(([externalId, row]) => [externalId, row.id]));
   for (let i = 0; i < rows.length; i += 200) {
-    const saved = await db.from("investments").upsert(rows.slice(i, i + 200), { onConflict: "user_id,external_id" }).select("id, external_id");
-    fail(saved.error);
-    for (const { id, external_id } of (saved.data ?? []) as { id: string; external_id: string }[]) ids.set(external_id, id);
+    const upserted = await db.from("investments").upsert(rows.slice(i, i + 200), { onConflict: "user_id,external_id" }).select("id, external_id");
+    fail(upserted.error);
+    for (const { id, external_id } of (upserted.data ?? []) as { id: string; external_id: string }[]) ids.set(external_id, id);
   }
 
-  // Gone from Pluggy (sold, or moved): leaves the portfolio, the history stays. An empty answer never gets here,
-  // and neither does a connection that is updating or failing: its list may be partial, and the next healthy sync decides.
-  const healthy = item.status === "UPDATED" && (!item.executionStatus || item.executionStatus === "SUCCESS");
-  const gone = healthy ? [...known.values()].filter((row) => !row.closed && !list.some((investment) => investment.id === row.external_id)) : [];
-  if (gone.length) {
-    const closed = await db.from("investments").update({ closed: true, value_cents: 0, gross_cents: 0, as_of: today, synced_at: new Date().toISOString() })
-      .eq("user_id", userId).in("id", gone.map((row) => row.id));
+  // Leaves the portfolio (the history stays) when it held nothing or the redemption shows it; otherwise it is only marked.
+  const leaving = gone.filter((row) => !holds(row) || isRedeemed(row));
+  if (leaving.length) {
+    const closed = await db.from("investments")
+      .update({ closed: true, value_cents: 0, gross_cents: 0, as_of: today, bank_silent_since: null, synced_at: new Date().toISOString() })
+      .eq("user_id", userId).in("id", leaving.map((row) => row.id));
     fail(closed.error);
+  }
+  const silent = gone.filter((row) => !leaving.includes(row) && !row.bank_silent_since);
+  if (silent.length) {
+    const marked = await db.from("investments").update({ bank_silent_since: today })
+      .eq("user_id", userId).in("id", silent.map((row) => row.id));
+    fail(marked.error);
   }
 
   const movementRows = [...new Map([...movements].flatMap(([externalId, mapped]) => {

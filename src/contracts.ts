@@ -52,6 +52,8 @@ export interface Card {
 }
 export interface Investment {
   id: string;
+  /** Day the bank stopped informing it without showing a redemption; `value` is the last one it sent. */
+  bankSilentSince?: string | null;
   institution: string;
   name: string;
   contributed: number;

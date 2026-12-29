@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createDemoService } from './demo.ts';
-import { buildInvoices, cardDaysOf, loadBills, loadInvoices, loadProjected, pendingCardCharges } from './invoices.ts';
+import { buildInvoices, cardDaysOf, invoicesToPay, loadBills, loadInvoices, loadProjected, pendingCardCharges, readBills } from './invoices.ts';
 import { currentMonth, shiftMonth } from '../date.ts';
 
 /** Answers each table with fixed rows, whatever the filters, and keeps the filters used. */
@@ -44,7 +44,29 @@ test("the bank's official bill goes on its card's month, the latest due one; unr
   assert.deepEqual(nu.bill, { id: 'late', cardId: 'nu', month: '2027-01', dueDate: '2027-01-20', closingDate: null, total: 12345,
     minimumPayment: 100, financeCharges: [{ kind: 'iof', amount: 7 }], paid: null });
   assert.equal(inter.bill, undefined);
-  assert.equal(await loadBills(fakeDb({ card_bills: new Error('relation does not exist') })), null);
+  const refused = (code) => Object.assign(new Error('recusado'), { code });
+  for (const code of ['42P01', 'PGRST205']) assert.equal(await loadBills(fakeDb({ card_bills: refused(code) })), null);
+});
+
+test('bills that fail to be read are a part that did not come, not a month without bills', async () => {
+  const refused = (code) => Object.assign(new Error('recusado'), { code });
+  await assert.rejects(loadBills(fakeDb({ card_bills: refused('57014') })));
+  await assert.rejects(loadInvoices(fakeDb({ cards, card_bills: new Error('fetch failed') }), '2027-01'));
+  assert.deepEqual(await readBills(fakeDb({ card_bills: refused('42501') })), { bills: null, failed: ['invoices', 'bills'] });
+  assert.deepEqual(await readBills(fakeDb({ card_bills: refused('42P01') })), { bills: null, failed: [] });
+});
+
+test('to pay counts the greater of what the app linked and what the bank says was paid, never both', () => {
+  const invoice = (paid, bill) => ({ cardId: 'c', month: '2027-01', total: 90000, paid, ...(bill && { bill }) });
+  const toPay = (paid, total, bank) => invoicesToPay([invoice(paid, { total, paid: bank })]);
+  // O total oficial difere do calculado (o pagamento nem foi sugerido) e o banco diz que foi pago.
+  assert.equal(toPay(0, 100000, 100000), 0);
+  // Paga em duas vezes, nenhuma ligada no app.
+  assert.equal(toPay(0, 90000, 90000), 0);
+  assert.equal(toPay(45000, 90000, 90000), 0);
+  assert.equal(toPay(45000, 100000, 90000), 10000, 'o maior, não a soma');
+  assert.equal(toPay(90000, 90000, null), 0);
+  assert.equal(invoicesToPay([invoice(0), invoice(100000)]), 90000);
 });
 
 test('installments not sent yet stand beside the invoice, outside its total; past months read none', async () => {

@@ -11,6 +11,9 @@ import { summaryFrom } from "../summary";
 import { buildInvoices, cardDaysOf, invoicesToPay, loadBills, loadInvoices, loadProjected, pendingCardCharges, readBills, withBankGap, type DateOverride } from "./invoices";
 import { investmentFromRow, keptRatesSince, loadHistory, loadMarketData, loadMovements, loadPerformance, noMarketData, ratesNeededSince, redeemedRecently, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
+import { detectedInMonth, detectSeries } from "../detected";
+import { monthBudget } from "../budget";
+import { loadPastEntries } from "./history";
 import { endSession } from "../frontend/signOut";
 import { deviceStore } from "./lastPanel";
 import { errorColumns, itemColumns, matchColumns, notMigrated, panelExtras, type BankNumbers, type ErrorRow, type LinkRow, type PanelDashboard, type PanelService } from "./panel";
@@ -966,9 +969,12 @@ export function createSupabaseService(
       // Asked for together with the panel instead of after it: the movements of the imported
       // investments and, when this device already knows since when, the rates.
       const lotsAhead = loadMovements(db);
+      const today = todayInSaoPaulo();
+      // A year of entries for the detected bills and the reference budget; without it, neither shows.
+      const pastAhead = loadPastEntries(db, addDays(today, -lookbackDays), today).catch(() => null);
       const keptSince = keptRatesSince();
       const ratesAhead = keptSince ? loadMarketData(db, keptSince) : undefined;
-      const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances, worth, bankMatches, bankItems, bankFailures] = await Promise.all([
+      const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances, worth, bankMatches, bankItems, bankFailures, decisions, lastBudget] = await Promise.all([
         db.rpc("monthly_dashboard", { p_month: first(month) }),
         db.rpc("nitido_planning", { p_month: first(month) }),
         db.from("card_invoice_dates").select("card_id, closing_on, due_on").eq("month", first(month)),
@@ -983,6 +989,9 @@ export function createSupabaseService(
           .order("created_at", { ascending: false }).limit(200),
         db.from("pluggy_items").select(itemColumns),
         recentFailures(),
+        db.from("subscription_decisions").select("merchant_key, status"),
+        db.from("monthly_budgets").select("month, amount_cents").lt("month", first(month)).gt("amount_cents", 0)
+          .order("month", { ascending: false }).limit(1),
       ]);
       fail(error);
       fail(planning.error);
@@ -1044,7 +1053,6 @@ export function createSupabaseService(
       });
       // Rules marked "lançar sozinho" whose day has come are recorded now as confirmed. A charge
       // recorded meanwhile (another device) hits the unique index per rule and month: skip it.
-      const today = todayInSaoPaulo();
       const autoRows = await Promise.all(rules.map(async (r: any) => {
         const date = autoRecordDate(
           { startMonth: r.starts_on, endMonth: r.ends_on ?? undefined, day: r.day_of_month, autoRecord: r.auto_record, cardId: r.card_id ?? undefined },
@@ -1070,6 +1078,17 @@ export function createSupabaseService(
         const date = chargeDate(rule, period);
         if (date && !recorded.has(`${r.id}:${period}`)) entries.push(ruleCharge(r, date));
       }
+      // What the history shows as fixed bills and subscriptions, without anyone typing them.
+      const past = await pastAhead;
+      const decided = new Map((decisions.data ?? []).map((row) => [row.merchant_key as string, row.status]));
+      const typedRules: Recurrence[] = rules.map(recurrence);
+      // Without the decisions, what the user dismissed would come back: then nothing is detected.
+      const detectedFailed = !past || Boolean(decisions.error);
+      const detected = detectedFailed ? null : detectedInMonth({
+        series: detectSeries(past, decided, today, typedRules), decisions: decided, rules: typedRules,
+        monthEntries: entries, month: period, today, cards: cardDays,
+      });
+      if (detected) entries.push(...detected.planned);
       const sum = (items: Entry[]) => items.reduce((a, e) => a + e.amount, 0);
       const confirmed = entries.filter((e) => e.status === "confirmed");
       const income = entries.filter((e) => e.kind === "income");
@@ -1162,7 +1181,7 @@ export function createSupabaseService(
         errors: { data: (bankFailures.data ?? []) as ErrorRow[], error: bankFailures.error },
       });
       // Both the bills and the bank reads can leave parts out: one list, or one would erase the other.
-      const failedParts = [...billsFailed, ...gapFailed, ...extras.failed];
+      const failedParts = [...billsFailed, ...gapFailed, ...extras.failed, ...(detectedFailed ? ["detected" as const] : [])];
       return {
         matches: extras.matches,
         banks: extras.banks.map((bank) => ({ ...bank, lastEntryOn: lastEntries.get(bank.itemId) ?? null })),
@@ -1176,7 +1195,10 @@ export function createSupabaseService(
         goal: Number(
           goals.find((g) => g.month === first(month))?.amount_cents ?? 0,
         ),
-        budget: Number(budget),
+        ...monthBudget({
+          month: period, own: Number(budget), history: past ?? [], today,
+          lastSet: lastBudget.data?.[0] && { month: lastBudget.data[0].month, amount: Number(lastBudget.data[0].amount_cents) },
+        }),
         targets: targets.map(({ amount, saved, ...target }) => ({ ...target, amount: Number(amount), saved: Number(saved) })),
         valuations: valuations.map(({ date, value }) => ({ date, value: Number(value) })),
         saved: -sum(confirmed.filter((e) => e.kind === "saving")),
@@ -1224,7 +1246,8 @@ export function createSupabaseService(
         })),
         investments: portfolio,
         redeemedInvestments: redeemedRecently(investments, today),
-        recurrences: rules.map(recurrence),
+        recurrences: [...typedRules, ...(detected?.recurrences ?? [])],
+        dismissedBills: detected?.dismissed ?? [],
         invoices: invoiceList,
         ...(failedParts.length && { failedParts }),
         projectedInstallments: projected,

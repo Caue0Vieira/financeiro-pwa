@@ -357,3 +357,16 @@ test('duas contas e sete cartões com posições zeradas: os investimentos não 
   }
   await env.close();
 });
+
+for (const accounts of [5, 6]) {
+  test(`conexão com ${accounts} contas e 6 cartões: o Sincronizar continua trazendo os investimentos, dentro de 50 chamadas`, async (t) => {
+    const env = await environment({ banks: accounts, cards: 6, perAccount: 100 });
+    t.after(env.close);
+    await drain(env, await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } }));
+    await env.supabase.db.query("update public.pluggy_items set investments_status = null");
+    const again = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+    env.within('sincronizar de novo', again);
+    t.diagnostic(`${accounts}+6: ${again.calls} chamadas`);
+    assert.equal(await env.count("select count(*) as n from public.pluggy_items where investments_status = 'synced'"), 1);
+  });
+}

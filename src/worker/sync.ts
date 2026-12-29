@@ -527,8 +527,10 @@ export async function syncItem(
     report?.("status", updated.error);
     warnings.push(`Lançamentos importados, mas falhou ao gravar o status da conexão: ${errorDetail(updated.error)}`);
   }
-  // Listing, saving and marking take up to 10 requests; each movement read is one more.
-  const reads = budget ? Math.min(options.maxMovementReads ?? 6, budget.left - 11) : options.maxMovementReads;
+  // Listing, saving and marking take up to 11 requests; each movement read is one more. With just 10
+  // left they still go, without movements: only a first import with a movement of unknown value needs the
+  // eleventh, and leaving them for later could repeat on every sync of a big connection.
+  const reads = budget ? Math.min(options.maxMovementReads ?? 6, Math.max(budget.left - 11, Math.min(budget.left - 10, 0))) : options.maxMovementReads;
   const investments = reads !== undefined && reads < 0
     ? { status: "later" as const, imported: 0 }
     : await syncInvestments(db, pluggy, userId, item, { maxMovementReads: reads });

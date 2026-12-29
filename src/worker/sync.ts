@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { bankFeeOf, bankNameFor, dayOf, invoiceMonthFor, mapTransaction, officialBills, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount, type PluggyTransaction } from "./mapping.ts";
+import { bankNameFor, calendarDay, dayOf, invoiceMonthFor, mapTransaction, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount, type PluggyTransaction } from "./mapping.ts";
 import { inferCategory } from "../frontend/merchants.ts";
 import { descriptionKey, loadRules } from "./categorize.ts";
 import type { Pluggy, PluggyBill, PluggyItem } from "./pluggy.ts";
@@ -9,7 +9,7 @@ import { DatabaseError, errorDetail } from "./connections.ts";
 import type { SubrequestBudget } from "./notifications.ts";
 
 type Link = { pluggy_account_id: string; account_id: string | null; card_id: string | null; synced_at?: string | null };
-type CardDays = { id: string; closing_day: number | null; due_day: number | null; bills_read_at?: string | null; last_bill_due_on?: string | null };
+type CardDays = { id: string; closing_day: number | null; due_day: number | null; bills_read_at?: string | null };
 
 const fail = (error: { message: string } | null) => {
   if (error) throw new DatabaseError(error.message);
@@ -144,29 +144,13 @@ const automaticCategories = new Set(["Sem categoria", "Transferências", "Invest
 const historyDays = 365;
 const cents = (value: number | null | undefined) => (typeof value === "number" ? Math.round(value * 100) : null);
 
-/** Official invoices with the purchases the bank put in each one, as set_card_cycle and save_card_bills read them. */
-const billList = (bills: PluggyBill[], transactions: PluggyTransaction[]) => officialBills(bills).map((bill) => ({
-  ...bill,
+/** Official invoices with the purchases the bank put in each one, as set_card_cycle reads them. */
+const billList = (bills: PluggyBill[], transactions: PluggyTransaction[]) => bills.map((bill) => ({
+  id: bill.id,
+  due: calendarDay(bill.dueDate),
+  closing: bill.billClosingDate ? calendarDay(bill.billClosingDate) : null,
   purchases: transactions.filter((tx) => tx.creditCardMetadata?.billId === bill.id).map((tx) => tx.id),
 }));
-
-/**
- * How far back a card's purchases are read to put them in their bills: a year the first time, and
- * from the start of the cycle when the bank publishes a bill that wasn't there before (the bank only
- * names a purchase's bill once it exists). Returns null when the usual window is enough.
- */
-function billsFrom(bills: PluggyBill[], card: CardDays | undefined, dateFrom: string) {
-  if (!bills.length) return null;
-  const yearAgo = daysAgo(historyDays);
-  let from = yearAgo;
-  if (card?.bills_read_at && card.last_bill_due_on) {
-    const starts = officialBills(bills).filter((bill) => bill.due > card.last_bill_due_on!)
-      .map((bill) => Date.parse(bill.closing ?? bill.due) - (bill.closing ? 40 : 50) * 86_400_000);
-    if (!starts.length) return null;
-    from = new Date(Math.max(Math.min(...starts), Date.parse(yearAgo))).toISOString().slice(0, 10);
-  }
-  return from < dateFrom ? from : null;
-}
 
 /** Which parts of the connection the bank did not refresh in its last update. */
 const staleProducts = (item: PluggyItem) => ["accounts", "creditCards", "transactions", "investments"]
@@ -255,7 +239,7 @@ export async function syncItem(
   const cards = await step("ler os cartões", async () => {
     const ids = accounts.map((account) => links.get(account.id)!.card_id).filter((id): id is string => Boolean(id));
     if (!ids.length) return new Map<string, CardDays>();
-    const { data, error } = await db.from("cards").select("id, closing_day, due_day, bills_read_at, last_bill_due_on").eq("user_id", userId).in("id", ids);
+    const { data, error } = await db.from("cards").select("id, closing_day, due_day, bills_read_at").eq("user_id", userId).in("id", ids);
     fail(error);
     return new Map(((data ?? []) as CardDays[]).map((card) => [card.id, card]));
   });
@@ -276,8 +260,6 @@ export async function syncItem(
   const cycles: Record<string, unknown>[] = [];
   /** Planned installments the bank now reports as made: saved by the closing call. */
   const arrived: Record<string, unknown>[] = [];
-  /** Entries the bank classifies as its own charge, also the ones imported before. */
-  const fees: { external_id: string; kind: string }[] = [];
   budget?.hold(closing);
   for (const account of queue) {
     const link = links.get(account.id)!;
@@ -297,14 +279,10 @@ export async function syncItem(
           return [] as PluggyBill[];
         })
         : [];
-      const widerFrom = billsFrom(bills, card, dateFrom);
-      const fetched = await pluggy.transactions(account.id, { dateFrom: widerFrom ?? dateFrom });
-      const charged = fetched.filter((tx) => bankFeeOf(tx));
-      if (charged.length) {
-        // A charge takes money: positive on a card (unless the bank inverts it), negative on an account.
-        const sign = account.type === "CREDIT" && !purchasesAreNegative(fetched) ? 1 : -1;
-        fees.push(...charged.filter((tx) => tx.amount * sign > 0).map((tx) => ({ external_id: tx.id, kind: bankFeeOf(tx)! })));
-      }
+      // The first time a card's invoices are read, a year of purchases is read to place the old ones too.
+      const yearAgo = daysAgo(historyDays);
+      const wider = bills.length > 0 && !card?.bills_read_at && yearAgo < dateFrom;
+      const fetched = await pluggy.transactions(account.id, { dateFrom: wider ? yearAgo : dateFrom });
       if (link.card_id) {
         cycles.push({
           p_card: link.card_id,
@@ -314,7 +292,7 @@ export async function syncItem(
         });
       }
       // The wider read only links invoices: the window that gets imported stays the same.
-      const transactions = widerFrom ? fetched.filter((tx) => tx.date.slice(0, 10) >= dateFrom) : fetched;
+      const transactions = wider ? fetched.filter((tx) => tx.date.slice(0, 10) >= dateFrom) : fetched;
       if (!transactions.length) {
         done.add(account.id);
         continue;
@@ -400,7 +378,6 @@ export async function syncItem(
     })),
     p_cycles: cycles,
     p_arrived: arrived,
-    p_fees: fees,
   });
   if (settled.error) {
     console.error("sync settle", itemId, settled.error.message);

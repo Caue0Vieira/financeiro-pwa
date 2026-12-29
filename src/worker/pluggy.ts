@@ -24,8 +24,8 @@ export type PluggyBill = {
   totalAmount: number;
   billClosingDate?: string | null;
   minimumPaymentAmount?: number | null;
-  financeCharges?: { type?: string; amount?: number; additionalInfo?: string | null }[] | null;
-  payments?: { id?: string; valueType?: string; paymentDate?: string; amount?: number }[] | null;
+  financeCharges?: { type?: string; amount?: number }[] | null;
+  payments?: { valueType?: string; paymentDate?: string; amount?: number }[] | null;
 };
 
 export class PluggyError extends Error {

@@ -8,13 +8,12 @@ alter table public.transactions add column ai_asked_at timestamptz;
 
 /*
  * p_balances: [{"pluggy_account_id", "card_id"|null, "balance", "limit", "available", "synced"}] (centavos).
- * p_fees: [{"external_id", "kind"}] lançamentos que o banco classifica como juros, IOF, multa ou tarifa.
  * p_arrived: parcelas previstas que o banco agora informa como feitas
  * [{"id", "external_id", "status", "occurred_on", "amount_cents"}].
  * p_cycles: os argumentos de set_card_cycle de cada cartão lido. Uma falha num cartão ou nos casamentos
  * não desfaz os saldos: volta em "errors" para o log.
  */
-create function public.settle_sync(p_user uuid, p_balances jsonb default '[]', p_cycles jsonb default '[]', p_arrived jsonb default '[]', p_fees jsonb default '[]')
+create function public.settle_sync(p_user uuid, p_balances jsonb default '[]', p_cycles jsonb default '[]', p_arrived jsonb default '[]')
 returns jsonb language plpgsql security definer set search_path = '' as $$
 declare
   entry jsonb;
@@ -52,16 +51,10 @@ begin
     begin
       perform public.set_card_cycle(p_user, (entry->>'p_card')::uuid, (entry->>'p_bank_closing')::int,
         (entry->>'p_bank_due')::int, coalesce(entry->'p_bills', '[]'));
-      perform public.save_card_bills(p_user, (entry->>'p_card')::uuid, entry->'p_bills');
     exception when others then
       errors := errors || jsonb_build_object('card', entry->>'p_card', 'error', sqlerrm);
     end;
   end loop;
-
-  -- Juros, IOF, multa e tarifa que o banco classificou (também nos lançamentos já importados).
-  update public.transactions t set bank_fee = x.kind
-  from jsonb_to_recordset(coalesce(p_fees, '[]')) as x (external_id text, kind text)
-  where t.user_id = p_user and t.source = 'pluggy' and t.external_id = x.external_id and t.bank_fee is distinct from x.kind;
 
   begin
     matches := public.match_bank_data(p_user);
@@ -71,5 +64,5 @@ begin
   return jsonb_build_object('matches', matches, 'errors', errors);
 end $$;
 
-revoke all on function public.settle_sync(uuid, jsonb, jsonb, jsonb, jsonb) from public, anon, authenticated;
-grant execute on function public.settle_sync(uuid, jsonb, jsonb, jsonb, jsonb) to service_role;
+revoke all on function public.settle_sync(uuid, jsonb, jsonb, jsonb) from public, anon, authenticated;
+grant execute on function public.settle_sync(uuid, jsonb, jsonb, jsonb) to service_role;

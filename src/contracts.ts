@@ -174,11 +174,7 @@ export type BankMatchReason = 'learned' | 'name' | 'amount' | 'total' | 'near';
  */
 export type BankFeeKind = 'interest' | 'iof' | 'late_fee' | 'fee' | 'other';
 
-/**
- * Official invoice sent by the bank (table card_bills, F1). Cents. Columns: id, card_id, month (a date,
- * first of the month), due_on, closing_on, total_cents, minimum_cents, finance_charges, paid_cents.
- * The open invoice usually has none until it closes. With two bills in one month, show the latest due.
- */
+/** Official invoice sent by the bank (table card_bills, F1). Cents. */
 export interface CardBill {
   /** The bank's bill id. */
   id: string;
@@ -186,7 +182,6 @@ export interface CardBill {
   /** YYYY-MM of the due date: the app's invoice month. */
   month: string;
   dueDate: string;
-  closingDate?: string | null;
   total: number;
   minimumPayment?: number | null;
   /** [] = the bank says there are none (show zero); null = the bank doesn't inform (never show zero). */
@@ -195,6 +190,13 @@ export interface CardBill {
   paid?: number | null;
 }
 
+/** A sync that failed (table sync_problems, C6); removed once the connection syncs again. */
+export interface SyncProblem {
+  itemId: string;
+  /** What failed, in the app's language (e.g. "importar os lançamentos de Cartão"). */
+  stage: string;
+  occurredAt: string;
+}
 export interface Profile { name: string; avatarUrl?: string }
 export interface Session { id: string; email: string }
 export interface SavingsTarget { id: string; name: string; amount: number; saved: number }

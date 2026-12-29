@@ -211,7 +211,7 @@ export function PushSettings({
             >
               Enviar teste
             </button>
-            <button type="button" className="text-button" disabled={busy || !online} onClick={() => void deactivate()}>
+            <button type="button" className="button secondary" disabled={busy || !online} onClick={() => void deactivate()}>
               Desativar neste aparelho
             </button>
           </div>

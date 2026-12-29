@@ -68,7 +68,7 @@ export function ReceiptSection({ entryId, receipts }: { entryId: string; receipt
       {state === "failed" && (
         <p className="subtle" role="alert">
           {online ? "Não foi possível carregar os comprovantes." : "Sem conexão. Os comprovantes aparecem quando a internet voltar."}{" "}
-          <button type="button" className="text-button" onClick={() => setAttempt((n) => n + 1)}>Tentar novamente</button>
+          <button type="button" className="button secondary" onClick={() => setAttempt((n) => n + 1)}>Tentar novamente</button>
         </p>
       )}
       {items && items.length > 0 && (
@@ -84,12 +84,13 @@ export function ReceiptSection({ entryId, receipts }: { entryId: string; receipt
               <small>{size(receipt.size)}</small>
               <button
                 type="button"
-                className="text-button"
+                className="button danger icon-only"
                 disabled={removing === receipt.id || !online}
                 onClick={() => void detach(receipt)}
                 aria-label={`Remover ${receipt.name}`}
+                title="Remover"
               >
-                {removing === receipt.id ? "Removendo…" : "Remover"}
+                <Icon name={removing === receipt.id ? "refresh" : "trash"} size={18} />
               </button>
             </li>
           ))}

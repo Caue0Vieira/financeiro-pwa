@@ -65,6 +65,15 @@ test('without the start row it does not run; a later failed write never repeats 
   assert.equal(calls, 1);
 });
 
+test('withdrawn ones are read first and each bank keeps its share of the reads', async () => {
+  const read = [];
+  const many = { ...pluggy, investments: async () => Array.from({ length: 30 }, (_, i) => ({ id: `i${i}`, status: i < 29 ? 'ACTIVE' : 'TOTAL_WITHDRAWAL' })),
+    investmentTransactions: async (id) => { read.push(id); return []; } };
+  assert.equal(await investmentsDiagnostic(fakeDb([], () => false, ['a', 'b']), 'dono@example.com', async () => many), true);
+  assert.equal(read.length, 26);
+  assert.deepEqual([read[0], read[13]], ['i29', 'i29']);
+});
+
 test('does nothing without an owner', async () => {
   const written = [];
   assert.equal(await investmentsDiagnostic(fakeDb(written), undefined, async () => pluggy), false);
@@ -78,6 +87,6 @@ test('many investments on five connections stay within the 50 requests of one ru
     investmentTransactions: async () => { calls++; return []; } };
   const written = [];
   assert.equal(await investmentsDiagnostic(fakeDb(written, () => false, ['a', 'b', 'c', 'd', 'e']), 'dono@example.com', async () => many), true);
-  assert.equal(calls, 9);
+  assert.equal(calls, 5);
   assert.match(written.map((row) => row.ref.slice(4)).join(''), /movimentos=naoLido/);
 });

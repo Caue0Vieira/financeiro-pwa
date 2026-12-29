@@ -16,7 +16,7 @@ const kind = "diag_invest";
  * Movement reads per run. The invocation has 50 requests for everything: each connection takes up
  * to 7 on its own, the rest of the run about 6.
  */
-const maxReads = (connections: number) => Math.max(0, Math.min(30, 44 - 7 * connections));
+const maxReads = (connections: number) => Math.max(0, Math.min(30, 40 - 7 * connections));
 
 /** Enum-like values only (ACTIVE, TOTAL_WITHDRAWAL, BUY...): anything else is not echoed. */
 const word = (value: string | null | undefined) => (!value ? "-" : /^[A-Z_]{2,40}$/.test(value) ? value : "OUTRO");
@@ -47,8 +47,8 @@ function movementSummary(movements: PluggyInvestmentTransaction[], today: string
 
 type Stored = { external_id: string; closed: boolean; id: string };
 
-function investmentLine(tag: string, investment: PluggyInvestment, stored: Stored | undefined, hadValue: boolean, today: string) {
-  return `${tag} noApp=${stored ? (stored.closed ? "encerrado" : "aberto") : "novo"} tinhaValor=${hadValue ? "sim" : "nao"}`
+function investmentLine(tag: string, investment: PluggyInvestment, inApp: string, hadValue: string, today: string) {
+  return `${tag} noApp=${inApp} tinhaValor=${hadValue}`
     + ` status=${word(investment.status)} tipo=${word(investment.type)}/${word(investment.subtype)}`
     + ` saldo>0=${positive(investment.balance)} bruto>0=${positive(investment.amount)} qtd>0=${positive(investment.quantity)}`
     + ` aplicado>0=${positive(investment.amountOriginal)} dataDoSaldo=${age(investment.date, today)}`;
@@ -118,30 +118,37 @@ export async function investmentsDiagnostic(
         pluggy.investments(item.item_id as string).catch(problem),
         db.from("investments").select("id, external_id, closed").eq("user_id", owner.id).eq("pluggy_item_id", item.item_id),
       ]);
+      // A failed query is said so: it must not read as "new" or "never had value".
       const known = new Map(((stored.data ?? []) as Stored[]).map((entry) => [entry.external_id, entry]));
-      const ids = [...known.values()].map((entry) => entry.id);
-      const valued = ids.length
-        ? await db.from("investment_valuations").select("investment_id").eq("user_id", owner.id).in("investment_id", ids)
+      const closed = [...known.values()].filter((entry) => entry.closed).map((entry) => entry.id);
+      const valued = closed.length
+        ? await db.from("investment_valuations").select("investment_id").eq("user_id", owner.id).in("investment_id", closed)
           .gt("value_cents", 0).order("snapshot_on", { ascending: false }).limit(1000)
-        : { data: [] };
+        : { data: [], error: null };
       const hadValue = new Set((valued.data ?? []).map((entry) => entry.investment_id as string));
+      const inApp = (entry?: Stored) => (stored.error ? "erro" : !entry ? "novo" : entry.closed ? "encerrado" : "aberto");
+      const had = (entry?: Stored) => (stored.error || valued.error ? "erro" : !entry?.closed ? "-" : hadValue.has(entry.id) ? "sim" : "nao");
       lines.push(itemLine(bank, remote, today));
       if (typeof list === "string") {
-        lines.push(`${bank} investimentos erro=${list} noApp=${known.size}`);
+        lines.push(`${bank} investimentos erro=${list} noApp=${stored.error ? "erro" : known.size}`);
       } else {
         const sent = new Set(list.map((investment) => investment.id));
-        lines.push(`${bank} enviados=${list.length} noApp=${known.size} noAppSemEnvio=${[...known.keys()].filter((id) => !sent.has(id)).length}`);
-        for (const [at, investment] of list.entries()) {
+        lines.push(stored.error ? `${bank} enviados=${list.length} noApp=erro`
+          : `${bank} enviados=${list.length} noApp=${known.size} noAppSemEnvio=${[...known.keys()].filter((id) => !sent.has(id)).length}`);
+        // The ones in question first, within this bank's share of the reads (what it leaves passes on).
+        const asked = (investment: PluggyInvestment) => Number(Boolean(known.get(investment.id)?.closed) || investment.status === "TOTAL_WITHDRAWAL");
+        const share = reads + Math.ceil((maxReads(items.data.length) - reads) / (items.data.length - index));
+        for (const [at, investment] of [...list].sort((a, b) => asked(b) - asked(a)).entries()) {
           const entry = known.get(investment.id);
           const tag = `${bank} inv${at + 1}`;
           let movements = "movimentos=naoLido";
-          if (reads < maxReads(items.data.length)) {
+          if (reads < share) {
             reads++;
             movements = await pluggy.investmentTransactions(investment.id)
               .then((found) => movementSummary(found, today))
               .catch((failure) => `movimentos erro=${problem(failure)}`);
           }
-          lines.push(`${investmentLine(tag, investment, entry, Boolean(entry && hadValue.has(entry.id)), today)} ${movements}`);
+          lines.push(`${investmentLine(tag, investment, inApp(entry), had(entry), today)} ${movements}`);
         }
       }
     } catch (failure) {

@@ -177,16 +177,18 @@ export default function Investments({ data, setModal, commands, onConnections }:
           ).join(" · ")}</p>
         )}
         {reconnect.length > 0 && (
-          <p className="portfolio-note" role="status">
-            Para trazer seus investimentos sozinho, atualize {reconnect.map(({ bank }) => bank).join(", ")} no Pluggy Passport e toque em Sincronizar.{" "}
-            {onConnections && <button className="button secondary" onClick={onConnections}><Icon name="bank" size={16} /> Abrir Open Finance</button>}
-          </p>
+          <>
+            <p className="portfolio-note" role="status">
+              Para trazer seus investimentos sozinho, atualize {reconnect.map(({ bank }) => bank).join(", ")} no Pluggy Passport e toque em Sincronizar.
+            </p>
+            {onConnections && <button className="button secondary portfolio-connect" onClick={onConnections}><Icon name="bank" size={16} /> Abrir Open Finance</button>}
+          </>
         )}
         {data.investments.length === 0 ? (
-          <p className="portfolio-note">
-            Seus investimentos aparecem aqui sozinhos assim que um banco ou corretora conectado trouxer as posições.
-            {onConnections && <> <button className="button secondary" onClick={onConnections}><Icon name="bank" size={16} /> Conectar</button></>}
-          </p>
+          <>
+            <p className="portfolio-note">Seus investimentos aparecem aqui sozinhos assim que um banco ou corretora conectado trouxer as posições.</p>
+            {onConnections && <button className="button secondary portfolio-connect" onClick={onConnections}><Icon name="bank" size={16} /> Conectar</button>}
+          </>
         ) : (
           data.investments.map((item, index) => {
             const imported = item.source === "pluggy";

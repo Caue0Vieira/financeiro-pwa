@@ -700,4 +700,4 @@
 .portfolio-short { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .portfolio-detail { display: grid; gap: 2px; padding: 0 0 10px 52px; color: var(--muted); font-size: .78rem; line-height: 1.4; }
 .portfolio-plan { justify-content: space-between; }
-.portfolio-note .text-button { display: inline; min-height: 0; padding: 0 4px; font-weight: 700; }
+.portfolio-connect { margin-bottom: 10px; }

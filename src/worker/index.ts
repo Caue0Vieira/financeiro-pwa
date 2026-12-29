@@ -664,8 +664,9 @@ async function scheduledWork(env: Env, now: Date) {
   }
   const keys = vapidKeys(env);
   const { hour, date } = saoPauloClock(now);
-  // Everything this run requests counts against the same limit.
-  const invocation = new SubrequestBudget(invocationLimit);
+  // Everything this run requests counts against the same limit. Four go outside this count and are left free:
+  // the diagnostic's check above and up to three writes to sync_errors (two retries and the hour's sync).
+  const invocation = new SubrequestBudget(invocationLimit - 4);
   // Whether this run already spent its subrequests on summaries or notices.
   let busy = false;
   // With nobody to push to, the lists wait for the bank sync and take only what it left. A sync can

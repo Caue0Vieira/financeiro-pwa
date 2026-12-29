@@ -254,3 +254,44 @@ test('undoing a confirmed redemption is refused once another position took its p
   await other.undo();
   assert.equal((await other.open()).length, 3);
 });
+
+// Migration 20261229220000_investment_undo_reopened, with the Worker writing to the same database.
+test('a redemption undo does not come back after the bank informs the position again and then closes it', async () => {
+  const owner = '00000000-0000-0000-0000-0000000000a1';
+  const cdb = { id: 'inv-cdb', name: 'CDB Fictício', type: 'FIXED_INCOME', subtype: 'CDB', balance: 1_000, amount: 1_000, date: '2026-12-18', dueDate: '2030-01-10', status: 'ACTIVE' };
+  const share = { id: 'inv-acao', name: 'Ação Fictícia', code: 'XPTO3', type: 'EQUITY', subtype: 'STOCK', quantity: 10, balance: 500, amount: 500, date: '2026-12-18', status: 'ACTIVE' };
+  const paid = { id: 'tx-resgate', date: '2026-12-20', type: 'SELL', amount: 1_000, netAmount: 1_000 };
+  // The bank closes it either still listing it as withdrawn or by leaving it out of the list.
+  for (const closedList of [[{ ...cdb, status: 'TOTAL_WITHDRAWAL', balance: 0, amount: 0 }, share], [share]]) {
+    const db = await migrated();
+    await db.query('insert into auth.users(id) values ($1)', [owner]);
+    await db.query("insert into public.pluggy_items(user_id, item_id, connector_name, status) values ($1,'item-1','Banco Fictício','UPDATED')", [owner]);
+    const worker = workerClient(db);
+    const sync = async (list, movements = []) => {
+      const result = await syncInvestments(worker, { investments: async () => list, investmentTransactions: async (id) => (id === 'inv-cdb' ? movements : []), connector: async () => null },
+        owner, { id: 'item-1', status: 'UPDATED', products: ['INVESTMENTS'], connector: { id: 1, name: 'Banco Fictício' } });
+      assert.equal(result.status, 'synced');
+    };
+    const row = async () => (await db.query("select id, closed, value_cents::int as value, redeemed_undo is not null as undo from public.investments where external_id = 'inv-cdb'")).rows[0];
+    const call = async (name) => {
+      const { id } = await row();
+      await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
+      await db.exec('set role authenticated');
+      try { await db.query(`select public.${name}($1)`, [id]); } finally { await db.exec('reset role'); }
+    };
+
+    await sync([cdb, share]);
+    await sync([share]);
+    await call('confirm_investment_redeemed');
+    // Still nothing from the bank: the undo stays.
+    await sync([share]);
+    assert.deepEqual([(await row()).closed, (await row()).undo], [true, true]);
+    // The bank informs it again, then redeems it.
+    await sync([cdb, share]);
+    assert.deepEqual([(await row()).closed, (await row()).value, (await row()).undo], [false, 100_000, false]);
+    await sync(closedList, [paid]);
+    assert.deepEqual([(await row()).closed, (await row()).value, (await row()).undo], [true, 0, false]);
+    await assert.rejects(call('undo_investment_redeemed'), /Não há resgate recente/);
+    assert.equal((await db.query('select coalesce(sum(value_cents),0)::int as total from public.investments where not closed')).rows[0].total, 50_000);
+  }
+});

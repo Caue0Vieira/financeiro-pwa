@@ -847,3 +847,27 @@ test('a failure while the old positions are closed never leaves old and new both
   await sync(db, renamed([stock, unit]));
   assert.equal(total(db), before);
 });
+
+test('same ids on a new connection while the old one still sends them with nothing: the new one keeps them', async () => {
+  const empty = [withdrawn, (investment) => ({ ...investment, balance: 0, amount: 0 })];
+  for (const nothing of empty) {
+    const db = await quietPortfolio();
+    const before = total(db);
+    for (let run = 0; run < 2; run++) {
+      await sync(db, portfolio, { id: 'item-2' });
+      assert.equal(total(db), before);
+      await sync(db, portfolio.map(nothing));
+      assert.equal(total(db), before);
+    }
+    assert.ok(db.tables().investments.every((row) => row.pluggy_item_id === 'item-2' && !row.closed));
+    assert.deepEqual(db.tables().investment_valuations.filter((entry) => entry.value_cents === 0), []);
+  }
+});
+
+test('ids the old connection only repeats with nothing take no movement reads from its own positions', async () => {
+  const db = await quietPortfolio([cdb, stock]);
+  await sync(db, [cdb, stock], { id: 'item-2' });
+  const pluggy = pluggyFake({ investments: [withdrawn(cdb), withdrawn(stock), lci], transactions: {} });
+  for (let run = 0; run < 2; run++) await syncInvestments(db, pluggy, user, item, { maxMovementReads: 1 });
+  assert.deepEqual(pluggy.calls.transactions, ['inv-lci', 'inv-lci']);
+});

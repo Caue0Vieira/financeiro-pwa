@@ -112,13 +112,17 @@ export function buildInvoices({ month, cards, charges, paid, overrides, bills, p
     const bill = bills?.filter((item) => item.cardId === card.id && item.month === month.slice(0, 7))
       .sort((a, b) => b.dueDate.localeCompare(a.dueDate))[0];
     const ahead = -(projected ?? []).filter((item) => item.cardId === card.id).reduce((sum, item) => sum + item.amount, 0);
+    const dates = invoiceDates(month, card.closing_day ?? null, card.due_day ?? null, {
+      closingDate: override?.closing_on,
+      dueDate: override?.due_on,
+    });
     return [{
       cardId: card.id,
       month,
-      ...invoiceDates(month, card.closing_day ?? null, card.due_day ?? null, {
-        closingDate: override?.closing_on,
-        dueDate: override?.due_on,
-      }),
+      ...dates,
+      // Due date of an invoice, the same on every screen: the person's adjustment for the month,
+      // then the bank's bill, then the card's day.
+      dueDate: override?.due_on ?? bill?.dueDate ?? dates.dueDate,
       total: -own.reduce((sum, charge) => sum + charge.amount, 0),
       paid: settled,
       ...(bill && { bill }),

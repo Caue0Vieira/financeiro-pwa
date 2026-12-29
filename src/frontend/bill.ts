@@ -5,7 +5,7 @@ import { invoiceAmounts } from './invoiceAmounts.ts';
 export function billSituation(invoice: Invoice, today: string) {
   const official = invoice.bill ?? null;
   const { total, paid: paidAmount, left } = invoiceAmounts(invoice);
-  const dueDate = official?.dueDate ?? invoice.dueDate;
+  const { dueDate } = invoice; // already the adjusted, bank's or card's date (buildInvoices)
   const paid = total > 0 && left === 0;
   const open = !official && Boolean(invoice.closingDate && invoice.closingDate >= today);
   // No number from the bank and no payment linked: after the due date the app just doesn't know.

@@ -4,7 +4,8 @@ import type { PanelBank, PanelDashboard } from "../../backend/panel";
 import { BankIcon } from "../components/BankIcon";
 import { OldDataNotice, PartError } from "../components/BankNumbers";
 import { Icon, PageHeading } from "../components/common";
-import { money, monthName } from "../format";
+import { dateInMonth } from "../../date";
+import { dateLabel, money, monthName } from "../format";
 import { bankMoment, failed, failedSyncText, missingText } from "../numbers";
 import type { FinanceCommands, OpenEditor, Page } from "../types";
 import { useOnline } from "../useOnline";
@@ -83,11 +84,14 @@ export default function Cards({
 
   const cardEntry = (card: Card, bank?: string) => {
     const estimated = card.closingDaySource === "estimate";
+    const invoice = invoices.find((item) => item.cardId === card.id);
+    // The card's usual day, unless this month's invoice is due on another one (adjusted or the bank's).
+    const usualDue = card.dueDay === null ? null : dateInMonth(month, card.dueDay);
     const details = [
       card.closingDay !== null && `Fecha dia ${card.closingDay}${estimated ? " (estimado)" : ""}`,
-      card.dueDay === null ? "Definir vencimento" : `Vence dia ${card.dueDay}`,
+      invoice?.dueDate && invoice.dueDate !== usualDue ? `Vence ${dateLabel(invoice.dueDate)}`
+        : card.dueDay === null ? "Definir vencimento" : `Vence dia ${card.dueDay}`,
     ].filter(Boolean).join(" · ");
-    const invoice = invoices.find((item) => item.cardId === card.id);
     const hasLimit = card.creditLimit !== undefined && card.creditLimit > 0;
     const available = Math.max(card.availableLimit ?? 0, 0);
     const used = hasLimit ? Math.min(Math.max(1 - available / card.creditLimit!, 0), 1) : 0;

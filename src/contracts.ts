@@ -42,6 +42,11 @@ export interface Card {
   id: string;
   name: string;
   dueDay: number | null;
+  /**
+   * Who wrote dueDay (column cards.due_day_source). 'bills': the Worker changed it by one day to the
+   * day of the official bills; rpc undo_card_due_day(p_card) brings the previous one back.
+   */
+  dueDaySource?: 'bank' | 'bills' | 'user' | null;
   /** Day the invoice closes; repeats every month like dueDay. */
   closingDay: number | null;
   /** Where closingDay came from (column cards.closing_day_source). 'estimate': ask the user to confirm it once. */

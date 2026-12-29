@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
-import { bankFeeOf, bankNameFor, invoiceMonthFor, mapTransaction, officialBills, purchasesAreNegative, saoPauloDate, spreadInstallments } from './mapping.ts';
+import { bankFeeOf, bankNameFor, invoiceMonthFor, mapTransaction, billsDueDay, officialBills, purchasesAreNegative, saoPauloDate, spreadInstallments } from './mapping.ts';
 
 test('Meu Pluggy connections take the bank name from their accounts', () => {
   assert.equal(bankNameFor('Banco Inter', []), 'Banco Inter');
@@ -209,4 +209,22 @@ test('installments paid ahead, charged together later, stay in the current invoi
   assert.deepEqual(spreadInstallments([row(1, '2026-12-29'), ...ahead]).slice(1).map((r) => r.occurred_on), moved);
   assert.deepEqual(spreadInstallments(ahead, [row(1, '2026-12-29')]).map((r) => r.occurred_on), moved);
   assert.deepEqual(spreadInstallments(ahead, [row(1, '2026-10-24', 'OUTRA LOJA')]).map((r) => r.occurred_on), moved);
+});
+
+test('the due day follows the last three official bills only when weekends and the turn of the month cannot explain it', () => {
+  const bills = (...dates) => dates.map((date) => ({ id: date, dueDate: `${date}T00:00:00.000Z`, totalAmount: 1 }));
+  const eighth = bills('2026-10-08', '2026-11-08', '2026-12-08');
+  assert.equal(billsDueDay(eighth, 7), 8);
+  assert.equal(billsDueDay(eighth, 9), 8);
+  assert.equal(billsDueDay(bills('2026-09-20', ...['2026-10-08', '2026-11-08', '2026-12-08']), 7), 8, 'only the last three count');
+  assert.equal(billsDueDay(eighth, 8), null);
+  assert.equal(billsDueDay(eighth, 6), null, 'two days apart is another thing');
+  assert.equal(billsDueDay(eighth, null), null);
+  assert.equal(billsDueDay(eighth.slice(1), 7), null, 'two bills are not enough');
+  assert.equal(billsDueDay(bills('2026-10-08', '2026-11-09', '2026-12-08'), 7), null);
+  // O dia 8 caiu no domingo em fevereiro e março: as datas no dia 9 são o vencimento adiado.
+  assert.equal(billsDueDay(bills('2026-02-09', '2026-03-09', '2026-04-09'), 8), null);
+  // Vencimento no dia 31 que o banco joga para o dia 1º não vira dia 1.
+  assert.equal(billsDueDay(bills('2026-10-01', '2026-11-01', '2026-12-01'), 31), null);
+  assert.equal(billsDueDay(bills('2026-12-28', '2027-01-28', '2027-02-28'), 29), 28);
 });

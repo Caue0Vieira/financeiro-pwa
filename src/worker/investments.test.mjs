@@ -705,26 +705,50 @@ test('3: an operation with units and no value marks the history as holed, for go
   assert.deepEqual([leavesGap(transfer), leavesGap(bought(1)), leavesGap({ id: 'x', date: '2026-04-02', type: 'INTEREST', quantity: 5, amount: 0 })], [true, false, false]);
 });
 
-test('D1: a new application read without the bank cost does not keep the old one', async () => {
-  const cases = [['CDB sem quantidade', cdb], ['CDB com quantidade 1', { ...cdb, quantity: 1 }],
-    ['fundo sem quantidade', fund], ['fundo com quantidade 1', { ...fund, quantity: 1 }]];
-  for (const [name, asset] of cases) {
-    const db = memoryDb({ pluggy_items: seedItem() });
-    const first = buy('op-1', '2026-06-01', 1_000);
-    const sync = (sent, transactions) => syncInvestments(db,
-      pluggyFake({ investments: [{ ...asset, ...sent }], transactions: { [asset.id]: transactions } }), user, item);
-    await sync({ amountOriginal: 1_000, balance: 1_100, amount: 1_100 }, [first]);
-    const added = { amountOriginal: null, balance: 6_100, amount: 6_100 };
-    const transactions = [first, buy('op-2', '2026-12-17', 5_000)];
-    // Twice: the old cost must not come back on the next reading either.
-    for (let run = 0; run < 2; run++) {
-      await sync(added, transactions);
-      const [row] = db.tables().investments;
-      assert.equal(row.bank_cost_cents, null, name);
-      // What the sheet shows: R$ 100 of gain or no result, never the application as gain.
-      const movements = db.tables().investment_movements.map((movement) => ({ date: movement.occurred_on, kind: movement.kind, amount: movement.amount_cents }));
-      const { position } = withAnalysis(investmentFromRow(row), noMarketData(), '2026-12-29', movements);
-      assert.ok([undefined, 10_000].includes(position.gain), `${name}: ${position.gain}`);
-    }
+// D1: outside shares and ETFs a cost only holds for the reading that brought it.
+const fixedCases = [['CDB sem quantidade', cdb], ['CDB com quantidade 1', { ...cdb, quantity: 1 }],
+  ['fundo sem quantidade', fund], ['fundo com quantidade 1', { ...fund, quantity: 1 }]];
+/** One sync per reading; answers the saved row and the gain the sheet shows (cents, undefined with no result). */
+function readings(asset) {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const applications = [buy('op-0', '2026-06-01', 50_000)];
+  return async (cost, balance, added) => {
+    if (added) applications.push(buy(`op-${applications.length}`, '2026-12-17', added));
+    await syncInvestments(db, pluggyFake({ investments: [{ ...asset, amountOriginal: cost, balance, amount: balance }],
+      transactions: { [asset.id]: [...applications] } }), user, item);
+    const [row] = db.tables().investments;
+    const movements = db.tables().investment_movements.map((movement) => ({ date: movement.occurred_on, kind: movement.kind, amount: movement.amount_cents }));
+    return [row.bank_cost_cents, withAnalysis(investmentFromRow(row), noMarketData(), '2026-12-29', movements).position.gain];
+  };
+}
+/** No old cost, and on the screen either the right gain or none. */
+const without = (answer, gain, name) => {
+  assert.equal(answer[0], null, name);
+  assert.ok(answer[1] === undefined || answer[1] === gain, `${name}: ${answer[1]}`);
+};
+
+test('D1a: a large application read without the bank cost does not show as gain', async () => {
+  for (const [name, asset] of fixedCases) {
+    const read = readings(asset);
+    await read(50_000, 50_100);
+    without(await read(null, 100_100, 50_000), 10_000, name);
+    without(await read(null, 100_100), 10_000, name);
+  }
+});
+
+test('D1b: ten small applications in a row do not add up to a gain', async () => {
+  for (const [name, asset] of fixedCases) {
+    const read = readings(asset);
+    await read(50_000, 50_000);
+    for (let n = 1; n <= 10; n++) without(await read(null, 50_000 + n * 500, 500), 0, `${name} ${n}`);
+  }
+});
+
+test('D1c: the cost comes back with the next reading that brings it', async () => {
+  for (const [name, asset] of fixedCases) {
+    const read = readings(asset);
+    await read(50_000, 50_100);
+    without(await read(null, 50_600, 500), 10_000, name);
+    assert.deepEqual(await read(50_500, 50_600), [5_050_000, 10_000], name);
   }
 });

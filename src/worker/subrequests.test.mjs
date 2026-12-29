@@ -328,12 +328,15 @@ test('uma conta grande demais para uma execução não fica pela metade para sem
   }
   assert.equal(answers.at(-1).partial, undefined, 'termina');
   assert.match(answers.at(-1).warning, /lançamentos demais/);
+  const marked = async () => env.count('select count(*)::int n from public.pluggy_accounts where history_incomplete');
+  assert.equal(await marked(), 1, 'a conta fica marcada');
   assert.ok(refreshes <= 1, `${refreshes} pedidos de atualização ao banco`);
   // O que é novo continua entrando.
   env.pluggy.add('conta0', { id: 'novo', date: `${day(0)}T15:00:00.000Z`, description: 'COISA NOVA', amount: -50, status: 'POSTED' });
   const next = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
   assert.equal(await env.count("select count(*)::int n from public.transactions where external_id = 'novo'"), 1);
   assert.equal(next.answer.partial, undefined);
+  assert.equal(await marked(), 1, 'e continua marcada');
   await env.close();
 });
 

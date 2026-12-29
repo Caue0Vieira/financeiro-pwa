@@ -127,6 +127,10 @@ details.evo-more[open] > summary svg { transform: rotate(90deg); }
 .transaction-info .evo-delta[data-dir="down"] { color: var(--accent); font-weight: 700; }
 .evo-cards { display: grid; gap: 13px; align-items: start; }
 @media (min-width: 1100px) { .evo-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; } .evo-cards .evo-actions { grid-template-columns: 1fr; } }
+/* On these cards both answers need an outline, or the soft one fades into the card. */
+:root[data-theme] .evo-cards .evo-actions .button { border: 1px solid color-mix(in srgb, var(--text) 50%, transparent); }
+:root[data-theme] .evo-cards .evo-actions .button.evo-tonal { border-color: var(--accent); }
+.evo-cards .evo-actions.evo-marked { grid-template-columns: 1fr 1fr; }
 .evo-warnline { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--warning); font-size: .84rem; font-weight: 700; }
 .evo-steps { display: grid; gap: 8px; margin: 0 0 12px; padding-left: 20px; font-size: .9rem; line-height: 1.45; }
 .evo-steps + .subtle { margin-bottom: 12px; }

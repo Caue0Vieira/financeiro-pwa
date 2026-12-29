@@ -113,8 +113,10 @@ export default function StrangeCharges({ data, sources, notify, openEditor }: {
                 {item.unknown ? (
                   <>
                     <p className="evo-warnline"><Icon name="alert" size={15} /> Você marcou: não reconheço.</p>
-                    <button type="button" className="text-button evo-link" onClick={() => setHelp(true)}>O que fazer <Icon name="chevronRight" size={15} /></button>
-                    <button type="button" className="text-button evo-link" disabled={busy || !online} onClick={() => void answer(item.id, null)}>Marquei errado</button>
+                    <div className="evo-actions evo-marked">
+                      <button type="button" className="button evo-tonal" onClick={() => setHelp(true)}>O que fazer <Icon name="chevronRight" size={15} /></button>
+                      <button type="button" className="button secondary" disabled={busy || !online} onClick={() => void answer(item.id, null)}>Marquei errado</button>
+                    </div>
                   </>
                 ) : (
                   <div className="evo-actions">

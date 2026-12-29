@@ -801,3 +801,46 @@ test('held positions do not take the movement reads from the others', async () =
   }
   assert.deepEqual(pluggy.calls.transactions, ['inv-cdb', 'inv-lci', 'inv-cdb', 'inv-lci']);
 });
+
+test('the same ids under another connection move there: the total is right from the first sync', async () => {
+  const mixed = [cdb, lci, ...renamed([treasury, stock, unit, fund])];
+  for (const [list, days] of [[portfolio, 4], [mixed, 4], [portfolio, 0]]) {
+    const db = await quietPortfolio(portfolio, days);
+    const before = total(db);
+    const first = await sync(db, list, { id: 'item-2' });
+    assert.equal(total(db), before);
+    assert.equal(first.held, undefined);
+    assert.deepEqual(open(db), sorted(list));
+    await sync(db, list, { id: 'item-2' });
+    assert.equal(total(db), before);
+  }
+});
+
+test('the same ids under another connection are the same rows, not held, while the old one asks to be connected again', async () => {
+  const db = memoryDb({ pluggy_items: connections('LOGIN_ERROR') });
+  await sync(db, portfolio);
+  const before = total(db);
+  const result = await sync(db, portfolio, { id: 'item-2' });
+  assert.equal(result.held, undefined);
+  assert.equal(total(db), before);
+  assert.ok(db.tables().investments.every((row) => row.pluggy_item_id === 'item-2' && !row.closed));
+});
+
+test('a failure while the old positions are closed never leaves old and new both counted', async () => {
+  const db = await quietPortfolio([stock, unit]);
+  const before = total(db);
+  const failing = { ...db, from: (table) => {
+    const chain = db.from(table);
+    const update = chain.update;
+    chain.update = (payload) => {
+      if (table !== 'investments' || !payload.closed) return update(payload);
+      const refused = { eq: () => refused, in: () => refused, then: (resolve) => resolve({ data: null, error: { message: 'sem conexão' } }) };
+      return refused;
+    };
+    return chain;
+  } };
+  assert.equal((await sync(failing, renamed([stock, unit]))).status, 'error');
+  assert.equal(total(db), before);
+  await sync(db, renamed([stock, unit]));
+  assert.equal(total(db), before);
+});

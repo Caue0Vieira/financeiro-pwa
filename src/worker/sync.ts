@@ -1,8 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { bankNameFor, dayOf, invoiceMonthFor, mapTransaction, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount } from "./mapping.ts";
+import { bankNameFor, calendarDay, dayOf, invoiceMonthFor, mapTransaction, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount, type PluggyTransaction } from "./mapping.ts";
 import { inferCategory } from "../frontend/merchants.ts";
 import { descriptionKey, loadRules } from "./categorize.ts";
-import type { Pluggy, PluggyItem } from "./pluggy.ts";
+import type { Pluggy, PluggyBill, PluggyItem } from "./pluggy.ts";
 import { syncInvestments } from "./investments.ts";
 import { DatabaseError, errorDetail } from "./connections.ts";
 
@@ -101,6 +101,7 @@ async function linkAccounts(db: SupabaseClient, userId: string, item: PluggyItem
           name,
           account_id: bankId,
           closing_day: dayOf(account.creditData?.balanceCloseDate),
+          closing_day_source: dayOf(account.creditData?.balanceCloseDate) && "bank",
           due_day: dayOf(account.creditData?.balanceDueDate),
         }).select("id").single();
         fail(card.error);
@@ -137,13 +138,36 @@ const automaticCategories = new Set(["Sem categoria", "Transferências", "Invest
 const historyDays = 365;
 const cents = (value: number | null | undefined) => (typeof value === "number" ? Math.round(value * 100) : null);
 
+/** Official invoices with the purchases the bank put in each one, as set_card_cycle reads them. */
+const billList = (bills: PluggyBill[], transactions: PluggyTransaction[]) => bills.map((bill) => ({
+  id: bill.id,
+  due: calendarDay(bill.dueDate),
+  closing: bill.billClosingDate ? calendarDay(bill.billClosingDate) : null,
+  purchases: transactions.filter((tx) => tx.creditCardMetadata?.billId === bill.id).map((tx) => tx.id),
+}));
+
+/** Which parts of the connection the bank did not refresh in its last update. */
+const staleProducts = (item: PluggyItem) => ["accounts", "creditCards", "transactions", "investments"]
+  .filter((product) => item.statusDetail?.[product]?.isUpdated === false);
+
+/**
+ * Recognises paid invoices and recurring bills in what the bank sent (see match_bank_data). Never
+ * fails the caller: whatever is left is picked up by the next pass.
+ */
+export async function matchBankData(db: SupabaseClient, userId: string) {
+  const { error } = await db.rpc("match_bank_data", { p_user: userId });
+  if (error) console.error("bank match", userId, error.message);
+}
+
 /**
  * Imports the item's transactions since `dateFrom` (default: a margin before the last sync, or
  * 12 months the first time an item is synced). Rows already imported are skipped by external id,
  * except that transfers between the user's own accounts, savings-pot moves and yields that an
  * older version recorded as expense or income are corrected (unless the user chose a category).
  * Categories come from the user's learned rules first, then the built-in merchant patterns.
- * Card limits and the open invoice balance are copied to the card. The connection's investments
+ * Card limits and the open invoice balance are copied to the card; then each card gets its closing
+ * day and invoice months (official invoices when the bank sends them), and paid invoices and
+ * recurring bills are recognised. The connection's investments
  * (positions and movements) are imported at the end, without ever failing the transactions sync.
  */
 export async function syncItem(
@@ -176,6 +200,8 @@ export async function syncItem(
   const today = saoPauloDate(new Date().toISOString());
 
   let inserted = 0;
+  // Settled after every account is in: the payments that reveal a card's closing day are on the bank side.
+  const cycles: Record<string, unknown>[] = [];
   for (const account of accounts) {
     try {
       const link = links.get(account.id)!;
@@ -183,16 +209,18 @@ export async function syncItem(
       // Few round trips per account: the Workers free plan allows 50 subrequests per invocation.
       let closingDay: number | null = null;
       let dueDay: number | null = null;
+      let billsRead = false;
       if (link.card_id) {
         const card = await db.from("cards").update({
           bill_balance_cents: cents(account.balance),
           credit_limit_cents: cents(account.creditData?.creditLimit),
           available_limit_cents: cents(account.creditData?.availableCreditLimit),
           limits_synced_at: new Date().toISOString(),
-        }).eq("id", link.card_id).eq("user_id", userId).select("closing_day, due_day").single();
+        }).eq("id", link.card_id).eq("user_id", userId).select("closing_day, due_day, bills_read_at").single();
         fail(card.error);
         closingDay = card.data!.closing_day;
         dueDay = card.data!.due_day;
+        billsRead = Boolean(card.data!.bills_read_at);
       } else {
         // Bank balance today, shown on the Bancos screen next to the bank.
         const saved = await db.from("pluggy_accounts")
@@ -200,7 +228,26 @@ export async function syncItem(
           .eq("pluggy_account_id", account.id).eq("user_id", userId);
         if (saved.error) console.error("bank balance", account.id, saved.error.message);
       }
-      const transactions = await pluggy.transactions(account.id, { dateFrom });
+      // Only Open Finance connections have invoices; without them the closing day is worked out.
+      const bills = link.card_id
+        ? await pluggy.bills(account.id).catch((failure) => {
+          console.error("pluggy bills", account.id, errorDetail(failure));
+          return [] as PluggyBill[];
+        })
+        : [];
+      // The first time a card's invoices are read, a year of purchases is read to place the old ones too.
+      const yearAgo = daysAgo(historyDays);
+      const fetched = await pluggy.transactions(account.id, { dateFrom: bills.length && !billsRead && yearAgo < dateFrom ? yearAgo : dateFrom });
+      if (link.card_id) {
+        cycles.push({
+          p_user: userId,
+          p_card: link.card_id,
+          p_bank_closing: dayOf(account.creditData?.balanceCloseDate),
+          p_bank_due: dayOf(account.creditData?.balanceDueDate),
+          p_bills: billList(bills, fetched),
+        });
+      }
+      const transactions = fetched.filter((tx) => tx.date.slice(0, 10) >= dateFrom);
       if (!transactions.length) continue;
 
       const purchasesNegative = account.type === "CREDIT" && purchasesAreNegative(transactions);
@@ -210,25 +257,38 @@ export async function syncItem(
 
       // Everything this account already imported in the window (dates in São Paulo can be a day
       // before Pluggy's UTC date, hence the margin).
-      const known = new Map<string, { kind: string; category: string }>();
+      const known = new Map<string, { id: string; kind: string; category: string }>();
       const since = new Date(Date.parse(dateFrom) - 3 * 86_400_000).toISOString().slice(0, 10);
       for (let from = 0; ; from += 1000) {
-        const { data, error } = await db.from("transactions").select("external_id, kind, category")
+        const { data, error } = await db.from("transactions").select("id, external_id, kind, category")
           .eq("user_id", userId).eq(target.column, target.id).eq("source", "pluggy").gte("occurred_on", since)
           .order("id").range(from, from + 999);
         fail(error);
-        for (const { external_id, kind, category } of data ?? []) known.set(external_id, { kind, category });
+        for (const { id, external_id, kind, category } of data ?? []) known.set(external_id, { id, kind, category });
         if ((data?.length ?? 0) < 1000) break;
       }
 
       const corrections = new Map<string, string[]>();
+      // Invoice payments that had come in as an expense count twice: their old values are kept.
+      const paymentFixes: Record<string, unknown>[] = [];
       for (const row of rows) {
         const old = known.get(row.external_id);
-        if (!old || !(row.kind === "transfer" || row.category === "Rendimentos")) continue;
+        const payment = row.kind === "card_payment" && old?.kind === "expense";
+        if (!old || !(payment || row.kind === "transfer" || row.category === "Rendimentos")) continue;
         if ((old.kind === row.kind && old.category === row.category) || !automaticCategories.has(old.category)) continue;
         const key = `${row.kind}\u0000${row.category}`;
         corrections.set(key, [...(corrections.get(key) ?? []), row.external_id]);
+        if (payment) {
+          paymentFixes.push({
+            user_id: userId,
+            fix: "card_payment",
+            row_id: old.id,
+            old: { kind: old.kind, category: old.category },
+            new: { kind: row.kind, category: row.category },
+          });
+        }
       }
+      if (paymentFixes.length) fail((await db.from("data_fixes").insert(paymentFixes)).error);
       for (const [key, ids] of corrections) {
         const [kind, category] = key.split("\u0000");
         const { error } = await db.from("transactions").update({ kind, category })
@@ -255,11 +315,20 @@ export async function syncItem(
     }
   }
 
+  for (const cycle of cycles) {
+    const { error } = await db.rpc("set_card_cycle", cycle);
+    if (error) console.error("card cycle", cycle.p_card, error.message);
+  }
+  await matchBankData(db, userId);
+
   const updated = await db.from("pluggy_items")
     .update({
       last_synced_at: new Date().toISOString(),
       ...(fullHistory && !options.dateFrom && { history_synced_at: new Date().toISOString() }),
       status: item.status ?? null,
+      bank_updated_at: item.lastUpdatedAt ?? null,
+      execution_status: item.executionStatus ?? null,
+      stale_products: staleProducts(item),
       connector_name: bankNameFor(item.connector.name, accounts),
     })
     .eq("item_id", itemId).eq("user_id", userId);
@@ -377,10 +446,10 @@ export async function updateTransactions(db: SupabaseClient, pluggy: Pluggy, use
   if (!event.itemId || !event.accountId || !event.transactionIds?.length) return 0;
   const ids = event.transactionIds.slice(0, 500);
   const { data: existing, error } = await db.from("transactions")
-    .select("id, external_id, card_id, occurred_on, description, amount_cents, installment_count, invoice_month")
+    .select("id, external_id, card_id, occurred_on, description, amount_cents, installment_count, invoice_month, invoice_month_source")
     .eq("user_id", userId).eq("source", "pluggy").in("external_id", ids);
   fail(error);
-  type Stored = { id: string; external_id: string; card_id: string | null; occurred_on: string; description: string; amount_cents: number; installment_count: number | null; invoice_month: string | null };
+  type Stored = { id: string; external_id: string; card_id: string | null; occurred_on: string; description: string; amount_cents: number; installment_count: number | null; invoice_month: string | null; invoice_month_source?: string | null };
   const stored = new Map(((existing ?? []) as Stored[]).map((row) => [row.external_id, row]));
   if (!stored.size) return 0;
 
@@ -407,7 +476,8 @@ export async function updateTransactions(db: SupabaseClient, pluggy: Pluggy, use
     if ((old.installment_count ?? 1) < 2 && date !== old.occurred_on) {
       change.occurred_on = date;
       const card = old.card_id ? cards.get(old.card_id) : undefined;
-      if (card) change.invoice_month = invoiceMonthFor(date, card.closing_day, card.due_day) ?? old.invoice_month;
+      // A month set by the official invoice or by the user stays.
+      if (card && !old.invoice_month_source) change.invoice_month = invoiceMonthFor(date, card.closing_day, card.due_day) ?? old.invoice_month;
     }
     if (!Object.keys(change).length) continue;
     const saved = await db.from("transactions").update(change).eq("id", old.id).eq("user_id", userId);

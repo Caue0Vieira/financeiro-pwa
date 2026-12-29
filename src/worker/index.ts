@@ -4,7 +4,7 @@ import { answer, ChatBodyTooLarge, ChatInputError, quotaExceeded, readChatInput 
 import { categorizeEveryone, categorizePending, type Ai } from "./categorize";
 import { manifestFor } from "./manifest";
 import { PluggyError, pluggyClient, tokenHeader, validSignature, validToken, type Pluggy } from "./pluggy";
-import { deleteTransactions, SyncError, syncItem, updateTransactions } from "./sync";
+import { deleteTransactions, matchBankData, SyncError, syncItem, updateTransactions } from "./sync";
 import { appOwnsItem, canReachPluggy, errorDetail, isDatabaseError, itemRefusalMessage, staleConnections, usableWebhookToken, webhookTokenOf } from "./connections";
 import { marketRefreshDue, refreshMarketData } from "./marketData";
 import { hashToken, newToken, open as openSecret, seal as sealSecret, validKey } from "./credentials";
@@ -312,9 +312,10 @@ async function syncStalest(services: Services, request: Request, context: Contex
   return json(result);
 }
 
-/** After a CSV/OFX import in the app: classifies what arrived without a category. */
+/** After a CSV/OFX import in the app: classifies what arrived without a category and matches it. */
 async function categorize(services: Services, request: Request) {
   const userId = await signedInUser(services, request);
+  await matchBankData(services.db, userId);
   return json({ categorized: await autoCategorize(services, userId) });
 }
 

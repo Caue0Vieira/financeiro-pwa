@@ -75,7 +75,12 @@ function memoryDb(seed = {}) {
     };
     return chain;
   };
-  return { tables: () => tables, from };
+  const calls = [];
+  const rpc = async (name, args) => {
+    calls.push({ name, args });
+    return { data: null, error: null };
+  };
+  return { tables: () => tables, from, rpc, calls };
 }
 
 const user = 'user-1';
@@ -88,6 +93,7 @@ const pluggy = (transactions) => ({
   ],
   transactions: async (accountId, { ids } = {}) => (transactions[accountId] ?? []).filter((tx) => !ids || ids.includes(tx.id)),
   investments: async () => [],
+  bills: async () => [],
   connector: async () => ({ id: 1, products: [] }),
 });
 

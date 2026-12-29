@@ -261,6 +261,7 @@ export function createDemoService(): FinanceService {
         cashIn: cash.reduce((sum, entry) => sum + Math.max(0, entry.amount), 0),
         cashOut: cash.reduce((sum, entry) => sum + Math.max(0, -entry.amount), 0),
         invested: investments.reduce((total, investment) => total + investment.value, 0),
+        ...(redeemed.size > 0 && { redeemedInvestments: [...redeemed.values()].map(({ id, name }) => ({ id, name })) }),
         netWorthHistory: netWorthHistory(),
         recent: confirmed.slice(0, 6),
         upcoming,

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import type { BankConnection, Dashboard, FinanceService, InvestmentMovement, InvestmentPlan } from "../../contracts";
 import { periodGain, type MonthlyReturn } from "../../investments/analysis";
 import { signedPercent, termsLabel } from "../../investments/labels";
@@ -8,6 +8,8 @@ import { HistoryChart } from "../components/HistoryChart";
 import { dateLabel, money, monthName } from "../format";
 import type { FinanceCommands, OpenEditor } from "../types";
 import { movementLabel, portfolioAllocation } from "../assistantContext";
+import type { WithRedemptions } from "../../backend/redeemed";
+import { useOnline } from "../useOnline";
 
 const ranges = [
   [1, "1M"],
@@ -22,8 +24,8 @@ const percent = (value: number) => value.toLocaleString("pt-BR", { style: "perce
 type View = "portfolio" | "returns" | "movements";
 
 export default function Investments({ data, setModal, commands, onConnections }: {
-  data: Dashboard; setModal: OpenEditor; onConnections?: () => void;
-  commands: Pick<FinanceCommands, "investmentMovements" | "investmentPlan" | "investmentPerformance" | "investmentHistory" | "bankConnections" | "mutate">;
+  data: Dashboard & WithRedemptions; setModal: OpenEditor; onConnections?: () => void;
+  commands: Pick<FinanceCommands, "investmentMovements" | "investmentPlan" | "investmentPerformance" | "investmentHistory" | "bankConnections" | "mutate" | "refresh">;
 }) {
   const [range, setRange] = useState<(typeof ranges)[number][0]>(1);
   const [view, setView] = useState<View>("portfolio");
@@ -45,6 +47,14 @@ export default function Investments({ data, setModal, commands, onConnections }:
   /** Undefined while it loads, null when it could not be read. */
   const [history, setHistory] = useState<Awaited<ReturnType<FinanceService["investmentHistory"]>> | null>();
   const [reconnect, setReconnect] = useState<BankConnection[]>([]);
+  // Positions the bank stopped informing: still in the total, with a value that is old.
+  const silent = data.investments.filter((item) => item.bankSilentSince);
+  const redemptions = data.redeemedInvestments ?? [];
+  const online = useOnline();
+  const [answering, setAnswering] = useState("");
+  const [answerError, setAnswerError] = useState("");
+  // The button pressed leaves the screen: focus goes to the one that reverses it.
+  const focusNext = useRef("");
   const activityFrom = from || "1900-01-01";
   const activityKey = activityFrom + ":" + today;
   const movements = activity?.key === activityKey ? activity.rows : [];
@@ -96,6 +106,31 @@ export default function Investments({ data, setModal, commands, onConnections }:
     return () => { active = false; };
   }, [commands.investmentPlan, data]);
 
+  useEffect(() => {
+    if (!focusNext.current) return;
+    const button = document.querySelector<HTMLButtonElement>(`[data-answer="${focusNext.current}"]:not(:disabled)`);
+    if (!button) return;
+    button.focus();
+    focusNext.current = "";
+  }, [data, answering]);
+
+  async function answerRedemption(type: "confirmInvestmentRedeemed" | "undoInvestmentRedeemed", id: string) {
+    if (answering) return;
+    setAnswering(id);
+    setAnswerError("");
+    try {
+      await commands.mutate({ type, id });
+      focusNext.current = `${type === "confirmInvestmentRedeemed" ? "undo" : "redeem"}:${id}`;
+      // A failed refresh has its own notice on top of the app.
+      await commands.refresh().catch(() => {});
+      setRevision((value) => value + 1);
+    } catch {
+      setAnswerError("Não deu para salvar agora. Tente de novo.");
+    } finally {
+      setAnswering("");
+    }
+  }
+
   async function deleteMovement(id: string) {
     if (deleting) return;
     setDeleting(true);
@@ -144,6 +179,12 @@ export default function Investments({ data, setModal, commands, onConnections }:
               </p>
             )
           )}
+          {silent.length > 0 && (
+            <p className="stale-total">
+              Inclui {money(silent.reduce((sum, item) => sum + item.value, 0))} que o banco não atualiza desde{" "}
+              {dateLabel(silent.map((item) => item.bankSilentSince!).sort()[0])}.
+            </p>
+          )}
         </header>
         <HistoryChart series={series} name="Patrimônio" empty="Registre avaliações em datas diferentes para ver a evolução." />
       </section>
@@ -177,10 +218,27 @@ export default function Investments({ data, setModal, commands, onConnections }:
           ).join(" · ")}</p>
         )}
         {reconnect.length > 0 && (
-          <p className="portfolio-note" role="status">
-            Para trazer seus investimentos sozinho, atualize {reconnect.map(({ bank }) => bank).join(", ")} no Pluggy Passport e toque em Sincronizar.{" "}
-            {onConnections && <button className="text-button" onClick={onConnections}>Abrir Open Finance</button>}
-          </p>
+          <div className="portfolio-silent portfolio-wide">
+            <p role="status">
+              {reconnect.length === 1 ? "A conexão com " : "As conexões com "}
+              {reconnect.map(({ bank }) => bank).join(", ")}
+              {reconnect.length === 1 ? " não traz investimentos." : " não trazem investimentos."}
+            </p>
+            {onConnections && <button type="button" className="button secondary" onClick={onConnections}>Abrir Open Finance</button>}
+          </div>
+        )}
+        {redemptions.map((item) => (
+          <div className="portfolio-silent portfolio-wide" key={item.id}>
+            <p role="status">{item.name}: marcado como resgatado.</p>
+            <button type="button" className="button secondary" data-answer={`undo:${item.id}`} disabled={!online || answering !== ""}
+              aria-label={`Desfazer o resgate de ${item.name}`} onClick={() => void answerRedemption("undoInvestmentRedeemed", item.id)}>
+              Desfazer
+            </button>
+          </div>
+        ))}
+        {answerError && <p className="portfolio-note" role="alert">{answerError}</p>}
+        {silent.length > 1 && (
+          <p className="portfolio-note">O banco parou de informar {silent.length} destes investimentos. Os valores deles são os últimos que vieram.</p>
         )}
         {data.investments.length === 0 ? (
           <p className="portfolio-note">
@@ -222,6 +280,17 @@ export default function Investments({ data, setModal, commands, onConnections }:
                 ) : (
                   <button className="transaction portfolio-row" onClick={() => setModal({ type: "investment", item })}
                     aria-label={`Editar ${item.name}`}>{body}</button>
+                )}
+                {item.bankSilentSince && (
+                  <div className="portfolio-silent">
+                    <p>{silent.length > 1
+                      ? `Parado desde ${dateLabel(item.bankSilentSince)}`
+                      : `O banco parou de informar desde ${dateLabel(item.bankSilentSince)}. Este é o último valor.`}</p>
+                    <button type="button" className="button secondary" data-answer={`redeem:${item.id}`} disabled={!online || answering !== ""}
+                      aria-label={`Já resgatei ${item.name}`} onClick={() => void answerRedemption("confirmInvestmentRedeemed", item.id)}>
+                      Já resgatei
+                    </button>
+                  </div>
                 )}
                 {expanded && analysis && (
                   <div className="portfolio-detail">
@@ -292,7 +361,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
         {activity?.key === activityKey && !activity.error && !movements.length && <p className="portfolio-note">Nenhuma movimentação nesse período.</p>}
         {movements.slice(0, allMovements ? 30 : 5).map((item) => <div className="transaction" key={item.id}>
           <span className="transaction-info"><strong>{movementLabel[item.kind]} · {money(item.amount)}</strong>
-            <span>{data.investments.find(({ id }) => id === item.investmentId)?.name} · {dateLabel(item.date)}</span>
+            <span>{[...data.investments, ...redemptions].find(({ id }) => id === item.investmentId)?.name} · {dateLabel(item.date)}</span>
           </span>
           {item.source === "pluggy" ? <span className="badge">Automático</span> : selectedMovement === item.id ? <>
             <button className="button secondary" disabled={deleting} onClick={() => setSelectedMovement("")}>Voltar</button>

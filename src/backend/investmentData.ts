@@ -80,11 +80,13 @@ export function investmentFromRow(x: any): Investment {
 
 /** The investment with what the app works out by itself; `value` becomes today's estimate. */
 export function withAnalysis(investment: Investment, market: MarketData, today: string, lots?: Lots): Investment {
+  // The bank stopped informing it: nothing is estimated on top of the last value it sent.
+  const silent = Boolean(investment.bankSilentSince);
   const analysis = analyzeInvestment({
     name: investment.name, assetClass: investment.assetClass, value: investment.value, grossValue: investment.grossValue, contributed: investment.contributed,
-    updatedOn: investment.updatedOn, source: investment.source, indexer: investment.indexer, ratePct: investment.ratePct,
+    updatedOn: investment.updatedOn, source: silent ? undefined : investment.source, indexer: investment.indexer, ratePct: investment.ratePct,
     issuedOn: investment.issuedOn, quantity: investment.quantity, maturesOn: investment.maturesOn, lots,
-  }, { today, rates: market.rates, treasury: market.treasury });
+  }, { today: silent ? investment.updatedOn : today, rates: market.rates, treasury: market.treasury });
   return { ...investment, value: analysis.value, analysis };
 }
 

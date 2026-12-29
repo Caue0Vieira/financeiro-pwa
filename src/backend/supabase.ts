@@ -9,6 +9,7 @@ import { normalizePreferences } from "../notices";
 import { summaryFrom } from "../summary";
 import { buildInvoices, cardDaysOf, loadInvoices, pendingCardCharges, type DateOverride } from "./invoices";
 import { investmentFromRow, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
+import { redemptionsOf } from "./redeemed";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { endSession } from "../frontend/signOut";
 import type {
@@ -1038,6 +1039,7 @@ export function createSupabaseService(
       const lots = held.some((x) => x.source === "pluggy") ? await loadLots(db) : new Map();
       const portfolio = held.map((x) => withAnalysis(x, market, today, lots.get(x.id)));
       return {
+        ...redemptionsOf(investments, today),
         month,
         profile: { name: profile[0]?.name ?? "", avatarUrl },
         received,

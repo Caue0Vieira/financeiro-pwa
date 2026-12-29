@@ -335,3 +335,20 @@ test('uma conta grande demais para uma execução não fica pela metade para sem
   assert.equal(next.answer.partial, undefined);
   await env.close();
 });
+
+test('duas contas e sete cartões com posições zeradas: os investimentos não estouram o limite', async () => {
+  const env = await environment({ perAccount: 30, banks: 2, cards: 7, ai: false });
+  const position = (i, extra) => ({ id: `aplic${i}`, name: `CDB ficticio ${i}`, type: 'FIXED_INCOME', balance: 5000, amountOriginal: 4800, date: day(0), status: 'ACTIVE', ...extra });
+  const handle = env.pluggy.handle.bind(env.pluggy);
+  let positions = Array.from({ length: 10 }, (_, i) => position(i));
+  env.pluggy.handle = (url) => (url.pathname === '/investments' ? { totalPages: 1, results: positions } : handle(url));
+  await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } });
+  for (let i = 0; i < 3; i++) await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+  positions = positions.map((row, i) => (i < 6 ? position(i, { balance: 0, status: 'TOTAL_WITHDRAWAL' }) : row));
+  for (let i = 0; i < 3; i++) {
+    const result = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+    env.within('sincronizar', result);
+    assert.notEqual(result.answer.investments.status, 'error');
+  }
+  await env.close();
+});

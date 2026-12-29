@@ -455,8 +455,8 @@ export async function syncItem(
     report?.("status", updated.error);
     warnings.push(`Lançamentos importados, mas falhou ao gravar o status da conexão: ${errorDetail(updated.error)}`);
   }
-  // Listing, saving and marking take up to 7 requests; each movement read is one more.
-  const reads = budget ? Math.min(options.maxMovementReads ?? 6, budget.left - 7) : options.maxMovementReads;
+  // Listing, saving and marking take up to 10 requests; each movement read is one more.
+  const reads = budget ? Math.min(options.maxMovementReads ?? 6, budget.left - 10) : options.maxMovementReads;
   const investments = reads !== undefined && reads < 0
     ? { status: "later" as const, imported: 0 }
     : await syncInvestments(db, pluggy, userId, item, { maxMovementReads: reads });

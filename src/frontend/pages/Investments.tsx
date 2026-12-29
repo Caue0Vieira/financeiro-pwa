@@ -42,6 +42,8 @@ export default function Investments({ data, setModal, commands, onConnections, o
   const [redeemError, setRedeemError] = useState<{ id: string; text: string }>();
   /** The button pressed leaves the screen: focus goes to the one that takes its place. */
   const [focusNext, setFocusNext] = useState("");
+  /** Undos the database already refused: the button stops asking to be tapped. */
+  const [refused, setRefused] = useState<string[]>([]);
   const online = useOnline();
   const allocation = portfolioAllocation(data);
   const today = todayInSaoPaulo();
@@ -110,7 +112,8 @@ export default function Investments({ data, setModal, commands, onConnections, o
 
   useEffect(() => {
     if (!focusNext || saving) return;
-    const next = document.querySelector<HTMLButtonElement>(`[data-focus="${focusNext}"]`);
+    // In order of preference: the first one still on the screen.
+    const next = focusNext.split(" ").map((key) => document.querySelector<HTMLButtonElement>(`[data-focus="${key}"]`)).find(Boolean);
     if (!next) return;
     next.focus();
     setFocusNext("");
@@ -123,14 +126,19 @@ export default function Investments({ data, setModal, commands, onConnections, o
     setFocusNext("");
     try {
       await commands.mutate({ type, id });
-      setFocusNext(`${type === "confirmInvestmentRedeemed" ? "undo" : "position"}:${id}`);
+      setFocusNext(type === "confirmInvestmentRedeemed" ? `undo:${id}` : `redeem:${id} position:${id}`);
     } catch (error) {
       setRedeemError({ id, text: error instanceof Error ? error.message : "Não consegui salvar. Tente de novo." });
+      // CT001: another position took its place, so asking again can't work.
+      if ((error as { code?: string }).code === "CT001") setRefused((current) => [...current, id]);
+      // Back to the button that was pressed (or to the position, if it left the screen).
+      setFocusNext(type === "confirmInvestmentRedeemed" ? `redeem:${id} position:${id}` : `undo:${id} redeem:${id} position:${id}`);
     }
     // Also after a failure: the bank may have informed the position again in the meantime.
     await onChanged().catch(() => setRedeemError((current) => current ?? { id, text: "Não consegui atualizar a tela. Recarregue o app." }));
     setRevision((value) => value + 1);
-    setSaving("");
+    // The rows just moved: a second tap aimed at the old place must not press anything.
+    setTimeout(() => setSaving(""), 600);
   }
 
   async function deleteMovement(id: string) {
@@ -151,7 +159,7 @@ export default function Investments({ data, setModal, commands, onConnections, o
   // The position (or its undo line) may be gone by the time the answer arrives.
   const looseError = redeemError && ![...data.investments, ...redeemed].some(({ id }) => id === redeemError.id);
   const redeemButton = (item: { id: string; name: string }) => (
-    <button className="button secondary" data-focus={`position:${item.id}`} aria-label={`Já resgatei ${item.name}`}
+    <button className="button secondary" data-focus={`redeem:${item.id}`} aria-label={`Já resgatei ${item.name}`}
       disabled={!online || saving !== ""} onClick={() => void redeem("confirmInvestmentRedeemed", item.id)}>Já resgatei</button>
   );
   // One list at a time keeps the screen short; a tab only exists when it has something to show.
@@ -236,7 +244,8 @@ export default function Investments({ data, setModal, commands, onConnections, o
             <div className="silent-action redeemed">
               <span role="status">{item.name}: marcado como resgatado.</span>
               <button className="button secondary" data-focus={`undo:${item.id}`} aria-label={`Desfazer o resgate de ${item.name}`}
-                disabled={!online || saving !== ""} onClick={() => void redeem("undoInvestmentRedeemed", item.id)}>Desfazer</button>
+                disabled={!online || saving !== ""} aria-disabled={refused.includes(item.id) || undefined}
+                onClick={() => { if (!refused.includes(item.id)) void redeem("undoInvestmentRedeemed", item.id); }}>Desfazer</button>
             </div>
             {errorOf(item.id)}
           </Fragment>
@@ -281,7 +290,7 @@ export default function Investments({ data, setModal, commands, onConnections, o
                 {imported ? (
                   // Open Finance keeps it up to date: nothing to edit, the details open instead.
                   <button className="transaction portfolio-row" aria-expanded={expanded}
-                    data-focus={tucked ? `position:${item.id}` : undefined}
+                    data-focus={`position:${item.id}`}
                     onClick={() => setOpenAsset(expanded ? "" : item.id)}>{body}</button>
                 ) : (
                   <button className="transaction portfolio-row" onClick={() => setModal({ type: "investment", item })}
@@ -289,8 +298,8 @@ export default function Investments({ data, setModal, commands, onConnections, o
                 )}
                 {item.bankSilentSince && !tucked && (
                   <div className="silent-action">
-                    <span>{silent > 1 ? `Sem informação desde ${dateLabel(item.bankSilentSince)}`
-                      : `O banco parou de informar desde ${dateLabel(item.bankSilentSince)}. Este é o último valor.`}</span>
+                    <span>{silent > 1 ? `Sem informação desde ${dateLabel(item.updatedOn)}`
+                      : `O banco parou de informar desde ${dateLabel(item.updatedOn)}. Este é o último valor.`}</span>
                     {redeemButton(item)}
                   </div>
                 )}

@@ -4,7 +4,7 @@ body { margin: 0; }
 h1, h2, h3, p { margin: 0; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; }
-:disabled { cursor: not-allowed; opacity: .55; }
+:disabled, [aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 ::selection { background: var(--selection-bg); color: var(--selection-text); }
 svg { display: block; flex: none; }

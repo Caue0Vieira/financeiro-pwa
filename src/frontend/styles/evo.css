@@ -7,6 +7,9 @@
 .evo-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
 .evo-actions .button { justify-content: center; }
 :root[data-theme] .button.evo-tonal:not(.secondary):not(.danger) { background: var(--accent-soft); color: var(--accent); box-shadow: none; }
+/* As duas respostas têm contorno, para a suave não sumir no cartão. */
+:root[data-theme] .evo-actions .button.secondary { border: 1px solid color-mix(in srgb, var(--text) 50%, transparent); }
+:root[data-theme] .evo-actions .button.evo-tonal { border: 1px solid var(--accent); }
 .evo-actions .button:disabled, .evo-link:disabled { opacity: .5; }
 /* a row that opens its proof */
 button.transaction { width: 100%; background: transparent; text-align: left; }

@@ -24,28 +24,31 @@ const part = (id, n, days, amount = 100) => ({ id, date: when(days), description
   status: days > 0 ? 'PENDING' : 'POSTED', creditCardMetadata: { installmentNumber: n, totalInstallments: 4 } });
 const announced = [part('a1', 1, -5), part('a2', 2, 25), part('a3', 3, 55), part('a4', 4, 85)];
 
-async function environment(first) {
+async function environment(first, second) {
   const mock = await mockSupabase();
+  let earlierReads = 0;
   const db = createClient('http://supabase.ficticio', 'service-ficticia', {
     auth: { persistSession: false }, db: { retry: false },
     global: { fetch: async (input, init) => {
       const request = new Request(input, init);
+      if (request.method === 'GET' && request.url.includes('installment_count=gt.1')) earlierReads++;
       return mock.fetch(new URL(request.url), request.method, request.headers, await request.text());
     } },
   });
   await mock.query('insert into public.pluggy_items(user_id, item_id, connector_name) values ($1,$2,$3)', [owner, itemId, 'Banco Fictício']);
-  const bank = { list: first, status: 'UPDATED' };
+  const bank = { list: first, other: second, status: 'UPDATED' };
   const pluggy = {
     item: async () => ({ id: itemId, status: bank.status, executionStatus: 'SUCCESS', products: ['TRANSACTIONS'], connector: { id: 1, name: 'Banco Fictício' } }),
-    accounts: async () => [{ id: 'cartao', type: 'CREDIT', name: 'Cartão', balance: 100, creditData: {} }],
+    accounts: async () => (second ? ['cartao', 'outro'] : ['cartao']).map((id) => ({ id, type: 'CREDIT', name: id, balance: 100, creditData: {} })),
     bills: async () => [],
-    transactions: async (id, { dateFrom } = {}) => bank.list.filter((tx) => !dateFrom || tx.date.slice(0, 10) >= dateFrom),
+    transactions: async (id, { dateFrom } = {}) => bank[id === 'cartao' ? 'list' : 'other'].filter((tx) => !dateFrom || tx.date.slice(0, 10) >= dateFrom),
     investments: async () => [],
     investmentTransactions: async () => [],
     connector: async () => ({ id: 1, products: [] }),
   };
-  const sync = async (list) => {
+  const sync = async (list, other) => {
     if (list) bank.list = list;
+    if (other) bank.other = other;
     await syncItem(db, pluggy, owner, itemId);
     assert.deepEqual(mock.failures, []);
   };
@@ -53,7 +56,9 @@ async function environment(first) {
   const rows = async () => (await mock.query(`select installment_number as n, -amount_cents as cents, status from public.transactions
     where card_id is not null order by installment_number nulls last, cents, status`)).map((r) => `${r.n}:${r.cents}:${r.status}`);
   await sync();
-  return { mock, bank, sync, rows };
+  /** Days go by: the entry, here and at the bank, gets old. */
+  const age = (id, days) => mock.query('update public.transactions set occurred_on = current_date - $2::int where external_id = $1', [id, days]);
+  return { mock, bank, sync, rows, age, earlierReads: () => earlierReads };
 }
 const plan = (...rows) => rows;
 const planned = plan('1:10000:confirmed', '2:10000:planned', '3:10000:planned', '4:10000:planned');
@@ -197,5 +202,36 @@ test('with two equal purchases, one paid early and still announced, the number n
     await e.sync(read);
     assert.deepEqual(await fourths(), ['4:10000:confirmed', '4:10000:confirmed']);
   }
+  await e.mock.db.close();
+});
+
+test('days later, an early payment that left the read window still stands for the announcement: one read more, none on a plain day', async () => {
+  const still = (id, n, days) => ({ ...part(id, n, days), status: 'PENDING' });
+  const purchase = (p) => [part(`${p}1`, 1, -61), part(`${p}2`, 2, -31), still(`${p}3`, 3, -1), still(`${p}4`, 4, 29)];
+  for (const cards of [['a'], ['a', 'b']]) {
+    const [first, second] = cards.map(purchase);
+    const e = await environment(first, second);
+    await e.sync();
+    assert.equal(e.earlierReads(), 0, 'a plain day');
+    const paid = cards.map((p) => [...purchase(p), part(`x${p}`, 4, -3)]);
+    await e.sync(...paid);
+    for (const p of cards) await e.age(`x${p}`, 20);
+    const later = cards.map((p) => [...purchase(p), part(`x${p}`, 4, -20)]);
+    for (let day = 0; day < 2; day++) {
+      const before = e.earlierReads();
+      await e.sync(...later);
+      assert.deepEqual((await e.rows()).filter((row) => row.startsWith('4:')), cards.map(() => '4:10000:confirmed'));
+      assert.equal(e.earlierReads() - before, 1, 'one for all cards');
+    }
+    await e.mock.db.close();
+  }
+});
+
+test('a finished purchase from months ago does not stand for the installments of a new equal one', async () => {
+  const finished = [-300, -270, -240, -210].map((days, i) => part(`v${i + 1}`, i + 1, days));
+  const e = await environment(finished);
+  // The new one shows up with its first charge already out of reach.
+  await e.sync([...finished, ...[2, 3, 4].map((n) => ({ ...part(`n${n}`, n, (n - 1) * 30 - 20), status: 'PENDING' }))]);
+  assert.deepEqual((await e.rows()).filter((row) => row.endsWith('planned')), ['2:10000:planned', '3:10000:planned', '4:10000:planned']);
   await e.mock.db.close();
 });

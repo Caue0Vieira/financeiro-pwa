@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { appliedFrom, leavesGap, assetClassOf, mapInvestment, mapMovement, movementKindOf, syncInvestments, yieldTerms } from './investments.ts';
+import { investmentFromRow, noMarketData, withAnalysis } from '../backend/investmentData.ts';
 import { marketRefreshDue, refreshMarketData, refreshMarketRates, refreshTreasuryPrices } from './marketData.ts';
 import { saoPauloDate } from './mapping.ts';
 import { PluggyError } from './pluggy.ts';
@@ -702,4 +703,28 @@ test('3: an operation with units and no value marks the history as holed, for go
   await syncInvestments(db, pluggyFake({ investments: [stock], transactions: { 'inv-petr4': [bought(150)] } }), user, item);
   assert.equal(db.tables().investments[0].history_gap, true);
   assert.deepEqual([leavesGap(transfer), leavesGap(bought(1)), leavesGap({ id: 'x', date: '2026-04-02', type: 'INTEREST', quantity: 5, amount: 0 })], [true, false, false]);
+});
+
+test('D1: a new application read without the bank cost does not keep the old one', async () => {
+  const cases = [['CDB sem quantidade', cdb], ['CDB com quantidade 1', { ...cdb, quantity: 1 }],
+    ['fundo sem quantidade', fund], ['fundo com quantidade 1', { ...fund, quantity: 1 }]];
+  for (const [name, asset] of cases) {
+    const db = memoryDb({ pluggy_items: seedItem() });
+    const first = buy('op-1', '2026-06-01', 1_000);
+    const sync = (sent, transactions) => syncInvestments(db,
+      pluggyFake({ investments: [{ ...asset, ...sent }], transactions: { [asset.id]: transactions } }), user, item);
+    await sync({ amountOriginal: 1_000, balance: 1_100, amount: 1_100 }, [first]);
+    const added = { amountOriginal: null, balance: 6_100, amount: 6_100 };
+    const transactions = [first, buy('op-2', '2026-12-17', 5_000)];
+    // Twice: the old cost must not come back on the next reading either.
+    for (let run = 0; run < 2; run++) {
+      await sync(added, transactions);
+      const [row] = db.tables().investments;
+      assert.equal(row.bank_cost_cents, null, name);
+      // What the sheet shows: R$ 100 of gain or no result, never the application as gain.
+      const movements = db.tables().investment_movements.map((movement) => ({ date: movement.occurred_on, kind: movement.kind, amount: movement.amount_cents }));
+      const { position } = withAnalysis(investmentFromRow(row), noMarketData(), '2026-12-29', movements);
+      assert.ok([undefined, 10_000].includes(position.gain), `${name}: ${position.gain}`);
+    }
+  }
 });

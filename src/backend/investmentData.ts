@@ -77,24 +77,28 @@ export function investmentFromRow(x: any): Investment {
     ...(x.quantity != null && { quantity: Number(x.quantity) }),
     ...(x.pluggy_type && { pluggyType: x.pluggy_type }),
     ...(x.bank_cost_cents != null && { bankCost: Number(x.bank_cost_cents) }),
+    ...(x.bank_silent_since && { bankSilentSince: x.bank_silent_since }),
   };
 }
 
 /** The investment with what the app works out by itself; `value` becomes today's estimate. */
 export function withAnalysis(investment: Investment, market: MarketData, today: string, movements: readonly PositionMovement[] = []): Investment {
   const imported = investment.source === "pluggy";
+  const stale = Boolean(investment.bankSilentSince);
   const position = (value: number) => positionOf({
     tradable: isTradable(investment.pluggyType), quantity: investment.quantity, value,
-    bankCost: investment.bankCost, issuedOn: investment.issuedOn,
+    bankCost: investment.bankCost, issuedOn: investment.issuedOn, stale,
   }, movements);
   // Of what was imported, only a cost that is known counts as applied: a partial history would invent a yield.
   const cost = imported ? position(investment.value).cost : undefined;
   const contributed = imported ? cost ?? 0 : investment.contributed;
+  // An old or zeroed balance yields nothing worth telling: the analysis gets no amount to compare with.
+  const compared = imported && (stale || investment.value <= 0) ? 0 : contributed;
   // Applications (positive) and money out (negative) by date; left out when they fall short of the cost.
   const lots = movements.map(({ date, kind, amount }) => ({ date, amount: (kind === "contribution" ? 1 : -1) * amount }));
   const covered = lots.reduce((sum, lot) => sum + Math.max(lot.amount, 0), 0) >= contributed * 0.99;
   const analysis = analyzeInvestment({
-    name: investment.name, assetClass: investment.assetClass, value: investment.value, grossValue: investment.grossValue, contributed,
+    name: investment.name, assetClass: investment.assetClass, value: investment.value, grossValue: investment.grossValue, contributed: compared,
     updatedOn: investment.updatedOn, source: investment.source, indexer: investment.indexer, ratePct: investment.ratePct,
     issuedOn: investment.issuedOn, quantity: investment.quantity, maturesOn: investment.maturesOn, lots: covered ? lots : undefined,
   }, { today, rates: market.rates, treasury: market.treasury });

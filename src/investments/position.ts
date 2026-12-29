@@ -69,6 +69,8 @@ export type PositionInput = {
   value: number;
   /** Cents the bank says were applied (Pluggy's amountOriginal). */
   bankCost?: number | null;
+  /** The bank stopped informing this position: the value is an old one. */
+  stale?: boolean;
   issuedOn?: string | null;
 };
 
@@ -129,13 +131,14 @@ export function positionOf(input: PositionInput, movements: readonly PositionMov
   const quantity = positive(input.quantity) ? input.quantity : null;
 
   const result = (basis: "history" | "bank", cost: number): Position => {
+    // With an old or zeroed value only the cost is still true: no average and no result from it.
+    const current = !input.stale && input.value > 0;
     const gain = input.value - cost;
     return {
       basis,
       cost: Math.round(cost),
-      ...(input.tradable && quantity && { average: cost / quantity }),
-      gain: Math.round(gain),
-      gainPct: (gain / cost) * 100,
+      ...(current && input.tradable && quantity && { average: cost / quantity }),
+      ...(current && { gain: Math.round(gain), gainPct: (gain / cost) * 100 }),
       trades,
     };
   };

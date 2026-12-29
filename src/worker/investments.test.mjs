@@ -530,7 +530,7 @@ test('rates: the BCB 404 "Value(s) not found" of a window without a new value is
   assert.equal(other.tables().market_refresh_log.find((row) => row.source === 'market_rates').ok, false, 'a 404 without the BCB message stays an error');
 });
 
-test('the units, prices and fees of each operation are saved, and the bank cost never outlives the balance it came with', async () => {
+test('the units, prices and fees of each operation are saved, and the bank cost never outlives the quantity it was for', async () => {
   const db = memoryDb({ pluggy_items: seedItem() });
   const transactions = { 'inv-petr4': [{ id: 'op-1', date: '2026-03-02', type: 'BUY', quantity: 100, value: 30, amount: 3000, expenses: { brokerageFee: 2 } }] };
   const investments = [{ ...stock, amountOriginal: 3002 }];
@@ -541,7 +541,29 @@ test('the units, prices and fees of each operation are saved, and the bank cost 
   // A balance the bank stops informing keeps the last one, with the cost that came with it.
   await syncInvestments(db, pluggyFake({ investments: [{ ...stock, amountOriginal: null, balance: 0, amount: 0 }], transactions }), user, item);
   assert.equal(db.tables().investments[0].bank_cost_cents, 300200);
-  // A fresh balance without a cost drops the old one: the quantity may have changed since.
-  await syncInvestments(db, pluggyFake({ investments: [{ ...stock, amountOriginal: null }], transactions }), user, item);
+  // Another quantity without a cost drops the old one.
+  await syncInvestments(db, pluggyFake({ investments: [{ ...stock, quantity: stock.quantity + 1, amountOriginal: null }], transactions }), user, item);
   assert.equal(db.tables().investments[0].bank_cost_cents, null);
+});
+
+test('a zeroed quantity or cost arriving later does not erase what was known', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const sync = (sent) => syncInvestments(db, pluggyFake({ investments: [{ ...stock, ...sent }], transactions: {} }), user, item);
+  const known = () => { const [row] = db.tables().investments; return [Number(row.value_cents), row.quantity, row.bank_cost_cents, row.contributed_cents]; };
+  await sync({ quantity: 100, amountOriginal: 3000 });
+  const [value] = known();
+  assert.ok(value > 0);
+
+  // What Pluggy sends today: quantity and balance zero. The position is held with everything it had.
+  await sync({ quantity: 0, balance: 0, amount: 0, amountOriginal: 0 });
+  assert.deepEqual(known(), [value, 100, 300000, 300000]);
+  assert.ok(db.tables().investments[0].bank_silent_since);
+
+  // A balance again, still with quantity and cost zeroed.
+  await sync({ quantity: 0, amountOriginal: 0 });
+  assert.deepEqual(known(), [value, 100, 300000, 300000]);
+
+  // Another quantity without a cost: the old cost was for the old quantity and would be a wrong average.
+  await sync({ quantity: 130, amountOriginal: 0 });
+  assert.deepEqual(known().slice(1, 3), [130, null]);
 });

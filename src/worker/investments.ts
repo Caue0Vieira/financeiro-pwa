@@ -224,6 +224,17 @@ type Existing = {
   value_cents: number; gross_cents: number | null; as_of: string; quantity: number | null; bank_silent_since: string | null;
   name: string; matures_on: string | null; bank_cost_cents: number | null;
 };
+/**
+ * A quantity or a cost that arrives zeroed (or missing) doesn't erase what was known. The cost goes
+ * only when another quantity arrives without one: it was for the old quantity and would give a
+ * wrong average.
+ */
+function keepKnown<Row extends { quantity: number | null; bank_cost_cents: number | null; closed: boolean }>(row: Row, before: Existing | undefined): Row {
+  if (!before || row.closed) return row;
+  const known = before.quantity === null ? null : Number(before.quantity);
+  const same = !row.quantity || known === null || Math.abs(row.quantity - known) <= 1e-6;
+  return { ...row, quantity: row.quantity || (known ?? row.quantity), bank_cost_cents: row.bank_cost_cents ?? (same ? before.bank_cost_cents : null) };
+}
 /** A position with money in it: only a redemption the bank also reports takes it to zero. */
 const holds = (row: Existing | undefined): row is Existing => Boolean(row && !row.closed && Number(row.value_cents) > 0);
 
@@ -376,8 +387,9 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     settled.set(row.id, out);
     return out;
   };
-  const rows = mapped.map((row) => {
-    const before = known.get(row.external_id);
+  const rows = mapped.map((sentRow) => {
+    const before = known.get(sentRow.external_id);
+    const row = keepKnown(sentRow, before);
     if (!holds(before) || row.value_cents > 0) return { ...row, bank_silent_since: null };
     const sent = list.find((investment) => investment.id === row.external_id)!;
     if (!((sent.balance ?? sent.amount ?? 0) > 0) && isSettled(before)) return { ...row, bank_silent_since: null };

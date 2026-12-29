@@ -111,3 +111,22 @@ test('renda fixa: custo do banco primeiro; sem ele, só se as aplicações come�
 test('só ações, FIIs e ETFs têm preço médio', () => {
   assert.deepEqual(['EQUITY', 'ETF', 'FIXED_INCOME', 'MUTUAL_FUND', undefined].map(isTradable), [true, true, false, false, false]);
 });
+
+test('a position the bank stopped informing shows its cost or "incomplete", never an average or a result', () => {
+  const buys = [{ date: '2026-03-02', kind: 'contribution', amount: 300000, type: 'BUY', quantity: 100, unitPrice: 30 }];
+  const held = { tradable: true, quantity: 100, value: 350000, stale: true };
+  const cases = [
+    [positionOf(held, buys), 'history', 300000],
+    [positionOf({ ...held, bankCost: 310000 }, []), 'bank', 310000],
+    [positionOf(held, []), 'incomplete', undefined],
+    [positionOf({ ...held, quantity: 0, bankCost: 310000 }, []), 'incomplete', undefined],
+    [positionOf({ tradable: false, quantity: 0, value: 0, bankCost: 310000 }, []), 'bank', 310000],
+    [positionOf({ tradable: true, quantity: 0, value: 0 }, buys), 'incomplete', undefined],
+    [positionOf({ tradable: false, quantity: 0, value: 0 }, []), 'incomplete', undefined],
+  ];
+  for (const [position, basis, cost] of cases) {
+    assert.equal(position.basis, basis);
+    assert.equal(position.cost, cost);
+    for (const key of ['average', 'gain', 'gainPct']) assert.equal(position[key], undefined, `${basis}: ${key}`);
+  }
+});

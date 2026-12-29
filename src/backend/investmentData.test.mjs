@@ -102,3 +102,17 @@ test('before the migration the performance tab gets an empty answer instead of a
   const offline = { from: () => { throw new Error('rede'); } };
   assert.deepEqual(await loadPerformance(offline), []);
 });
+
+test('a held position reaches the screen with no result and no yield, only what the bank said was applied', () => {
+  const row = { id: 'h', name: 'CDB', contributed_cents: 1000000, value_cents: 1045033, as_of: '2026-12-18', asset_class: 'fixed_income',
+    source: 'pluggy', indexer: 'cdi', rate_pct: 110, issued_on: '2026-06-01', quantity: 1000, bank_silent_since: '2026-12-29' };
+  for (const bank of [1000000, null]) {
+    const result = withAnalysis(investmentFromRow({ ...row, bank_cost_cents: bank }), noMarketData(), '2026-12-29');
+    assert.equal(result.bankSilentSince, '2026-12-29');
+    assert.equal(result.position.basis, bank ? 'bank' : 'incomplete');
+    assert.equal(result.position.gain, undefined);
+    assert.equal(result.position.average, undefined);
+    assert.equal(result.analysis.profit, undefined);
+    assert.equal(result.analysis.cdiShare, undefined);
+  }
+});

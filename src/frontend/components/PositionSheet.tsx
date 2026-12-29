@@ -32,7 +32,7 @@ export function PositionSheet({ item, onClose }: { item: Investment; onClose: ()
         {[item.institution, item.assetCode, termsLabel(item.indexer, item.ratePct), item.maturesOn && `vence em ${dateLabel(item.maturesOn)}`].filter(Boolean).join(" · ")}
       </p>
       <dl className="position-facts">
-        {tradable && item.quantity != null && <div><dt>Quantidade</dt><dd>{quantity(item.quantity)}</dd></div>}
+        {tradable && Boolean(item.quantity) && <div><dt>Quantidade</dt><dd>{quantity(item.quantity!)}</dd></div>}
         {tradable && position?.average !== undefined && <div><dt>Preço médio</dt><dd>{money(Math.round(position.average))}</dd></div>}
         {position?.cost !== undefined && <div><dt>{tradable ? "Total investido" : "Aplicado"}</dt><dd>{money(position.cost)}</dd></div>}
         <div><dt>Valor atual</dt><dd>{money(item.value)}</dd></div>
@@ -43,13 +43,18 @@ export function PositionSheet({ item, onClose }: { item: Investment; onClose: ()
           </div>
         )}
       </dl>
+      {item.bankSilentSince && (
+        <p className="position-note" role="note">
+          O banco parou de informar este ativo em {dateLabel(item.bankSilentSince)}. Sem preço médio nem ganho até ele voltar.
+        </p>
+      )}
       {position?.basis === "incomplete" && (
         <p className="position-note" role="note">
           <strong>Histórico incompleto.</strong>{" "}
           {tradable ? "As compras que o banco enviou não explicam a quantidade atual, então não há preço médio." : "O banco não informa quanto foi aplicado, e as movimentações enviadas não cobrem tudo."}
         </p>
       )}
-      {position?.basis === "bank" && (
+      {position?.basis === "bank" && !item.bankSilentSince && (
         <p className="position-note" role="note">
           {tradable ? "Custo informado pelo banco: as compras enviadas não explicam a quantidade atual." : "Valor aplicado informado pelo banco."}
         </p>

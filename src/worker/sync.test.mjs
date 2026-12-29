@@ -167,6 +167,7 @@ test('purchases in another currency are noted once, and a database without the t
   const purchases = { 'pa-card': [
     { id: 'f1', date: today, description: 'STORE NEBULA', amount: 10, currencyCode: 'USD', amountInAccountCurrency: 55.4 },
     { id: 'f2', date: today, description: 'LOJA', amount: 30, currencyCode: 'BRL' },
+    { id: 'f3', date: today, description: 'MERCADO', amount: 40, currencyCode: 'BRL', amountInAccountCurrency: 40 },
   ] };
   const db = memoryDb({ pluggy_items: [{ item_id: 'item-1', user_id: user, last_synced_at: null, history_synced_at: null }] });
   await syncItem(db, pluggy(purchases), user, 'item-1');
@@ -178,7 +179,7 @@ test('purchases in another currency are noted once, and a database without the t
     pluggy_items: [{ item_id: 'item-1', user_id: user, last_synced_at: null, history_synced_at: null }],
     failUpsert: { code: 'PGRST205', message: 'no table' },
   });
-  assert.equal((await syncItem(before, pluggy(purchases), user, 'item-1')).inserted, 2);
+  assert.equal((await syncItem(before, pluggy(purchases), user, 'item-1')).inserted, 3);
 });
 
 /** The same bank seen through another Pluggy item: new item, new account ids, new transaction ids. */

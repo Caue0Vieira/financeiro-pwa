@@ -81,7 +81,8 @@ button.transaction { width: 100%; background: transparent; text-align: left; }
 .evo-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .evo-legend i { width: 16px; height: 0; border-top: 3px solid var(--primary); border-radius: 2px; }
 .evo-legend i.ref { border-top: 2px dashed var(--muted); }
-.evo-top { margin-bottom: 13px; }
+.evo-top, .evo-top + .period-tabs { margin-bottom: 14px; }
+@media (min-width: 1100px) { .evo-top, .evo-top + .period-tabs { margin-bottom: 16px; } }
 
 /* Fatura do banco */
 .evo-chip { display: inline-flex; flex: none; align-items: center; gap: 5px; min-height: 24px; padding: 3px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: .74rem; font-weight: 720; line-height: 1.25; }

@@ -349,7 +349,7 @@ export async function syncItem(
       for (const tx of fetched) {
         const currency = tx.currencyCode?.toUpperCase() ?? "";
         const amount = Math.round(Math.abs(tx.amount) * 100);
-        if (!tx.amountInAccountCurrency || !/^[A-Z]{3}$/.test(currency) || !amount) continue;
+        if (!tx.amountInAccountCurrency || !/^[A-Z]{3}$/.test(currency) || currency === "BRL" || !amount) continue;
         foreign.push({ user_id: userId, external_id: tx.id, occurred_on: saoPauloDate(tx.date), currency, amount_cents: amount });
       }
       const charged = fetched.filter((tx) => bankFeeOf(tx));

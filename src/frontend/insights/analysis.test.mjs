@@ -7,6 +7,7 @@ import { attention } from "./attention.ts";
 import { cuts, strangeCharges } from "./charges.ts";
 import { installmentPayoff } from "./payoff.ts";
 import { isPurchase, monthStores } from "./purchases.ts";
+import { storeOf } from "./stores.ts";
 
 // Dados fictícios; valores em centavos, despesa negativa como no app.
 const today = "2026-12-29";
@@ -173,6 +174,12 @@ test("compra: contas fixas, transferências e tarifas ficam fora das lojas", () 
   assert.equal(isPurchase(account("ACADEMIA AURORA"), new Set([merchantKey("ACADEMIA AURORA")])), false);
   assert.equal(isPurchase(buy("2026-12-10", 1000, "X", { kind: "transfer" })), false);
   assert.equal(isPurchase(buy("2026-12-10", 1000, "X", { status: "planned" })), false);
+});
+
+test("loja: \"compra\" no nome da loja fica; na frente, é o banco falando", () => {
+  assert.equal(storeOf("SUPERMERCADO BOA COMPRA").name, "Supermercado Boa Compra");
+  assert.equal(storeOf("PG *COMPRA LOJA AURORA").name, "Loja Aurora");
+  assert.equal(storeOf("Compra no débito Padaria Modelo").name, "Padaria Modelo");
 });
 
 test("lojas do mês: só compara quando o mês passado está inteiro", () => {

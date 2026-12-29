@@ -36,7 +36,7 @@ const carriers = /^(mercado ?pago|pag ?seguro|pag ?bank|paypal|pic ?pay|ebanx|re
 const markedCarriers = /^\s*(stone|ton|hotmart|htm)\s*\*/i;
 /** Card descriptor words that name no one; the ones in `suffixes` only at the end of a name. */
 const fillers = new Set([
-  "cp", "pg", "pag", "pagto", "pagamento", "compra", "compras", "ec", "mp", "pp", "paypal", "ebanx", "dm", "iz", "pix",
+  "cp", "pg", "pag", "pagto", "pagamento", "ec", "mp", "pp", "paypal", "ebanx", "dm", "iz", "pix",
   "debito", "credito", "www", "parc", "parcela", "assinatura", "mensalidade", "plano", "pagseguro", "stripe", "cielo",
   "getnet", "sumup",
 ]);
@@ -54,7 +54,8 @@ export function storeOf(description: string): { key: string; name: string } | nu
     .replace(paymentWords, "").replace(carriers, "").replace(paymentWords, "")
     .split(" ").filter((word) => word && !fillers.has(word));
   while (words.length && (suffixes.has(words.at(-1)!) || joiners.has(words.at(-1)!))) words.pop();
-  while (words.length && joiners.has(words[0])) words.shift();
+  // "Compra" in front is the bank talking; after another word it belongs to the name ("Boa Compra").
+  while (words.length && (joiners.has(words[0]) || words[0] === "compra" || words[0] === "compras")) words.shift();
   const key = words.filter((word) => !joiners.has(word)).join(" ");
   const name = words.map((word) => joiners.has(word) ? word : word[0].toUpperCase() + word.slice(1)).join(" ");
   return key ? { key, name } : null;

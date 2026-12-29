@@ -480,7 +480,7 @@ export default function FinanceApp({
       />
     ),
     "commitment-detail": (
-      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} />
+      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} refresh={commands.refresh} />
     ),
     investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} />,
     networth: <NetWorth data={data} navigate={navigate} />,

@@ -1,6 +1,6 @@
 import type { Dashboard, Entry, Recurrence } from "../contracts.ts";
 import { shiftMonth } from "../date.ts";
-import { invoiceAmounts } from "./invoiceAmounts.ts";
+import { invoicesSummary } from "./invoiceAmounts.ts";
 
 /** Subscriptions are recurring expenses in the "Assinaturas" category, the same one merchants and imports use. */
 export const SUBSCRIPTION_CATEGORY = "Assinaturas";
@@ -96,7 +96,7 @@ export function monthBreakdown(data: Pick<Dashboard, "upcoming" | "invoices">): 
     const part = !entry.recurrenceId ? "oneOff" : isSubscription(entry.category) ? "subscriptions" : "fixed";
     parts[part] -= entry.amount;
   }
-  parts.invoices = data.invoices.reduce((sum, invoice) => sum + invoiceAmounts(invoice).left, 0);
+  parts.invoices = invoicesSummary(data.invoices).left;
   return parts;
 }
 

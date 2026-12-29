@@ -16,9 +16,9 @@ export function selectInvoiceAlerts(invoices: Invoice[], today: string) {
   const alerts = [];
   for (const invoice of invoices) {
     const { cardId, month, dueDate } = invoice;
-    const remaining = invoiceAmounts(invoice).left;
+    const { total, paid, left: remaining } = invoiceAmounts(invoice);
     if (!dueDate || dueDate < first || dueDate > last || remaining <= 0) continue;
-    alerts.push({ cardId, month, dueDate, remaining });
+    alerts.push({ cardId, month, dueDate, remaining, total, paid });
   }
   return alerts.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 }

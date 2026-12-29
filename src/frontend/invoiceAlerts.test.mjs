@@ -20,7 +20,7 @@ test("invoice reminders carry balances across the month boundary", () => {
   ], today);
 
   assert.deepEqual(alerts, [
-    { cardId: "partial-payment", month: "2026-11", dueDate: "2026-11-29", remaining: 6500 },
-    { cardId: "last-day", month: "2026-12", dueDate: "2026-12-07", remaining: 2000 },
+    { cardId: "partial-payment", month: "2026-11", dueDate: "2026-11-29", remaining: 6500, total: 10000, paid: 3500 },
+    { cardId: "last-day", month: "2026-12", dueDate: "2026-12-07", remaining: 2000, total: 2000, paid: 0 },
   ]);
 });

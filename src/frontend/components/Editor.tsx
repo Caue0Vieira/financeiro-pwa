@@ -12,6 +12,7 @@ import type {
 } from "../../contracts";
 import { addDays, invoiceDates, todayInSaoPaulo } from "../../date";
 import { Icon } from "./common";
+import { invoiceAmounts } from "../invoiceAmounts";
 import { BankIcon, bankSuggestions, findBank } from "./BankIcon";
 import { CardModelPicker } from "./HomeCardArt";
 import { Field } from "./Field";
@@ -842,7 +843,7 @@ export default function Editor({
             <>
               <p className="form-hint full">
                 Selecione um pagamento de cartão para associar à fatura de {monthName(item.month)}. Valor
-                restante: {money(item.total - item.paid)}.
+                que falta: {money(invoiceAmounts(item).left)}.
               </p>
               <Field label="Mês do pagamento" full>
                 <input
@@ -868,7 +869,8 @@ export default function Editor({
                     setPaymentId(id);
                     const available = selected ? -selected.amount - (selected.allocatedAmount ?? 0) : 0;
                     setSettlementAmount(
-                      selected ? Math.max(0, Math.min(available, item.total - item.paid)) : undefined,
+                      // The server takes at most what the purchases leave open.
+                      selected ? Math.max(0, Math.min(available, invoiceAmounts(item).left, item.total - item.paid)) : undefined,
                     );
                   }}
                 >

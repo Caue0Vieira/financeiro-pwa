@@ -136,9 +136,9 @@ export default function BillView({
                   <button type="button" className="text-button evo-link" onClick={() => setSheet({ kind: "receipt", id: applied.id })}>
                     Ver o pagamento <Icon name="chevronRight" size={15} />
                   </button>
-                ) : invoice.total > invoice.paid && (
+                ) : situation.left > 0 && invoice.total > invoice.paid && (
                   <button type="button" className="text-button evo-link" disabled={!online} onClick={() => openEditor({ type: "settle", item: invoice })}>
-                    {situation.paid ? "Vincular o pagamento" : "Já paguei: vincular pagamento"} <Icon name="chevronRight" size={15} />
+                    Já paguei: vincular pagamento <Icon name="chevronRight" size={15} />
                   </button>
                 )}
               </section>

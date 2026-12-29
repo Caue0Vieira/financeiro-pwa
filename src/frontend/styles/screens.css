@@ -693,5 +693,7 @@
 .silent-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0 10px 52px; color: var(--muted); font-size: .8rem; line-height: 1.4; }
 .silent-action > span { flex: 1 1 150px; min-width: 0; }
 .silent-action.redeemed { padding-left: 0; }
+.portfolio-note.portfolio-error { color: var(--text); font-weight: 700; }
+.portfolio-note.portfolio-error.indented { padding-left: 52px; }
 .portfolio-plan { justify-content: space-between; }
 .portfolio-note .text-button { display: inline; min-height: 0; padding: 0 4px; font-weight: 700; }

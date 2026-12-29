@@ -15,4 +15,4 @@
   -webkit-tap-highlight-color: transparent;
 }
 /* The others already had their own answer. */
-.screen :is(.home-avatar, .networth-card, .profile-budget, .profile-shortcut-tile, .card-row, .commitment-installment, .portfolio-row, .text-button):active { opacity: .84; }
+.screen :is(.home-avatar, .networth-card, .profile-budget, .profile-shortcut-tile, .card-row, .commitment-installment, .portfolio-row, .text-button):not(:disabled):active { opacity: .84; }

@@ -178,6 +178,8 @@ export default function FinanceApp({
     const heading = main.current?.querySelector<HTMLElement>(`.screen[data-page="${page}"] h1`);
     if (!heading) return false;
     moveFocus.current = false;
+    // The person already touched something on the new screen: leave the focus there.
+    if (heading.closest(".screen")?.contains(document.activeElement)) return true;
     heading.focus({ preventScroll: true });
     return true;
   }

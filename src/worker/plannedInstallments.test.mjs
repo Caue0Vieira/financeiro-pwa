@@ -15,7 +15,7 @@ register('data:text/javascript,' + encodeURIComponent(`
     if (/\\.(svg|png|webp)(\\?.*)?$/.test(url)) return { format: 'module', source: 'export default ""', shortCircuit: true };
     return next(url, context);
   }`));
-const { syncItem } = await import('./sync.ts');
+const { syncItem, arrivedInstallments } = await import('./sync.ts');
 
 const itemId = '11111111-1111-4111-8111-111111111111';
 const when = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10) + 'T15:00:00.000Z';
@@ -157,4 +157,45 @@ test('two equal purchases a while apart: the one installment of the older never 
       await e.mock.db.close();
     }
   }
+});
+
+test('an installment paid early stays one, also when the bank still announces it and an earlier one is charged later', async () => {
+  const still = (id, n, days) => ({ ...part(id, n, days), status: 'PENDING' });
+  const charged = [part('a1', 1, -61), part('a2', 2, -31)];
+  const [third, fourth, early] = [still('a3', 3, -1), still('a4', 4, 29), part('x4', 4, -3)];
+  const e = await environment([...charged, third, fourth]);
+  const fourths = async () => (await e.rows()).filter((row) => row.startsWith('4:'));
+  for (const read of [[...charged, early, third, fourth], [...charged, early, part('a3', 3, -1), fourth], null]) {
+    await e.sync(read);
+    assert.deepEqual(await fourths(), ['4:10000:confirmed']);
+  }
+  await e.mock.db.close();
+});
+
+test('charge dates that slide across the end of a month are still the same purchase', () => {
+  const entry = (external_id, n, occurred_on, status = 'confirmed') => ({ external_id, installment_number: n, installment_count: 3,
+    occurred_on, amount_cents: -5000, description: 'LOJA FICTICIA', status });
+  const held = [entry('c1', 1, '2027-01-01'), entry('c2', 2, '2027-01-31'), entry('p3', 3, '2027-03-01', 'planned')]
+    .map((row) => ({ ...row, id: row.external_id, source: 'pluggy' }));
+  const charge = entry('c3', 3, '2027-02-28');
+  const arrived = [];
+  assert.deepEqual(arrivedInstallments([charge, entry('p3', 3, '2027-03-01', 'planned')], [charge], held, arrived), []);
+  assert.deepEqual(arrived.map(({ id, external_id }) => [id, external_id]), [['p3', 'c3']]);
+});
+
+test('with two equal purchases, one paid early and still announced, the number never has a third entry', async () => {
+  const still = (id, n, days) => ({ ...part(id, n, days), status: 'PENDING' });
+  const old = [part('a1', 1, -91), part('a2', 2, -61), part('a3', 3, -31)];
+  const recent = [part('b1', 1, -41), part('b2', 2, -11), still('b3', 3, 19)];
+  const [oldFourth, newFourth] = [still('a4', 4, -1), still('b4', 4, 49)];
+  const e = await environment([...old, ...recent, oldFourth, newFourth]);
+  const fourths = async () => (await e.rows()).filter((row) => row.startsWith('4:'));
+  const early = part('x4', 4, -10);
+  await e.sync([...old, ...recent, early, oldFourth, newFourth]);
+  assert.equal((await fourths()).length, 2);
+  for (const read of [[...old, ...recent, early, part('a4', 4, -1), newFourth], null]) {
+    await e.sync(read);
+    assert.deepEqual(await fourths(), ['4:10000:confirmed', '4:10000:confirmed']);
+  }
+  await e.mock.db.close();
 });

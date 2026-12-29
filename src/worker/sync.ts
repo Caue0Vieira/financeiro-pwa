@@ -556,23 +556,29 @@ const installmentRounding = 5;
 const samePurchase = (a: Slotted, b: Slotted) => a.description === b.description && a.installment_count === b.installment_count
   && Math.abs(Number(a.amount_cents) - Number(b.amount_cents)) <= installmentRounding;
 const sameSlot = (a: Slotted, b: Slotted) => a.installment_number === b.installment_number && samePurchase(a, b);
-/** Month the purchase of an installment began in, as a number. */
-const startOf = (row: Slotted) => Number(row.occurred_on.slice(0, 4)) * 12 + Number(row.occurred_on.slice(5, 7)) - row.installment_number!;
+/** The day the purchase of an installment began: its date, one month back for each installment before it. */
+const startOf = (row: Slotted) => {
+  const date = new Date(`${row.occurred_on}T00:00:00Z`);
+  date.setUTCMonth(date.getUTCMonth() - (row.installment_number! - 1));
+  return date.getTime() / 86_400_000;
+};
+/** Days the bank's dates may slide between installments of one purchase (weekends, short months). */
+const sameStart = (a: Slotted, b: Slotted) => Math.abs(startOf(a) - startOf(b)) <= 15;
 
 /**
- * Whether a charge and an announced installment of the same number belong to two equal purchases,
- * told apart by what else was charged: a charge can't come before an earlier installment of the
- * announced one's purchase, and two purchases each with a history of their own stay two.
+ * Whether a charge and an announced installment of the same number belong to two equal purchases.
+ * Only when each is seen on its own: the announced one with another installment charged on its
+ * rhythm, the charge with the first installment on its own. Anything less certain counts as one (an
+ * early payment looks like an older purchase), so nothing counts twice; a hidden installment comes
+ * back when the bank charges it.
  */
 function ofAnother(a: Slotted, b: Slotted, known: Slotted[]) {
   if ((a.status === "planned") === (b.status === "planned")) return false;
   const [charge, planned] = a.status === "planned" ? [b, a] : [a, b];
-  const start = startOf(planned);
-  if (startOf(charge) === start) return false;
+  if (sameStart(charge, planned)) return false;
   const kin = known.filter((row) => row.status !== "planned" && samePurchase(row, planned) && row.installment_number !== planned.installment_number);
-  const own = kin.filter((row) => startOf(row) === start);
-  return own.some((row) => row.installment_number! < planned.installment_number! && row.occurred_on > charge.occurred_on)
-    || (own.length > 0 && kin.some((row) => startOf(row) === startOf(charge)));
+  return kin.some((row) => sameStart(row, planned))
+    && kin.some((row) => row.installment_number === 1 && sameStart(row, charge) && !sameStart(row, planned));
 }
 
 /** Purchases with an announced installment and a charge of its number that began in another month: one purchase or two? */
@@ -580,7 +586,7 @@ function namesInDoubt(rows: (Slotted & { source?: string })[]) {
   const numbered = rows.filter((row) => row.installment_number && (row.source ?? "pluggy") === "pluggy");
   const charges = numbered.filter((row) => row.status !== "planned");
   return [...new Set(numbered.filter((row) => row.status === "planned"
-    && charges.some((charge) => sameSlot(charge, row) && startOf(charge) !== startOf(row))).map((row) => row.description))];
+    && charges.some((charge) => sameSlot(charge, row) && !sameStart(charge, row))).map((row) => row.description))];
 }
 
 /**
@@ -606,6 +612,9 @@ export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[]
   };
   const evidence = [...all, ...older];
   const sameInstallment = (a: Slotted, b: Slotted) => sameSlot(a, b) && !ofAnother(a, b, evidence);
+  // Never more entries under a number than there are equal purchases; one proven apart adds to the count.
+  const room = (row: Slotted) => Math.max(copies(row), bank.some((other) => sameSlot(other, row) && ofAnother(other, row, evidence)) ? 2 : 1);
+  const taken = (row: Slotted) => bank.filter((other) => sameSlot(other, row)).length;
   for (const old of planned()) {
     const row = sent.get(old.external_id!);
     if (row && row.status === "confirmed") settle(old, row);
@@ -619,9 +628,8 @@ export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[]
       settle(quiet, row);
       continue;
     }
-    const full = bank.filter((other) => sameInstallment(other, row)).length >= copies(row);
-    if (full && row.status === "planned") continue;
-    if (full && waiting.length) {
+    if (row.status === "planned" && taken(row) >= room(row)) continue;
+    if (waiting.length && bank.filter((other) => sameInstallment(other, row)).length >= copies(row)) {
       settle(waiting[0], row);
       continue;
     }
@@ -629,8 +637,7 @@ export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[]
     added.add(row);
   }
   for (const old of planned()) {
-    const slot = bank.filter((other) => sameInstallment(other, old));
-    if (slot.some((other) => other.status !== "planned") && slot.length > copies(old)) {
+    if (bank.some((other) => other.status !== "planned" && sameSlot(other, old)) && taken(old) > room(old)) {
       arrived.push({ id: old.id, gone: true });
       bank.splice(bank.indexOf(old), 1);
       held.splice(held.indexOf(old), 1);

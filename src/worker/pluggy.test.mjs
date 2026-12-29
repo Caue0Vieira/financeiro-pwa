@@ -131,4 +131,7 @@ test('installments sent all at once on the purchase date go one per month; month
   assert.deepEqual(result.slice(4, 6), shop);
   assert.deepEqual(spreadInstallments([row('X', 1, 3, '2026-01-31', '2026-02-01'), row('X', 2, 3, '2026-01-31', '2026-02-01')])[1],
     row('X', 2, 3, '2026-02-28', '2026-03-01'));
+  // Only installments 3 and 4 arrived: the date is still the purchase date.
+  assert.deepEqual(spreadInstallments([row('Y', 3, 4, '2026-12-30', '2027-02-01'), row('Y', 4, 4, '2026-12-30', '2027-02-01')])
+    .map((r) => [r.occurred_on, r.invoice_month]), [['2027-02-28', '2027-04-01'], ['2027-03-30', '2027-05-01']]);
 });

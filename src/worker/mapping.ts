@@ -248,7 +248,8 @@ export function mapTransaction(
 /**
  * Some cards send every installment of a purchase at once, all on the purchase date (Duo Gourmet
  * in 12x came as 12 rows on 05/11), so they would all land in one invoice. Installments of the
- * same purchase on the same day move to their own month: number n goes n - first months later.
+ * same purchase on the same day move to their own month: number n goes n - 1 months later, also when
+ * only some of them arrived.
  * Purchases whose installments already come one per month are left as they are.
  */
 export function spreadInstallments<T extends Pick<TransactionRow, "occurred_on" | "description" | "installment_number" | "installment_count" | "invoice_month">>(rows: T[]): T[] {
@@ -261,9 +262,8 @@ export function spreadInstallments<T extends Pick<TransactionRow, "occurred_on" 
   const moved = new Map<T, T>();
   for (const group of groups.values()) {
     if (new Set(group.map((row) => row.installment_number)).size < 2) continue;
-    const first = Math.min(...group.map((row) => row.installment_number!));
     for (const row of group) {
-      const months = row.installment_number! - first;
+      const months = row.installment_number! - 1;
       if (!months) continue;
       const day = Number(row.occurred_on.slice(8, 10));
       moved.set(row, {

@@ -33,6 +33,17 @@ alter table public.data_fixes enable row level security;
 revoke all on public.data_fixes from public, anon, authenticated;
 grant select, insert, delete on public.data_fixes to service_role;
 
+-- Uma linha por correção e registro: fica o primeiro valor (o que a volta atrás restaura) e o último novo.
+create function public.keep_first_fix() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  update public.data_fixes f set new = new.new where f.user_id = new.user_id and f.fix = new.fix and f.row_id = new.row_id;
+  if found then return null; end if;
+  return new;
+end $$;
+create trigger data_fixes_keep_first before insert on public.data_fixes
+  for each row execute function public.keep_first_fix();
+
 -- Datas como em src/date.ts (mantenha as duas em sincronia).
 create function public.day_in_month(p_month date, p_day int) returns date
 language sql immutable set search_path = '' as $$
@@ -56,6 +67,43 @@ language sql immutable set search_path = '' as $$
     case when p_closing >= p_due then (p_month - interval '1 month')::date else p_month end, p_closing)
 $$;
 
+-- Fatura com pagamento não se mexe; fatura já fechada só com p_history.
+create function public.invoice_month_locked(p_user uuid, p_card uuid, p_month date, p_closing int, p_due int, p_history boolean)
+returns boolean language sql stable set search_path = '' as $$
+  select (not p_history and public.invoice_closing_date(p_month, p_closing, p_due) < (now() at time zone 'America/Sao_Paulo')::date)
+    or exists (select 1 from public.invoices i join public.invoice_payments p on p.invoice_id = i.id
+      where i.user_id = p_user and i.card_id = p_card and i.month = p_month)
+$$;
+
+/*
+ * Mês da fatura de uma compra pelo dia de fechamento. Parcela: mês de uma parcela irmã mais a diferença de número,
+ * para ficar uma por fatura. A irmã de referência é a que não pode andar (fatura oficial, paga ou fechada); sem
+ * ela, a de menor número que chegou, pelo dia da compra (a levada ao fim de um mês curto perde o dia na data).
+ */
+create function public.purchase_month(p_tx public.transactions, p_closing int, p_due int, p_history boolean) returns date
+language sql stable set search_path = '' as $$
+  with family as (
+    select s.installment_number as n, s.occurred_on, s.invoice_month, s.invoice_month_source as origin
+    from public.transactions s
+    where p_tx.installment_count > 1 and s.user_id = p_tx.user_id and s.card_id = p_tx.card_id
+      and s.description = p_tx.description and s.installment_count = p_tx.installment_count
+      and date_trunc('month', s.occurred_on::timestamp)
+        = date_trunc('month', p_tx.occurred_on::timestamp) - make_interval(months => p_tx.installment_number - s.installment_number)
+      and (extract(day from s.occurred_on) = extract(day from p_tx.occurred_on)
+        or (p_tx.occurred_on = public.day_in_month(p_tx.occurred_on, 31) and extract(day from s.occurred_on) > extract(day from p_tx.occurred_on))
+        or (s.occurred_on = public.day_in_month(s.occurred_on, 31) and extract(day from p_tx.occurred_on) > extract(day from s.occurred_on)))
+  )
+  select coalesce(
+    (select (f.invoice_month + make_interval(months => p_tx.installment_number - f.n))::date from family f
+     where f.invoice_month is not null and f.origin is distinct from 'user'
+       and (f.origin = 'bill' or public.invoice_month_locked(p_tx.user_id, p_tx.card_id, f.invoice_month, p_closing, p_due, p_history))
+     order by (f.origin is distinct from 'bill'), f.n limit 1),
+    (select (public.invoice_month_of(f.occurred_on, p_closing, p_due,
+        (select max(extract(day from occurred_on))::int from family)) + make_interval(months => p_tx.installment_number - f.n))::date
+     from family f order by f.n limit 1),
+    public.invoice_month_of(p_tx.occurred_on, p_closing, p_due))
+$$;
+
 /*
  * Compras do cartão no mês certo pelo dia de fechamento. Não toca no que veio de fatura oficial ou do usuário.
  * Compra que já tem mês não sai de fatura com pagamento nem entra nela; e fatura já fechada só muda com
@@ -63,41 +111,31 @@ $$;
  */
 create function public.recompute_invoice_months(p_card uuid, p_history boolean default false) returns int
 language plpgsql security definer set search_path = '' as $$
-declare c public.cards%rowtype; moved int; today date := (now() at time zone 'America/Sao_Paulo')::date;
+declare c public.cards%rowtype; moved int;
 begin
   select * into c from public.cards where id = p_card;
   if c.closing_day is null or c.due_day is null then return 0; end if;
-  with bought as (
-    -- Parcela levada a um mês curto foi para o último dia: vale o dia da compra, que as outras parcelas guardam.
-    select t.id, case when t.installment_count > 1 and t.occurred_on = public.day_in_month(t.occurred_on, 31) then (
-        select max(extract(day from s.occurred_on))::int from public.transactions s
-        where s.user_id = t.user_id and s.card_id = t.card_id and s.description = t.description
-          and s.installment_count = t.installment_count
-          and date_trunc('month', s.occurred_on::timestamp)
-            = date_trunc('month', t.occurred_on::timestamp) - make_interval(months => t.installment_number - s.installment_number)
-      ) end as day
+  with target as (
+    select t.id, t.invoice_month, public.purchase_month(t, c.closing_day, c.due_day, p_history) as month
     from public.transactions t
     where t.user_id = c.user_id and t.card_id = c.id and t.invoice_month_source is null
       and (t.source = 'pluggy' or t.invoice_month is null)
-  ), old as (
-    select t.id, t.invoice_month, public.invoice_month_of(t.occurred_on, c.closing_day, c.due_day, b.day) as month
-    from public.transactions t join bought b on b.id = t.id
-    where t.invoice_month is distinct from public.invoice_month_of(t.occurred_on, c.closing_day, c.due_day, b.day)
-      and (t.invoice_month is null or not exists (
-        select 1 from (values (t.invoice_month), (public.invoice_month_of(t.occurred_on, c.closing_day, c.due_day, b.day))) as m (month)
-        where (not p_history and public.invoice_closing_date(m.month, c.closing_day, c.due_day) < today)
-          or exists (select 1 from public.invoices i join public.invoice_payments p on p.invoice_id = i.id
-            where i.user_id = c.user_id and i.card_id = c.id and i.month = m.month)))
     for update of t
+  ), old as (
+    select * from target x
+    where x.invoice_month is distinct from x.month and (x.invoice_month is null
+      or not (public.invoice_month_locked(c.user_id, c.id, x.invoice_month, c.closing_day, c.due_day, p_history)
+        or public.invoice_month_locked(c.user_id, c.id, x.month, c.closing_day, c.due_day, p_history)))
   ), changed as (
     update public.transactions t set invoice_month = old.month
     from old where t.id = old.id
     returning t.id, old.invoice_month as before, t.invoice_month as after
+  ), noted as (
+    insert into public.data_fixes (user_id, fix, row_id, old, new)
+    select c.user_id, 'invoice_month', id, jsonb_build_object('invoice_month', before), jsonb_build_object('invoice_month', after)
+    from changed
   )
-  insert into public.data_fixes (user_id, fix, row_id, old, new)
-  select c.user_id, 'invoice_month', id, jsonb_build_object('invoice_month', before), jsonb_build_object('invoice_month', after)
-  from changed;
-  get diagnostics moved = row_count;
+  select count(*) into moved from changed;
   return moved;
 end $$;
 
@@ -115,11 +153,22 @@ end $$;
 create trigger cards_closing_day_by_user before insert or update of closing_day on public.cards
   for each row execute function public.card_closing_day_by_user();
 
+-- Quanto se confia no dia de fechamento. Dia sem origem foi digitado antes desta versão: vale como do usuário.
+create function public.closing_rank(p_source text, p_day int) returns int
+language sql immutable set search_path = '' as $$
+  select case when p_day is null then 0 else
+    case coalesce(p_source, 'user') when 'user' then 5 when 'bank' then 4 when 'bills' then 3 when 'payments' then 2 else 1 end
+  end
+$$;
+
+-- Fatura fechada sem pagamento só acompanha quando a origem melhora ou o próprio usuário informa o dia;
+-- nunca quando o banco só muda o dia que ele mesmo mandou.
 create function public.card_cycle_changed() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  perform public.recompute_invoice_months(new.id,
-    coalesce(new.closing_day_source = 'user' or old.closing_day is null or old.closing_day_source = 'estimate', false));
+  perform public.recompute_invoice_months(new.id, new.closing_day is distinct from old.closing_day
+    and (coalesce(new.closing_day_source = 'user', false)
+      or public.closing_rank(new.closing_day_source, new.closing_day) > public.closing_rank(old.closing_day_source, old.closing_day)));
   return null;
 end $$;
 create trigger cards_cycle_recompute after update of closing_day, due_day on public.cards
@@ -175,7 +224,9 @@ begin
     where user_id = p_user and card_id = p_card and source = 'pluggy'
       and external_id in (select jsonb_array_elements_text(coalesce(bill->'purchases', '[]')))
       and bill_id is distinct from bill->>'id';
-    bill_month := date_trunc('month', (bill->>'due')::date)::date;
+    -- Vencimento adiado para o começo do mês seguinte (dia 30 que cai no fim de semana) continua no mês dele.
+    bill_month := date_trunc('month', (bill->>'due')::date
+      - case when coalesce(extract(day from (bill->>'due')::date) < c.due_day - 20, false) then 10 else 0 end)::date;
     with old as (
       select id, invoice_month from public.transactions
       where user_id = p_user and card_id = p_card and bill_id = bill->>'id'
@@ -255,6 +306,12 @@ begin
         end if;
       end if;
     end if;
+  end if;
+
+  -- O banco deixar de mandar o dia uma vez não troca um dia melhor por um pior.
+  if public.closing_rank(origin, closing) < public.closing_rank(c.closing_day_source, c.closing_day) then
+    closing := c.closing_day;
+    origin := c.closing_day_source;
   end if;
 
   update public.cards set due_day = due, closing_day = closing, closing_day_source = origin,
@@ -367,7 +424,8 @@ begin
       delete from public.transactions where id = other.id;
       info := jsonb_build_object('replaced', to_jsonb(other), 'receipts', to_jsonb(moved));
     end if;
-    info := info || jsonb_build_object('category_before', tx.category);
+    info := info || jsonb_build_object('category_before', tx.category,
+      'category_set', case when tx.category = 'Sem categoria' then rule.category else tx.category end);
     update public.transactions set recurring_rule_id = rule.id,
       category = case when category = 'Sem categoria' then rule.category else category end
     where id = tx.id;
@@ -395,13 +453,21 @@ end $$;
 -- começa em maiúscula para rodar antes das cascatas das chaves estrangeiras ("RI_..."): a ordem é alfabética.
 create function public.restore_on_bank_delete() returns trigger
 language plpgsql security definer set search_path = '' as $$
-declare m public.bank_matches%rowtype;
+declare m public.bank_matches%rowtype; line uuid;
 begin
   -- Exclusão da conta inteira: não há para quem devolver.
   if not exists (select 1 from auth.users where id = old.user_id) then return null; end if;
   for m in select * from public.bank_matches
     where user_id = old.user_id and transaction_id = old.id and status = 'applied' and detail ? 'replaced' loop
     perform public.restore_replaced(m);
+    -- Nota, etiquetas e comprovante postos no lançamento do banco depois do casamento vão junto.
+    line := (m.detail->'replaced'->>'id')::uuid;
+    update public.receipts set transaction_id = line where user_id = old.user_id and transaction_id = old.id;
+    update public.transactions t set
+      notes = case when coalesce(old.notes, '') = '' or old.notes = t.notes then t.notes
+        else concat_ws(E'\n', nullif(t.notes, ''), old.notes) end,
+      tags = (t.tags || array(select x from unnest(old.tags) as x where x <> all (t.tags)))[1:10]
+    where t.id = line;
   end loop;
   return null;
 end $$;
@@ -427,7 +493,9 @@ begin
     delete from public.invoices i where i.id = invoice
       and not exists (select 1 from public.invoice_payments p where p.invoice_id = i.id);
   elsif m.status = 'applied' then
-    update public.transactions set recurring_rule_id = null, category = coalesce(m.detail->>'category_before', category)
+    update public.transactions set recurring_rule_id = null,
+      -- Categoria trocada pelo usuário depois do casamento fica.
+      category = case when category = m.detail->>'category_set' then coalesce(m.detail->>'category_before', category) else category end
     where id = m.transaction_id and user_id = m.user_id;
     if m.detail ? 'replaced' then perform public.restore_replaced(m); end if;
   end if;
@@ -608,7 +676,7 @@ begin
   if m.kind = 'recurrence' then
     -- Aprende quem é: nos próximos meses o casamento é automático.
     update public.recurring_rules set match_key = case when not public.generic_key(public.description_key(t.description))
-      then public.description_key(t.description) end
+      then public.description_key(t.description) else recurring_rules.match_key end
     from public.transactions t where recurring_rules.id = m.recurring_rule_id and t.id = m.transaction_id;
   end if;
   delete from public.bank_matches x where x.user_id = m.user_id and x.status = 'suggested' and x.id <> m.id
@@ -629,6 +697,8 @@ end $$;
 
 revoke all on function public.day_in_month(date, int), public.invoice_month_of(date, int, int, int),
   public.generic_key(text), public.restore_replaced(public.bank_matches), public.restore_on_bank_delete(),
+  public.keep_first_fix(), public.closing_rank(text, int),
+  public.invoice_month_locked(uuid, uuid, date, int, int, boolean), public.purchase_month(public.transactions, int, int, boolean),
   public.invoice_closing_date(date, int, int), public.shares_words(text, text),
   public.recompute_invoice_months(uuid, boolean), public.card_closing_day_by_user(), public.card_cycle_changed(),
   public.invoice_month_by_user(), public.set_card_cycle(uuid, uuid, int, int, jsonb),

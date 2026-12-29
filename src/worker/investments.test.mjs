@@ -529,3 +529,19 @@ test('rates: the BCB 404 "Value(s) not found" of a window without a new value is
   await refreshMarketData(other, async () => new Response('not here', { status: 404 }), now);
   assert.equal(other.tables().market_refresh_log.find((row) => row.source === 'market_rates').ok, false, 'a 404 without the BCB message stays an error');
 });
+
+test('the units, prices and fees of each operation are saved, and the bank cost never outlives the balance it came with', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const transactions = { 'inv-petr4': [{ id: 'op-1', date: '2026-03-02', type: 'BUY', quantity: 100, value: 30, amount: 3000, expenses: { brokerageFee: 2 } }] };
+  const investments = [{ ...stock, amountOriginal: 3002 }];
+  await syncInvestments(db, pluggyFake({ investments, transactions }), user, item);
+  const [movement] = db.tables().investment_movements;
+  assert.deepEqual([movement.pluggy_type, movement.quantity, movement.unit_price, movement.gross_cents, movement.fees_cents], ['BUY', 100, 30, 300000, 200]);
+  assert.equal(db.tables().investments[0].bank_cost_cents, 300200);
+  // A balance the bank stops informing keeps the last one, with the cost that came with it.
+  await syncInvestments(db, pluggyFake({ investments: [{ ...stock, amountOriginal: null, balance: 0, amount: 0 }], transactions }), user, item);
+  assert.equal(db.tables().investments[0].bank_cost_cents, 300200);
+  // A fresh balance without a cost drops the old one: the quantity may have changed since.
+  await syncInvestments(db, pluggyFake({ investments: [{ ...stock, amountOriginal: null }], transactions }), user, item);
+  assert.equal(db.tables().investments[0].bank_cost_cents, null);
+});

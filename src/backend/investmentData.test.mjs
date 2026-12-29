@@ -48,7 +48,7 @@ test('an imported asset with no cost from the bank and no history to prove it sh
   assert.equal(result.position.basis, 'incomplete');
   assert.equal(result.position.cost, undefined);
   assert.equal(result.position.gain, undefined);
-  assert.equal(result.analysis.profit, result.value);
+  assert.equal(result.analysis.profit, undefined);
 });
 
 test('rates are needed from the first application of what was imported', () => {

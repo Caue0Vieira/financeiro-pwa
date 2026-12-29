@@ -8,7 +8,7 @@ import { spendingWindow, summarizeSpending } from "./spending";
 import { autoRecordDate, chargeDate, chargeInvoiceMonth } from "../recurring";
 import { normalizePreferences } from "../notices";
 import { summaryFrom } from "../summary";
-import { buildInvoices, cardDaysOf, loadBills, loadInvoices, loadProjected, pendingCardCharges, type DateOverride } from "./invoices";
+import { buildInvoices, cardDaysOf, invoicesToPay, loadBills, loadInvoices, loadProjected, pendingCardCharges, readBills, type DateOverride } from "./invoices";
 import { investmentFromRow, keptRatesSince, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { endSession } from "../frontend/signOut";
@@ -84,6 +84,10 @@ const recurrence = (r: {
   category: r.category, startMonth: r.starts_on.slice(0, 7), day: r.day_of_month,
   endMonth: r.ends_on?.slice(0, 7), cardId: r.card_id ?? undefined, autoRecord: r.auto_record === true,
 });
+
+/** The accounts and cards whose history from the bank came in part. */
+const historyIncomplete = (rows: { account_id: string | null; card_id?: string | null; history_incomplete?: boolean }[], id: string) =>
+  rows.some((row) => row.history_incomplete && (row.account_id === id || row.card_id === id)) && { historyIncomplete: true };
 
 /** Adds the balance Open Finance reported for the bank account(s) linked to this app account. */
 function withBankBalance(
@@ -939,7 +943,7 @@ export function createSupabaseService(
         db.from("category_budgets").select("category, amount_cents").order("category"),
         db.from("monthly_summaries").select(summaryColumns)
           .eq("month", first(shiftMonth(currentMonth(), -1))).is("dismissed_at", null).maybeSingle(),
-        db.from("pluggy_accounts").select("item_id, account_id, card_id, balance_cents, balance_synced_at"),
+        db.from("pluggy_accounts").select("*"),
         db.from("net_worth_snapshots").select("snapshot_on, accounts_cents, investments_cents, cards_cents")
           .order("snapshot_on", { ascending: false }).limit(1000),
         // Every question still open, plus what happened to the bills of this month.
@@ -1089,7 +1093,7 @@ export function createSupabaseService(
       const paid = new Map<string, number>(invoices.map((i: any) => [i.card_id, payments
         .filter((p: any) => p.invoice_id === i.id)
         .reduce((total: number, p: any) => total + Number(p.amount_cents), 0)]));
-      const [bills, projected] = await Promise.all([loadBills(db), loadProjected(db, month)]);
+      const [{ bills, failed: billsFailed }, projected] = await Promise.all([readBills(db), loadProjected(db, month)]);
       const invoiceList = buildInvoices({ month, cards: cards as any[], charges: invoiceEntries, paid, overrides: dateOverrides, bills, projected });
       const received = sum(income.filter((e) => e.status === "confirmed")),
         expectedIncome = sum(income),
@@ -1103,8 +1107,7 @@ export function createSupabaseService(
                 ["expense", "refund"].includes(e.kind),
             ),
           ) +
-          // The bank's own total, once it sends the bill.
-          invoiceList.reduce((a, i) => a + Math.max((i.bill?.total ?? i.total) - i.paid, 0), 0),
+          invoicesToPay(invoiceList),
         projectedExpenses = -sum(
           entries.filter((e) => ["expense", "refund"].includes(e.kind)),
         );
@@ -1114,10 +1117,11 @@ export function createSupabaseService(
         links: { data: (bankBalances.data ?? []) as LinkRow[], error: bankBalances.error }, cards: cards as any[],
         errors: { data: (bankFailures.data ?? []) as ErrorRow[], error: bankFailures.error },
       });
+      // Both the bills and the bank reads can leave parts out: one list, or one would erase the other.
+      const failedParts = [...billsFailed, ...extras.failed];
       return {
         matches: extras.matches,
         banks: extras.banks,
-        ...(extras.failed.length && { failedParts: extras.failed }),
         month,
         profile: { name: profile[0]?.name ?? "", avatarUrl },
         received,
@@ -1154,7 +1158,8 @@ export function createSupabaseService(
           name,
           amount,
         })),
-        accounts: accounts.map((x) => withBankBalance({ id: x.id, name: x.name }, bankBalances.error ? [] : bankBalances.data ?? [])),
+        accounts: accounts.map((x) => withBankBalance({ id: x.id, name: x.name, ...historyIncomplete(bankBalances.data ?? [], x.id) },
+          bankBalances.error ? [] : bankBalances.data ?? [])),
         cards: cards.map((x) => ({
           id: x.id,
           name: x.name,
@@ -1168,6 +1173,7 @@ export function createSupabaseService(
           ...(x.available_limit_cents != null && { availableLimit: Number(x.available_limit_cents) }),
           ...(x.bill_balance_cents != null && { billBalance: Number(x.bill_balance_cents) }),
           connected: (bankBalances.data ?? []).some((row) => row.card_id === x.id),
+          ...historyIncomplete(bankBalances.data ?? [], x.id),
           ...(bills && (bankBalances.data ?? []).some((row) => row.card_id === x.id) && { sendsBills: bills.some((bill) => bill.cardId === x.id) }),
           ...(x.limits_synced_at && { limitsUpdatedAt: x.limits_synced_at }),
           ...(x.closing_day_source && { closingDaySource: x.closing_day_source }),
@@ -1175,6 +1181,7 @@ export function createSupabaseService(
         investments: portfolio,
         recurrences: rules.map(recurrence),
         invoices: invoiceList,
+        ...(failedParts.length && { failedParts }),
         projectedInstallments: projected,
         // Until the push_notifications migration is applied there are no category limits.
         categoryBudgets: (categoryLimits.error ? [] : categoryLimits.data ?? []).map((x) => ({

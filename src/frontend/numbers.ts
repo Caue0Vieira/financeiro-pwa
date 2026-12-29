@@ -185,13 +185,12 @@ export const paidByItself = (data: PanelDashboard) =>
 export function toPayNow(data: PanelDashboard) {
   const invoicesMissing = failed(data, 'invoices');
   const billsMissing = failed(data, 'recurrences');
-  // The server's toPay counts the bank's total and what the app linked; the bank may report a bill as paid.
-  const linked = data.invoices.reduce((sum, invoice) => sum + Math.max(0, (invoice.bill?.total ?? invoice.total) - invoice.paid), 0);
+  // The server's toPay already counts what is left of each invoice, the bank's payment included.
   const left = data.invoices.reduce((sum, invoice) => sum + invoiceAmounts(invoice).left, 0);
   const missing = [invoicesMissing && 'as faturas', billsMissing && 'as contas fixas'].filter(Boolean).join(' e ');
   return {
     title: missing ? `A pagar, sem ${missing}` : 'A pagar no mês',
-    value: data.toPay - linked + (invoicesMissing ? 0 : left),
+    value: data.toPay - (invoicesMissing ? left : 0),
     incomplete: Boolean(missing),
   };
 }

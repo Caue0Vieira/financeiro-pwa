@@ -291,7 +291,7 @@ export async function syncItem(
     && !staleProducts(item).some((product) => product === "creditCards" || product === "transactions");
   /** Every id each card's accounts sent in this run. */
   const sentByCard = new Map<string, Set<string>>();
-  const oversized: string[] = [];
+  const oversized: PluggyAccount[] = [];
   budget?.hold(closing);
   for (const account of queue) {
     const link = links.get(account.id)!;
@@ -402,7 +402,15 @@ export async function syncItem(
       }
 
       let fresh = rows.filter((row) => !known.has(row.external_id));
-      fresh = arrivedInstallments(rows, fresh, there, arrived);
+      // Rare: the installments from before the window say whether two equal purchases are in play.
+      const doubt = namesInDoubt([...there, ...fresh]);
+      const older = doubt.length
+        ? await db.from("transactions").select("occurred_on, amount_cents, description, status, installment_number, installment_count")
+          .eq("user_id", userId).eq(target.column, target.id).eq("source", "pluggy").gt("installment_count", 1)
+          .in("description", doubt).lt("occurred_on", marginOf(dateFrom))
+        : { data: [], error: null };
+      fail(older.error);
+      fresh = arrivedInstallments(rows, fresh, there, arrived, (older.data ?? []) as Slotted[]);
       if (!readAt(account) && fresh.length) {
         const own = new Set(rows.map((row) => row.external_id));
         fresh = skipAlreadyThere(fresh, there.filter((row) => !row.external_id || !own.has(row.external_id)));
@@ -424,7 +432,7 @@ export async function syncItem(
       // Out of requests: this account and the ones after it wait for the next call.
       if (budget?.refused) {
         if (room >= wholeRun && inserted === before) {
-          oversized.push(account.marketingName || account.name);
+          oversized.push(account);
           done.add(account.id);
         }
         continue;
@@ -444,7 +452,11 @@ export async function syncItem(
   const warnings: string[] = [];
   if (oversized.length) {
     report?.("sync", { name: "conta_grande" });
-    warnings.push(`Há lançamentos demais em ${oversized.join(", ")} para importar o histórico de uma vez: só parte entrou. Os novos continuam vindo; o que faltar pode ser importado pelo extrato (OFX ou CSV).`);
+    // Kept on the account: the warning goes to whoever asked for this run, often nobody.
+    const marked = await db.from("pluggy_accounts").update({ history_incomplete: true })
+      .eq("user_id", userId).in("pluggy_account_id", oversized.map((account) => account.id));
+    if (marked.error) console.error("history incomplete", marked.error.message);
+    warnings.push(`Há lançamentos demais em ${oversized.map((account) => account.marketingName || account.name).join(", ")} para importar o histórico de uma vez: só parte entrou. Os novos continuam vindo; o que faltar pode ser importado pelo extrato (OFX ou CSV).`);
   }
   const settled = await db.rpc("settle_sync", {
     p_user: userId,
@@ -535,21 +547,51 @@ export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: 
 }
 
 type Installment = Fingerprinted & { external_id: string; status: string; installment_number: number | null; installment_count: number | null };
-type Slotted = { description: string; amount_cents: number; installment_number?: number | null; installment_count?: number | null };
+type Slotted = {
+  description: string; amount_cents: number; occurred_on: string; status?: string;
+  installment_number?: number | null; installment_count?: number | null;
+};
 /** Cents an installment may differ between what the bank announced and what it charged (rounding). */
 const installmentRounding = 5;
 const samePurchase = (a: Slotted, b: Slotted) => a.description === b.description && a.installment_count === b.installment_count
   && Math.abs(Number(a.amount_cents) - Number(b.amount_cents)) <= installmentRounding;
 const sameSlot = (a: Slotted, b: Slotted) => a.installment_number === b.installment_number && samePurchase(a, b);
+/** Month the purchase of an installment began in, as a number. */
+const startOf = (row: Slotted) => Number(row.occurred_on.slice(0, 4)) * 12 + Number(row.occurred_on.slice(5, 7)) - row.installment_number!;
+
+/**
+ * Whether a charge and an announced installment of the same number belong to two equal purchases,
+ * told apart by what else was charged: a charge can't come before an earlier installment of the
+ * announced one's purchase, and two purchases each with a history of their own stay two.
+ */
+function ofAnother(a: Slotted, b: Slotted, known: Slotted[]) {
+  if ((a.status === "planned") === (b.status === "planned")) return false;
+  const [charge, planned] = a.status === "planned" ? [b, a] : [a, b];
+  const start = startOf(planned);
+  if (startOf(charge) === start) return false;
+  const kin = known.filter((row) => row.status !== "planned" && samePurchase(row, planned) && row.installment_number !== planned.installment_number);
+  const own = kin.filter((row) => startOf(row) === start);
+  return own.some((row) => row.installment_number! < planned.installment_number! && row.occurred_on > charge.occurred_on)
+    || (own.length > 0 && kin.some((row) => startOf(row) === startOf(charge)));
+}
+
+/** Purchases with an announced installment and a charge of its number that began in another month: one purchase or two? */
+function namesInDoubt(rows: (Slotted & { source?: string })[]) {
+  const numbered = rows.filter((row) => row.installment_number && (row.source ?? "pluggy") === "pluggy");
+  const charges = numbered.filter((row) => row.status !== "planned");
+  return [...new Set(numbered.filter((row) => row.status === "planned"
+    && charges.some((charge) => sameSlot(charge, row) && startOf(charge) !== startOf(row))).map((row) => row.description))];
+}
 
 /**
  * The installments the bank announced (planned rows) against what it sends now, so none counts
  * twice. A planned one now charged, under the same id or a new one, is updated instead of added;
  * an announcement of a number already there (the bank still sends it after charging, say) is left
  * out; and a planned row left over beside its charge leaves. Fills `arrived` with the planned rows
- * to update or remove and returns what is still new.
+ * to update or remove and returns what is still new. `older` are installments from before what was
+ * read, only to tell equal purchases apart (see namesInDoubt).
  */
-export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[], held: Held[], arrived: Record<string, unknown>[]) {
+export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[], held: Held[], arrived: Record<string, unknown>[], older: Slotted[] = []) {
   const bank: (Held | T)[] = held.filter((row) => row.source === "pluggy" && row.installment_number);
   const incoming = fresh.filter((row) => row.installment_number);
   // How many equal purchases there are: the most charged, or announced, under one same number.
@@ -562,6 +604,8 @@ export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[]
     arrived.push({ id: old.id, external_id: row.external_id, status: row.status, occurred_on: row.occurred_on, amount_cents: row.amount_cents });
     Object.assign(old, { external_id: row.external_id, status: row.status });
   };
+  const evidence = [...all, ...older];
+  const sameInstallment = (a: Slotted, b: Slotted) => sameSlot(a, b) && !ofAnother(a, b, evidence);
   for (const old of planned()) {
     const row = sent.get(old.external_id!);
     if (row && row.status === "confirmed") settle(old, row);
@@ -569,13 +613,13 @@ export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[]
   const added = new Set<T>();
   // Charges first: an announcement of the same number then finds its place taken.
   for (const row of [...incoming].sort((a, b) => Number(a.status === "planned") - Number(b.status === "planned"))) {
-    const waiting = planned().filter((old) => sameSlot(old, row));
+    const waiting = planned().filter((old) => sameInstallment(old, row));
     const quiet = waiting.find((old) => !sent.has(old.external_id!));
     if (quiet) {
       settle(quiet, row);
       continue;
     }
-    const full = bank.filter((other) => sameSlot(other, row)).length >= copies(row);
+    const full = bank.filter((other) => sameInstallment(other, row)).length >= copies(row);
     if (full && row.status === "planned") continue;
     if (full && waiting.length) {
       settle(waiting[0], row);
@@ -585,7 +629,7 @@ export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[]
     added.add(row);
   }
   for (const old of planned()) {
-    const slot = bank.filter((other) => sameSlot(other, old));
+    const slot = bank.filter((other) => sameInstallment(other, old));
     if (slot.some((other) => other.status !== "planned") && slot.length > copies(old)) {
       arrived.push({ id: old.id, gone: true });
       bank.splice(bank.indexOf(old), 1);

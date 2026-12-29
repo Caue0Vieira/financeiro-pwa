@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { CardBill, Entry, EntryKind, Invoice } from "../contracts";
+import type { CardBill, DashboardPart, Entry, EntryKind, Invoice } from "../contracts";
 import { invoiceDates, shiftMonth, todayInSaoPaulo } from "../date.ts";
+import { invoiceAmounts } from "../frontend/invoiceAmounts.ts";
 import { projectedInstallments } from "../installments.ts";
 import { chargesInInvoice, type CardDays } from "../recurring.ts";
 import { allRows } from "./investmentData.ts";
@@ -31,10 +32,30 @@ export const billFromRow = (row: BillRow): CardBill => ({
   paid: row.paid_cents == null ? null : Number(row.paid_cents),
 });
 
-/** The banks' official invoices; null when they can't be read (migration not applied yet). */
-export const loadBills = (db: SupabaseClient): Promise<CardBill[] | null> =>
-  allRows<BillRow>((from, to) => db.from("card_bills").select(billColumns).order("card_id").order("id").range(from, to))
-    .then((rows) => rows.map(billFromRow), () => null);
+/** The banks' official invoices; null while the table doesn't exist (migration not applied). Any other failure throws. */
+export async function loadBills(db: SupabaseClient): Promise<CardBill[] | null> {
+  let missing = false;
+  const rows = await allRows<BillRow>(async (from, to) => {
+    const read = await db.from("card_bills").select(billColumns).order("card_id").order("id").range(from, to);
+    if (!["42P01", "PGRST205"].includes(read.error?.code ?? "")) return read;
+    missing = true;
+    return { data: [], error: null };
+  });
+  return missing ? null : rows.map(billFromRow);
+}
+
+/**
+ * The bills for a screen that shows the rest of the month anyway. When they could not be read, the
+ * invoices are not to be trusted either (the bank's total and payments are missing): both parts failed.
+ */
+export const readBills = (db: SupabaseClient): Promise<{ bills: CardBill[] | null; failed: DashboardPart[] }> =>
+  loadBills(db).then(
+    (bills) => ({ bills, failed: [] }),
+    () => ({ bills: null, failed: ["invoices", "bills"] }),
+  );
+
+/** What is still to pay on a month's invoices, by the same rule as each invoice on screen. */
+export const invoicesToPay = (invoices: Invoice[]) => invoices.reduce((sum, invoice) => sum + invoiceAmounts(invoice).left, 0);
 
 export const cardDaysOf = (cards: CardRow[]) => new Map<string, CardDays>(
   cards.map((card) => [card.id, { closingDay: card.closing_day ?? null, dueDay: card.due_day ?? null }]),

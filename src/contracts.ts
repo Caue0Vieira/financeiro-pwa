@@ -33,6 +33,8 @@ export interface Entry {
 export interface Account {
   id: string;
   name: string;
+  /** The bank has more entries than one import takes: part of the past is missing (old months' totals are low). */
+  historyIncomplete?: boolean;
   /** Balance the bank reports through Open Finance (sum of its linked accounts); cents. */
   balance?: number;
   /** When that balance was last synced (ISO timestamp). */
@@ -41,6 +43,8 @@ export interface Account {
 export interface Card {
   id: string;
   name: string;
+  /** The bank has more entries than one import takes: part of the past is missing (old months' totals are low). */
+  historyIncomplete?: boolean;
   dueDay: number | null;
   /**
    * Who wrote dueDay (column cards.due_day_source). 'bills': the Worker changed it by one day to the

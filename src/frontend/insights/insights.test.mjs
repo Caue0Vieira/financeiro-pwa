@@ -63,9 +63,40 @@ test("loja: o mesmo estabelecimento junta variações da descrição do banco", 
   assert.equal(name("UBER *TRIP 88"), "Uber");
   assert.equal(name("99APP *99APP"), "99");
   assert.equal(name("PG *DROGARIA CENTRAL 12"), "Drogaria Central");
-  assert.equal(name("PIX ENVIADO PADARIA DA ESQUINA"), "Padaria Da");
+  assert.equal(name("PIX ENVIADO PADARIA DA ESQUINA"), "Padaria da Esquina");
   assert.equal(name("Pagamento de boleto"), undefined);
   assert.equal(name("123 456"), undefined);
+});
+
+test("loja: nomes que começam igual continuam sendo lojas diferentes", () => {
+  const differ = (a, b) => assert.notEqual(storeOf(a).key, storeOf(b).key, `${a} x ${b}`);
+  differ("PADARIA DA ESQUINA", "PADARIA DA PRACA");
+  differ("POSTO SAO JOAO", "POSTO SAO PEDRO");
+  differ("MERCADO DE MINAS", "MERCADO DE SAO JOSE");
+  differ("Mercado de Santo Antônio", "Mercado de Santa Rita");
+  differ("PADARIA PAO QUENTE CENTRO", "PADARIA PAO QUENTE NORTE");
+  differ("FARMACIA A", "FARMACIA B");
+  // "de", "da" e "do" não fazem diferença.
+  assert.equal(storeOf("PADARIA DA ESQUINA").key, storeOf("Padaria Esquina 44").key);
+});
+
+test("loja: o intermediário do pagamento não é a loja", () => {
+  const name = (text) => storeOf(text)?.name;
+  assert.equal(name("Mercado Pago *Lanchonete"), "Lanchonete");
+  assert.equal(name("MERCADOPAGO*FARMACIA"), "Farmacia");
+  assert.equal(name("MP *Barbearia do Zé"), "Barbearia do Ze");
+  assert.equal(name("PagSeguro *Papelaria"), "Papelaria");
+  assert.equal(name("PAYPAL *LIVRARIA"), "Livraria");
+  assert.equal(name("PICPAY *Sorveteria"), "Sorveteria");
+  assert.equal(name("STONE *Quitanda"), "Quitanda");
+  assert.equal(name("PIX ENVIADO MERCADO PAGO LANCHONETE"), "Lanchonete");
+  assert.equal(name("Mercado Pago *iFood"), "iFood");
+  // Sem o nome de quem vendeu, não há loja.
+  assert.equal(name("Mercado Pago"), undefined);
+  assert.equal(name("PAG*123456"), undefined);
+  // Palavra que também é nome de loja só sai quando marcada como intermediário.
+  assert.equal(name("Stone Burger"), "Stone Burger");
+  assert.equal(name("Mercado Pagoto"), "Mercado Pagoto");
 });
 
 test("loja: ranking do mês com seta, comparando até o mesmo dia enquanto o mês corre", () => {

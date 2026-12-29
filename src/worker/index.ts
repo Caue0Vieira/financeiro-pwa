@@ -13,9 +13,11 @@ import { generateSummaries } from "./summaries";
 import { summaryFrom } from "../summary";
 import { shiftMonth } from "../date";
 import { billsDiagnostic } from "./billsDiagnostic";
+import { investmentsDiagnostic } from "./investmentsDiagnostic";
 import { knownPushService } from "../notices";
 import { sendPush, type VapidKeys } from "./webpush";
 import { AccountError, deleteAccountData, inviteLink, isAdmin, normalEmail, nixQuota, passwordMatches } from "./account";
+import { storedWebhookToken, tokenColumns, webhookUrlFor, writeCredentials } from "./webhookUrl";
 
 /**
  * Server side of the Pluggy (Open Finance) integration. Runs only for /api/* (see
@@ -181,10 +183,11 @@ async function registerItem(services: Services, request: Request, context: Conte
 async function appStatus(services: Services, request: Request) {
   const userId = await signedInUser(services, request);
   const { data, error } = await services.db.from("pluggy_credentials")
-    .select("client_id, webhook_id").eq("user_id", userId).maybeSingle();
+    .select("*").eq("user_id", userId).maybeSingle();
   if (error) throw error;
   return json({
-    own: data ? { clientId: data.client_id, webhook: Boolean(data.webhook_id) } : null,
+    // Only the client id and two booleans leave: neither the sealed values nor the hash.
+    own: data ? { clientId: data.client_id, webhook: Boolean(data.webhook_id), urlStored: Boolean(data.webhook_token_sealed) } : null,
     serverApp: Boolean(services.server),
     available: validKey(services.env.PLUGGY_CREDENTIALS_KEY),
   });
@@ -199,7 +202,7 @@ async function ownAppConnections({ db }: Services, userId: string) {
 
 /**
  * PUT /api/pluggy/app: checks the client id and secret with Pluggy, creates this app's webhook
- * there (custom header with a fresh token, stored only as a hash) and saves the sealed secret.
+ * there (custom header with a fresh token, stored as a hash and sealed) and saves the sealed secret.
  * Saving again with the same client id rotates the secret and the webhook token.
  */
 async function saveApp(services: Services, request: Request) {
@@ -232,14 +235,14 @@ async function saveApp(services: Services, request: Request) {
   // Pluggy refuses POST /webhooks with an API key (Passport apps): then the token made here goes
   // nowhere, and replacing the stored one would kill the URL the user pasted in the Passport.
   const keepToken = !webhookId && previous?.clientId === id;
-  const saved = await services.db.from("pluggy_credentials").upsert({
+  const saved = await writeCredentials({
     user_id: userId,
     client_id: id,
     client_secret: await sealSecret(secret, key, userId),
-    ...(!keepToken && { webhook_token_hash: await hashToken(token) }),
+    ...(!keepToken && await tokenColumns(token, key, userId)),
     webhook_id: keepToken ? previous.webhookId : webhookId,
     updated_at: new Date().toISOString(),
-  });
+  }, (row) => services.db.from("pluggy_credentials").upsert(row));
   if (saved.error) throw saved.error;
   // Moving from the server's app (the PLUGGY_CLIENT_ID secret) to the same app kept in the
   // database: this user's connections made with it now use the stored credentials.
@@ -249,23 +252,37 @@ async function saveApp(services: Services, request: Request) {
   }
   // The old webhook now carries a token nobody accepts; remove it when Pluggy lets us.
   if (previous?.webhookId) await previous.pluggy.deleteWebhook(previous.webhookId).catch(() => undefined);
-  return json({ own: { clientId: id, webhook: Boolean(webhookId) } });
+  const urlStored = Boolean(await storedWebhookToken(services.db, userId, key));
+  return json({ own: { clientId: id, webhook: Boolean(webhookId), urlStored } });
 }
 
 /**
  * POST /api/pluggy/app/webhook-token: a new secret for a webhook created outside the app (the
- * Passport's "Adicionar webhook" only takes a URL). Returns that URL once; only its hash is kept,
- * and the previous one stops working.
+ * Passport's "Adicionar webhook" only takes a URL). Returns that URL; the previous one stops working.
  */
 async function newWebhookUrl(services: Services, request: Request) {
   const userId = await signedInUser(services, request);
-  const app = await ownApp(services, userId);
-  if (!app) throw new HttpError(409, "Salve a sua aplicação da Pluggy antes de gerar o webhook.");
+  const key = credentialsKey(services.env);
+  if (!(await ownApp(services, userId))) throw new HttpError(409, "Salve a sua aplicação da Pluggy antes de gerar o webhook.");
   const token = newToken();
-  const { error } = await services.db.from("pluggy_credentials")
-    .update({ webhook_token_hash: await hashToken(token), updated_at: new Date().toISOString() }).eq("user_id", userId);
+  const columns = await tokenColumns(token, key, userId);
+  const { error } = await writeCredentials(
+    { ...columns, updated_at: new Date().toISOString() },
+    (row) => services.db.from("pluggy_credentials").update(row).eq("user_id", userId),
+  );
   if (error) throw error;
-  return json({ url: `${new URL(request.url).origin}/api/pluggy/webhook?t=${token}` });
+  return json({ url: webhookUrlFor(new URL(request.url).origin, token) });
+}
+
+/**
+ * GET /api/pluggy/app/webhook-url: the stored URL, to the signed-in owner only, when they ask to
+ * see or copy it. It never changes the token.
+ */
+async function showWebhookUrl(services: Services, request: Request) {
+  const userId = await signedInUser(services, request);
+  const token = await storedWebhookToken(services.db, userId, credentialsKey(services.env));
+  if (!token) throw new HttpError(404, "Não há URL guardada. Gere uma nova.");
+  return json({ url: webhookUrlFor(new URL(request.url).origin, token) });
 }
 
 /** DELETE /api/pluggy/app: only once no connection depends on the application. */
@@ -404,7 +421,7 @@ async function queueRetry({ db }: Services, userId: string, event: WebhookEvent)
 
 /**
  * Which application sent a webhook. The server's app proves it with PLUGGY_WEBHOOK_SECRET (HMAC
- * signature or custom header token); a user's own app with the token created in saveApp, looked
+ * signature or custom header token); a user's own app with the token made for it, looked
  * up by its hash, sent as the same header or as `?t=` in the URL (webhooks made in the Pluggy
  * Passport, outside the app). Null when neither matches.
  */
@@ -571,15 +588,17 @@ async function notifyLargeExpenses(env: Env, userId: string) {
  */
 async function scheduledWork(env: Env, now: Date) {
   const pluggyReady = configured(env);
-  // Temporary (see billsDiagnostic.ts): takes one run for itself, once.
+  // Temporary (see billsDiagnostic.ts and investmentsDiagnostic.ts): each takes one run for itself, once.
   if (pluggyReady) {
     const services = servicesFor(env);
-    const ran = await billsDiagnostic(services.db, env.ADMIN_EMAILS, (userId, own) => appFor(services, userId, own))
-      .catch((error) => {
-        console.error("bills diagnostic", error);
-        return false;
-      });
-    if (ran) return;
+    for (const diagnostic of [billsDiagnostic, investmentsDiagnostic]) {
+      const ran = await diagnostic(services.db, env.ADMIN_EMAILS, (userId, own) => appFor(services, userId, own))
+        .catch((error) => {
+          console.error("diagnostic", error);
+          return false;
+        });
+      if (ran) return;
+    }
   }
   const keys = vapidKeys(env);
   const { hour, date } = saoPauloClock(now);
@@ -802,6 +821,7 @@ export default {
         if (request.method === "DELETE") return await removeApp(services, request);
       }
       if (request.method === "POST" && pathname === "/api/pluggy/app/webhook-token") return await newWebhookUrl(services, request);
+      if (request.method === "GET" && pathname === "/api/pluggy/app/webhook-url") return await showWebhookUrl(services, request);
       if (request.method === "POST" && pathname === "/api/pluggy/items") return await registerItem(services, request, context);
       if (request.method === "POST" && itemSyncRoute) return await syncOne(services, request, context, decodeURIComponent(itemSyncRoute[1]));
       if (request.method === "POST" && pathname === "/api/pluggy/sync") return await syncStalest(services, request, context);

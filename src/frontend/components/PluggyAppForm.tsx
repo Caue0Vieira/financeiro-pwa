@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { BankConnections, PluggyAppStatus } from "../../contracts";
+import { Icon } from "./common";
+import { WebhookUrlField } from "./WebhookUrlField";
 
 /**
  * The user's own Pluggy application: the personal API access of the Pluggy Passport ("Acesso via
@@ -22,10 +24,12 @@ export function PluggyAppForm({
   const [status, setStatus] = useState<PluggyAppStatus>();
   const [editing, setEditing] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removeBlocked, setRemoveBlocked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
-  const [webhookUrl, setWebhookUrl] = useState<string>();
+  /** Changes when the credentials are saved: the URL field forgets what it had fetched. */
+  const [saved, setSaved] = useState(0);
 
   const load = useCallback(async () => setStatus(await connections.app()), [connections]);
   useEffect(() => {
@@ -56,11 +60,12 @@ export function PluggyAppForm({
       onSubmit={(event) => {
         event.preventDefault();
         void run(async () => {
-          const saved = await connections.saveApp(clientId.trim(), clientSecret.trim());
+          const app = await connections.saveApp(clientId.trim(), clientSecret.trim());
           setClientId("");
           setClientSecret("");
           setEditing(false);
-          return saved.webhook
+          setSaved((n) => n + 1);
+          return app.webhook
             ? "Aplicação da Pluggy salva. As compras novas chegam sozinhas."
             : "Aplicação salva. Agora vincule as conexões pelo ID. Use Sincronizar; o backup de hora em hora também importa.";
         });
@@ -94,7 +99,7 @@ export function PluggyAppForm({
       <div className="pluggy-app-actions">
         <button className="button" disabled={busy}>{busy ? "Verificando…" : "Salvar aplicação"}</button>
         {editing && (
-          <button type="button" className="text-button" onClick={() => setEditing(false)}>Cancelar</button>
+          <button type="button" className="button secondary" onClick={() => setEditing(false)}>Cancelar</button>
         )}
       </div>
     </form>
@@ -124,84 +129,53 @@ export function PluggyAppForm({
         Client ID terminado em <code>{own.clientId.slice(-4)}</code>.{" "}
         {own.webhook
           ? "As compras novas chegam sozinhas pelo webhook."
-          : "As compras entram pelo Sincronizar e pelo backup de hora em hora; com o webhook do Passport, chegam na hora."}
+          : "As compras entram pelo Sincronizar e pelo backup de hora em hora."}
       </p>
       <div className="pluggy-webhook">
         <h3>Webhook do Passport (opcional)</h3>
-        {webhookUrl ? (
-          <>
-            <p className="subtle">
-              No Passport, abra <strong>Webhooks</strong> → <strong>Adicionar webhook</strong> e cole esta URL. Ela aparece só agora e
-              vale como senha: não compartilhe. Gerar de novo desativa a anterior.
-            </p>
-            <div className="pluggy-webhook-url">
-              <input readOnly value={webhookUrl} aria-label="URL do webhook" onFocus={(event) => event.currentTarget.select()} />
-              <button
-                type="button"
-                className="button"
-                onClick={() => void navigator.clipboard.writeText(webhookUrl).then(
-                  () => showNotice("URL copiada."),
-                  () => showNotice("Não foi possível copiar. Selecione a URL e copie à mão.", "error"),
-                )}
-              >
-                Copiar
-              </button>
-            </div>
-            <button type="button" className="text-button" onClick={() => setWebhookUrl(undefined)}>Ocultar</button>
-          </>
-        ) : (
-          <>
-            <p className="subtle">As compras novas chegam na hora, sem esperar o backup de hora em hora.</p>
-            <button
-              type="button"
-              className="text-button"
-              disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                connections.webhookUrl().then(setWebhookUrl, (error) =>
-                  showNotice(error instanceof Error ? error.message : "Não foi possível gerar a URL.", "error"),
-                ).finally(() => setBusy(false));
-              }}
-            >
-              Gerar URL do webhook
-            </button>
-          </>
-        )}
+        <p className="subtle">Cole no Passport, em <strong>Webhooks</strong>. Vale como senha.</p>
+        <WebhookUrlField key={saved} connections={connections} stored={Boolean(own.urlStored)} onChanged={load} showNotice={showNotice} />
       </div>
       {showForm ? form : (
-        <div className="pluggy-app-actions">
-          <button type="button" className="text-button" disabled={busy} onClick={() => setEditing(true)}>
-            Trocar credenciais
-          </button>
-          {confirmRemove ? (
-            <>
-              <span className="subtle">Remover a aplicação?</span>
+        <>
+          <div className="pluggy-app-actions">
+            <button type="button" className="button secondary" disabled={busy} onClick={() => setEditing(true)}>
+              <Icon name="key" size={16} /> Trocar credenciais
+            </button>
+            {confirmRemove ? (
+              <>
+                <span className="subtle">Remover a aplicação?</span>
+                <button
+                  type="button"
+                  className="button danger"
+                  disabled={busy}
+                  onClick={() => void run(async () => {
+                    await connections.removeApp();
+                    setConfirmRemove(false);
+                    return "Aplicação da Pluggy removida.";
+                  })}
+                >
+                  Remover
+                </button>
+                <button type="button" className="button secondary" onClick={() => setConfirmRemove(false)}>Cancelar</button>
+              </>
+            ) : (
+              // Not `disabled` with connections: on a phone the tap must still say why.
               <button
                 type="button"
-                className="text-button danger-text"
+                className="button danger icon-only pluggy-remove"
+                aria-label="Remover a aplicação da Pluggy"
+                title="Remover"
                 disabled={busy}
-                onClick={() => void run(async () => {
-                  await connections.removeApp();
-                  setConfirmRemove(false);
-                  return "Aplicação da Pluggy removida.";
-                })}
+                aria-disabled={hasConnections || undefined}
+                onClick={() => (hasConnections ? setRemoveBlocked(true) : setConfirmRemove(true))}
               >
-                Confirmar
+                <Icon name="trash" size={18} />
               </button>
-              <button type="button" className="text-button" onClick={() => setConfirmRemove(false)}>Cancelar</button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className="text-button"
-              disabled={busy || hasConnections}
-              title={hasConnections ? "Desconecte os bancos desta aplicação antes de removê-la." : undefined}
-              onClick={() => setConfirmRemove(true)}
-            >
-              Remover
-            </button>
-          )}
-        </div>
+            )}
+          </div>
+          {removeBlocked && hasConnections && <p className="subtle" role="status">Desconecte os bancos desta aplicação antes de removê-la.</p>}
+        </>
       )}
     </div>
   );

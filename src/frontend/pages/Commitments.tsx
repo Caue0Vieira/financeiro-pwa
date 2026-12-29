@@ -336,12 +336,12 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor) {
             {!compact && (
               <div className="commitment-invoice-actions">
                 {!card?.archived && (
-                  <button className="text-button" onClick={() => setModal({ type: "invoice-dates", item: i })}>
+                  <button className="button secondary" onClick={() => setModal({ type: "invoice-dates", item: i })}>
                     <Icon name="calendar" size={15} /> Editar datas
                   </button>
                 )}
                 {i.total > i.paid && (
-                  <button className="text-button" onClick={() => setModal({ type: "settle", item: i })}>
+                  <button className="button secondary" onClick={() => setModal({ type: "settle", item: i })}>
                     Vincular pagamento
                   </button>
                 )}

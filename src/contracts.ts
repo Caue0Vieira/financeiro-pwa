@@ -423,7 +423,13 @@ export interface BankConnection {
   ownApp: boolean;
 }
 /** The user's own Pluggy application, needed because Meu Pluggy only accepts the holder's accounts. */
-export interface PluggyApp { clientId: string; /** Whether the Worker created the webhook in that app. */ webhook: boolean }
+export interface PluggyApp {
+  clientId: string;
+  /** Whether the Worker created the webhook in that app. */
+  webhook: boolean;
+  /** Whether the webhook URL can be shown again (a sealed copy of its token is kept). */
+  urlStored: boolean;
+}
 export interface PluggyAppStatus {
   own: PluggyApp | null;
   /** Whether the server has its own Pluggy app (used when the user registered none). */
@@ -436,8 +442,10 @@ export interface BankConnections {
   /** Checks the credentials with Pluggy and creates the webhook there; the secret stays on the server. */
   saveApp(clientId: string, clientSecret: string): Promise<PluggyApp>;
   removeApp(): Promise<void>;
-  /** A new secret URL for a webhook created in the Pluggy Passport; shown once, the previous one stops working. */
+  /** A new secret URL for a webhook created in the Pluggy Passport; the previous one stops working. */
   webhookUrl(): Promise<string>;
+  /** The stored URL, fetched only when the owner asks to see or copy it. */
+  storedWebhookUrl(): Promise<string>;
   list(): Promise<BankConnection[]>;
   /** Stores a connection created in the Pluggy Passport and imports its transactions. */
   register(itemId: string): Promise<{ inserted: number; warning?: string }>;

@@ -143,7 +143,21 @@ export interface Recurrence {
   cardId?: string;
   /** Recorded as received/paid on its day, without confirming by hand (salary, automatic debit). Not for card charges. */
   autoRecord?: boolean;
+  /**
+   * Found in the bank's history, not typed (src/detected.ts): nothing is stored for it, it can't be
+   * edited or ended, only dismissed ("Não é conta fixa") by `key`.
+   */
+  detected?: {
+    key: string;
+    cadence: 'monthly' | 'yearly';
+    /** The value changes from month to month: `amount` is an estimate while not paid. */
+    variable: boolean;
+    /** Newest first. */
+    recent: { date: string; amount: number }[];
+  };
 }
+/** Where the month's budget came from when the user didn't set it for that month (src/budget.ts). */
+export type BudgetSource = { kind: 'carried'; month: string } | { kind: 'estimate'; months: number };
 export interface Invoice {
   cardId: string;
   month: string;
@@ -272,6 +286,9 @@ export interface Dashboard {
   projectedSurplus: number;
   goal: number;
   budget: number;
+  budgetSource?: BudgetSource;
+  /** Detected bills and incomes the user said are not ones (to bring back). */
+  dismissedBills?: { key: string; name: string; income: boolean }[];
   targets: SavingsTarget[];
   valuations: Valuation[];
   saved: number;
@@ -303,7 +320,7 @@ export interface Dashboard {
   /** Parts that could not be read: show them as failed, never as empty, and don't total them. */
   failedParts?: DashboardPart[];
 }
-export type DashboardPart = 'invoices' | 'bills' | 'matches' | 'recurrences' | 'banks';
+export type DashboardPart = 'invoices' | 'bills' | 'matches' | 'recurrences' | 'banks' | 'detected';
 
 export interface MonthlySummaryNumbers {
   income: number;

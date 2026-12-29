@@ -253,22 +253,41 @@ export async function syncItem(
       if (!transactions.length) continue;
 
       const purchasesNegative = account.type === "CREDIT" && purchasesAreNegative(transactions);
-      const rows = spreadInstallments(transactions
+      const mapped = transactions
         .map((tx) => mapTransaction(tx, account, { closingDay, dueDay, purchasesNegative, categorize, today }))
-        .filter((row) => row !== null));
+        .filter((row) => row !== null);
 
       // Everything this account already imported in the window (dates in São Paulo can be a day
       // before Pluggy's UTC date, hence the margin).
       const known = new Map<string, { id: string; kind: string; category: string }>();
+      type Installment = { description: string; occurred_on: string; installment_number: number | null; installment_count: number | null };
+      const installments: Installment[] = [];
+      const columns = "id, external_id, kind, category, description, occurred_on, installment_number, installment_count";
       const since = new Date(Date.parse(dateFrom) - 3 * 86_400_000).toISOString().slice(0, 10);
       for (let from = 0; ; from += 1000) {
-        const { data, error } = await db.from("transactions").select("id, external_id, kind, category")
+        const { data, error } = await db.from("transactions").select(columns)
           .eq("user_id", userId).eq(target.column, target.id).eq("source", "pluggy").gte("occurred_on", since)
           .order("id").range(from, from + 999);
         fail(error);
-        for (const { id, external_id, kind, category } of data ?? []) known.set(external_id, { id, kind, category });
+        for (const { id, external_id, kind, category, ...installment } of data ?? []) {
+          known.set(external_id, { id, kind, category });
+          if (installment.installment_number) installments.push(installment);
+        }
         if ((data?.length ?? 0) < 1000) break;
       }
+
+      // Later installments charged together may have been paid ahead: the earlier ones can be older
+      // than what was just read.
+      const late = mapped.filter((row) => (row.installment_number ?? 1) > 1 && !known.has(row.external_id));
+      const together = late.filter((row) => late.some((other) => other !== row && other.description === row.description && other.occurred_on === row.occurred_on));
+      if (together.length) {
+        const { data, error } = await db.from("transactions").select(columns)
+          .eq("user_id", userId).eq(target.column, target.id).eq("source", "pluggy").lt("occurred_on", since)
+          .in("description", [...new Set(together.map((row) => row.description))]);
+        fail(error);
+        installments.push(...data ?? []);
+      }
+      const rows = spreadInstallments(mapped, installments);
 
       const corrections = new Map<string, string[]>();
       // Invoice payments that had come in as an expense count twice: their old values are kept.

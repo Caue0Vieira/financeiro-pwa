@@ -126,7 +126,12 @@ test('Pluggy classes, terms and movements are mapped without any manual step', (
     ['contribution', 'withdrawal', 'withdrawal', 'distribution', null]);
   assert.equal(movementKindOf({ type: 'TRANSFER', movementType: 'CREDIT' }), 'contribution');
   assert.equal(movementKindOf({ type: 'TRANSFER' }), null);
-  assert.deepEqual(mapMovement({ id: 'x', date: '2026-01-02T00:00:00Z', type: 'SELL', amount: 100, netAmount: 98.5 }), { external_id: 'x', occurred_on: '2026-01-02', kind: 'withdrawal', amount_cents: 9850 });
+  assert.deepEqual(mapMovement({ id: 'x', date: '2026-01-02T00:00:00Z', type: 'SELL', amount: 100, netAmount: 98.5 }), { external_id: 'x', occurred_on: '2026-01-02', kind: 'withdrawal', amount_cents: 9850,
+    pluggy_type: 'SELL', quantity: null, unit_price: null, gross_cents: 10000, fees_cents: null });
+  assert.deepEqual(mapMovement({ id: 'y', date: '2026-01-02', type: 'BUY', quantity: 7, value: 32.15, amount: 225.05,
+    expenses: { brokerageFee: 1.5, settlementFee: 0.06, incomeTax: 9, iof: 4, other: 3 } }),
+  { external_id: 'y', occurred_on: '2026-01-02', kind: 'contribution', amount_cents: 22505,
+    pluggy_type: 'BUY', quantity: 7, unit_price: 32.15, gross_cents: 22505, fees_cents: 156 });
   assert.equal(mapMovement({ id: 'x', date: '2026-01-02', type: 'BUY', amount: 0 }), null);
   assert.equal(appliedFrom([{ kind: 'contribution', amount_cents: 500 }, { kind: 'withdrawal', amount_cents: 200 }, { kind: 'distribution', amount_cents: 50 }]), 300);
   assert.equal(appliedFrom([{ kind: 'distribution', amount_cents: 50 }]), null);
@@ -137,12 +142,14 @@ test('the investment row carries class, maturity, amount applied and terms from 
   const row = mapInvestment(cdb, context);
   assert.deepEqual({ ...row, synced_at: undefined }, {
     user_id: user, source: 'pluggy', external_id: 'inv-cdb', pluggy_item_id: 'item-1', name: 'CDB Banco Fictício 110% CDI', institution: 'Banco Fictício S.A.',
-    value_cents: 1_045_033, gross_cents: 1_050_010, contributed_cents: 1_000_000, as_of: '2026-12-18', asset_class: 'fixed_income', asset_code: null, matures_on: '2028-06-01',
+    value_cents: 1_045_033, gross_cents: 1_050_010, contributed_cents: 1_000_000, bank_cost_cents: 1_000_000, as_of: '2026-12-18', asset_class: 'fixed_income', asset_code: null, matures_on: '2028-06-01',
     issued_on: '2026-06-01', pluggy_type: 'FIXED_INCOME', pluggy_subtype: 'CDB', indexer: 'cdi', rate_pct: 110, quantity: null, closed: false, synced_at: undefined,
   });
   assert.equal(mapInvestment(stock, context).asset_code, 'PETR4');
   assert.equal(mapInvestment(fund, context).asset_code, null);
   assert.equal(mapInvestment(stock, { ...context, contributedCents: 250_000 }).contributed_cents, 250_000);
+  // Only what the bank itself informs counts as its cost: a sum of movements never does.
+  assert.equal(mapInvestment(stock, { ...context, contributedCents: 250_000 }).bank_cost_cents, null);
   assert.equal(mapInvestment(stock, context).as_of, '2026-12-18');
   assert.equal(mapInvestment(sold, context).closed, true);
   // The balance is net and the amount is before taxes; an amount under the balance is not trusted.

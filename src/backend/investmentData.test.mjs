@@ -31,13 +31,24 @@ test('a row of the investments table becomes an investment, hand-typed or import
   assert.equal(investmentFromRow({ id: 'b', contributed_cents: 1, value_cents: 1045033, gross_cents: '1050010' }).grossValue, 1050010);
 });
 
-test('without market data nothing is invented: the reported balance and the result over what was applied stay', () => {
-  const imported = investmentFromRow({ id: 'b', name: 'CDB', contributed_cents: 1000000, value_cents: 1045033, as_of: '2026-12-18', asset_class: 'fixed_income',
+test('without market data nothing is invented: the reported balance and the result over what the bank says was applied stay', () => {
+  const imported = investmentFromRow({ id: 'b', name: 'CDB', contributed_cents: 1000000, bank_cost_cents: 1000000, value_cents: 1045033, as_of: '2026-12-18', asset_class: 'fixed_income',
     source: 'pluggy', indexer: 'cdi', rate_pct: 110, issued_on: '2026-06-01' });
   const result = withAnalysis(imported, noMarketData(), '2026-12-21');
   assert.equal(result.value, 1045033);
   assert.equal(result.analysis.basis, 'reported');
   assert.equal(result.analysis.profit, 45033);
+});
+
+test('an imported asset with no cost from the bank and no history to prove it shows no result', () => {
+  const imported = investmentFromRow({ id: 'b', name: 'CDB', contributed_cents: 1000000, value_cents: 1045033, as_of: '2026-12-18', asset_class: 'fixed_income',
+    source: 'pluggy', issued_on: '2025-01-10' });
+  const result = withAnalysis(imported, noMarketData(), '2026-12-21');
+  assert.equal(result.value, 1045033);
+  assert.equal(result.position.status, 'incomplete');
+  assert.equal(result.position.cost, null);
+  assert.equal(result.position.gain, null);
+  assert.equal(result.analysis.profit, result.value);
 });
 
 test('rates are needed from the first application of what was imported', () => {

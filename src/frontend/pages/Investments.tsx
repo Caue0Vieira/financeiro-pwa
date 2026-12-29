@@ -5,6 +5,7 @@ import { signedPercent, termsLabel } from "../../investments/labels";
 import { addDays, shiftMonth, todayInSaoPaulo } from "../../date";
 import { Icon, PageHeading } from "../components/common";
 import { HistoryChart } from "../components/HistoryChart";
+import { PositionSheet } from "../components/PositionSheet";
 import { dateLabel, money, monthName } from "../format";
 import type { FinanceCommands, OpenEditor } from "../types";
 import { movementLabel, portfolioAllocation } from "../assistantContext";
@@ -31,6 +32,8 @@ export default function Investments({ data, setModal, commands, onConnections }:
   const [allMonths, setAllMonths] = useState(false);
   const [allMovements, setAllMovements] = useState(false);
   const contributed = data.investments.reduce((sum, item) => sum + item.contributed, 0);
+  // With one history incomplete the total applied is not known.
+  const appliedKnown = data.investments.every((item) => item.position?.basis !== "incomplete");
   const allocation = portfolioAllocation(data);
   const today = todayInSaoPaulo();
   const from = range ? shiftMonth(today.slice(0, 7), 1 - range) + "-01" : "";
@@ -115,6 +118,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
     ...(data.investments.length ? [["movements", "Movimentações"] as [View, string]] : [])];
   const current: View = views.some(([value]) => value === view) ? view : "portfolio";
   const months = performance.slice(allMonths ? -12 : -3).reverse();
+  const opened = data.investments.find(({ id }) => id === openAsset);
   return (
     <>
       <PageHeading
@@ -138,7 +142,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
               de rendimento
             </p>
           ) : (
-            contributed > 0 && (
+            contributed > 0 && appliedKnown && (
               <p className={data.invested >= contributed ? "income" : "expense-change"}>
                 {money(data.invested - contributed)} sobre o valor aplicado
               </p>
@@ -190,10 +194,10 @@ export default function Investments({ data, setModal, commands, onConnections }:
         ) : (
           data.investments.map((item, index) => {
             const imported = item.source === "pluggy";
-            const analysis = item.analysis;
+            const gainPct = imported ? item.position?.gainPct
+              : item.contributed > 0 ? ((item.value - item.contributed) / item.contributed) * 100 : undefined;
             const shortLine = [termsLabel(item.indexer, item.ratePct), item.assetCode, item.maturesOn && `Vence em ${dateLabel(item.maturesOn)}`]
               .filter(Boolean).join(" · ") || item.institution || "Instituição não informada";
-            const expanded = imported && openAsset === item.id;
             const body = (
               <>
                 <span className="transaction-icon" data-portfolio-tone={index % 3}>
@@ -205,10 +209,8 @@ export default function Investments({ data, setModal, commands, onConnections }:
                 </span>
                 <span className="portfolio-value">
                   <strong className="transaction-amount">{money(item.value)}</strong>
-                  {item.contributed > 0 && (
-                    <small className={item.value >= item.contributed ? "income" : "expense-change"}>
-                      {percent((item.value - item.contributed) / item.contributed)}
-                    </small>
+                  {gainPct !== undefined && (
+                    <small className={gainPct >= 0 ? "income" : "expense-change"}>{percent(gainPct / 100)}</small>
                   )}
                 </span>
               </>
@@ -217,27 +219,11 @@ export default function Investments({ data, setModal, commands, onConnections }:
               <Fragment key={item.id}>
                 {imported ? (
                   // Open Finance keeps it up to date: nothing to edit, the details open instead.
-                  <button className="transaction portfolio-row" aria-expanded={expanded}
-                    onClick={() => setOpenAsset(expanded ? "" : item.id)}>{body}</button>
+                  <button className="transaction portfolio-row" aria-haspopup="dialog"
+                    onClick={() => setOpenAsset(item.id)}>{body}</button>
                 ) : (
                   <button className="transaction portfolio-row" onClick={() => setModal({ type: "investment", item })}
                     aria-label={`Editar ${item.name}`}>{body}</button>
-                )}
-                {expanded && analysis && (
-                  <div className="portfolio-detail">
-                    <span>{item.name} · {item.institution}{item.quantity ? ` · ${item.quantity.toLocaleString("pt-BR", { maximumFractionDigits: 4 })} cotas` : ""}</span>
-                    {analysis.profit !== undefined && <span>
-                      Resultado {money(analysis.profit)}
-                      {analysis.profitPct !== undefined && ` (${signedPercent(analysis.profitPct)})`}
-                      {analysis.cdiShare !== undefined && ` · rende ${Math.round(analysis.cdiShare)}% do CDI antes do imposto`}
-                    </span>}
-                    {analysis.curve && <span>Na curva contratada: {money(analysis.curve.gross)} bruto, {money(analysis.curve.net)} líquido de IR</span>}
-                    <span>
-                      {analysis.basis === "market" ? `Preço de venda do Tesouro de ${dateLabel(analysis.market!.date)}`
-                        : analysis.estimated ? `Saldo de ${dateLabel(item.updatedOn)} atualizado na curva até hoje`
-                        : `Saldo informado em ${dateLabel(item.updatedOn)}`}
-                    </span>
-                  </div>
                 )}
               </Fragment>
             );
@@ -257,6 +243,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
           Vencem em até 30 dias: {upcomingMaturities.map((item) => `${item.name} (${dateLabel(item.maturesOn!)})`).join(", ")}
         </p>}
       </section>}
+      {opened && <PositionSheet item={opened} onClose={() => setOpenAsset("")} />}
       {current === "returns" && <section className="panel screen-list" aria-label="Rentabilidade mês a mês">
         <header className="panel-head">
           <h2>Rentabilidade mês a mês</h2>

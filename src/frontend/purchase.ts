@@ -256,6 +256,8 @@ export function financialSummary(data: Dashboard) {
   const income = data.recurrences.filter((rule) => rule.kind === "income" && activeIn(rule, data.month));
   const invested = data.investments.reduce((sum, item) => sum + item.value, 0);
   const contributed = data.investments.reduce((sum, item) => sum + item.contributed, 0);
+  // With one history incomplete the total applied would be made up, so it is left out.
+  const complete = data.investments.every((item) => item.position?.basis !== "incomplete");
   const openInvoices = data.invoices.filter((invoice) => invoice.total - invoice.paid > 0);
   const lines = [
     `RESUMO FINANCEIRO (mês ${data.month}, valores do app)`,
@@ -273,7 +275,7 @@ export function financialSummary(data: Dashboard) {
     `Faturas em aberto: ${openInvoices.map((i) => `${data.cards.find((c) => c.id === i.cardId)?.name ?? "cartão"} ${i.month} ${brl(i.total - i.paid)}${i.dueDate ? ` vence ${i.dueDate}` : ""}`).join(", ") || "nenhuma"}.`,
     `Cartões: ${data.cards.filter((c) => !c.archived).map((c) => `${c.name}${c.availableLimit !== undefined ? ` limite disponível ${brl(c.availableLimit)}` : ""}${c.creditLimit !== undefined ? ` de ${brl(c.creditLimit)}` : ""}`).join(", ") || "nenhum"}.`,
     `Metas: ${data.targets.map((t) => `${t.name} ${brl(t.saved)} de ${brl(t.amount)}`).join(", ") || "nenhuma"}.`,
-    `Investimentos: ${brl(invested)} (aportado ${brl(contributed)}): ${data.investments.map((i) => `${i.name} ${brl(i.value)}`).join(", ") || "nenhum"}.`,
+    `Investimentos: ${brl(invested)}${complete ? ` (aportado ${brl(contributed)})` : ""}: ${data.investments.map((i) => `${i.name} ${brl(i.value)}`).join(", ") || "nenhum"}.`,
   ];
   return lines.join("\n");
 }

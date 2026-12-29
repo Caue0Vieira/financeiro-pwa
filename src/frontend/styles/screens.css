@@ -698,6 +698,18 @@
 .portfolio-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .portfolio-name .badge { flex: none; padding: 1px 7px; font-size: .66rem; }
 .portfolio-short { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.portfolio-detail { display: grid; gap: 2px; padding: 0 0 10px 52px; color: var(--muted); font-size: .78rem; line-height: 1.4; }
+.position-about { margin: 0 0 12px; font-size: .82rem; }
+.position-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin: 0; }
+.position-facts dt { color: var(--muted); font-size: .76rem; }
+.position-facts dd { margin: 2px 0 0; font-size: 1.05rem; font-weight: 760; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.position-facts .position-result { grid-column: 1 / -1; }
+.position-note { margin: 12px 0 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; font-size: .8rem; line-height: 1.45; }
+.position-extra { display: grid; gap: 2px; margin-top: 10px; color: var(--muted); font-size: .76rem; line-height: 1.4; }
+.position-heading { margin: 16px 0 4px; font-size: .9rem; }
+.position-trades { margin: 0; padding: 0; list-style: none; }
+.position-trades li { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 48px; border-top: 1px solid var(--line); font-size: .86rem; font-variant-numeric: tabular-nums; }
+.position-trades li > span { display: grid; min-width: 0; }
+.position-trades small { color: var(--muted); font-size: .75rem; }
+.position-more { width: 100%; margin-top: 8px; }
 .portfolio-plan { justify-content: space-between; }
 .portfolio-note .text-button { display: inline; min-height: 0; padding: 0 4px; font-weight: 700; }

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Investment } from "../contracts";
 import { analyzeInvestment, monthlyReturns, type Flow, type MonthlyReturn, type Valuation } from "../investments/analysis.ts";
+import { isTradable, positionOf, type PositionMovement } from "../investments/position.ts";
 import { emptyRates, ratesFromRows, type RateRow, type Rates } from "../investments/rates.ts";
 import type { TreasuryPrice } from "../investments/treasury.ts";
 
@@ -74,40 +75,63 @@ export function investmentFromRow(x: any): Investment {
     ...(x.rate_pct != null && { ratePct: Number(x.rate_pct) }),
     ...(x.issued_on && { issuedOn: x.issued_on }),
     ...(x.quantity != null && { quantity: Number(x.quantity) }),
+    ...(x.pluggy_type && { pluggyType: x.pluggy_type }),
+    ...(x.bank_cost_cents != null && { bankCost: Number(x.bank_cost_cents) }),
   };
 }
 
 /** The investment with what the app works out by itself; `value` becomes today's estimate. */
-export function withAnalysis(investment: Investment, market: MarketData, today: string, lots?: Lots): Investment {
+export function withAnalysis(investment: Investment, market: MarketData, today: string, movements: readonly PositionMovement[] = []): Investment {
+  const imported = investment.source === "pluggy";
+  const position = (value: number) => positionOf({
+    tradable: isTradable(investment.pluggyType), quantity: investment.quantity, value,
+    bankCost: investment.bankCost, issuedOn: investment.issuedOn,
+  }, movements);
+  // Of what was imported, only a cost that is known counts as applied: a partial history would invent a yield.
+  const cost = imported ? position(investment.value).cost : undefined;
+  const contributed = imported ? cost ?? 0 : investment.contributed;
+  // Applications (positive) and money out (negative) by date; left out when they fall short of the cost.
+  const lots = movements.map(({ date, kind, amount }) => ({ date, amount: (kind === "contribution" ? 1 : -1) * amount }));
+  const covered = lots.reduce((sum, lot) => sum + Math.max(lot.amount, 0), 0) >= contributed * 0.99;
   const analysis = analyzeInvestment({
-    name: investment.name, assetClass: investment.assetClass, value: investment.value, grossValue: investment.grossValue, contributed: investment.contributed,
+    name: investment.name, assetClass: investment.assetClass, value: investment.value, grossValue: investment.grossValue, contributed,
     updatedOn: investment.updatedOn, source: investment.source, indexer: investment.indexer, ratePct: investment.ratePct,
-    issuedOn: investment.issuedOn, quantity: investment.quantity, maturesOn: investment.maturesOn, lots,
+    issuedOn: investment.issuedOn, quantity: investment.quantity, maturesOn: investment.maturesOn, lots: covered ? lots : undefined,
   }, { today, rates: market.rates, treasury: market.treasury });
-  return { ...investment, value: analysis.value, analysis };
+  return {
+    ...investment, value: analysis.value, analysis,
+    ...(imported && { position: position(analysis.value), contributed: cost ?? investment.contributed }),
+  };
 }
 
-/** Applications (positive) and redemptions (negative) of an investment, by date. */
-export type Lots = { date: string; amount: number }[];
+type MovementRow = {
+  investment_id: string; occurred_on: string; kind: PositionMovement["kind"]; amount_cents: number | string;
+  pluggy_type?: string | null; quantity?: number | string | null; unit_price?: number | string | null;
+  gross_cents?: number | string | null; fees_cents?: number | string | null;
+};
+const optional = (value: number | string | null | undefined) => (value == null ? null : Number(value));
 
 /**
- * The money in and out of each imported investment, from its movements (applications,
- * redemptions and paid-out income). Empty before the migration or when nothing was imported.
+ * The movements of each imported investment, oldest first. Empty before the migration or when
+ * nothing was imported. Every column is asked for, so it also reads a table without the newest ones.
  */
-export async function loadLots(db: SupabaseClient): Promise<Map<string, Lots>> {
-  const lots = new Map<string, Lots>();
+export async function loadMovements(db: SupabaseClient): Promise<Map<string, PositionMovement[]>> {
+  const movements = new Map<string, PositionMovement[]>();
   try {
-    const rows = await allRows<{ investment_id: string; occurred_on: string; kind: string; amount_cents: number | string }>((from, to) =>
-      db.from("investment_movements").select("investment_id, occurred_on, kind, amount_cents").eq("source", "pluggy").order("occurred_on").range(from, to));
+    const rows = await allRows<MovementRow>((from, to) =>
+      db.from("investment_movements").select("*").eq("source", "pluggy").order("occurred_on").order("id").range(from, to));
     for (const row of rows) {
-      const list = lots.get(row.investment_id) ?? [];
-      list.push({ date: row.occurred_on, amount: (row.kind === "contribution" ? 1 : -1) * Number(row.amount_cents) });
-      lots.set(row.investment_id, list);
+      const list = movements.get(row.investment_id) ?? [];
+      list.push({
+        date: row.occurred_on, kind: row.kind, amount: Number(row.amount_cents), type: row.pluggy_type ?? null,
+        quantity: optional(row.quantity), unitPrice: optional(row.unit_price), gross: optional(row.gross_cents), fees: optional(row.fees_cents),
+      });
+      movements.set(row.investment_id, list);
     }
   } catch {
-    lots.clear();
+    movements.clear();
   }
-  return lots;
+  return movements;
 }
 
 /** Earliest date the rates are needed from, for the imported fixed income. */

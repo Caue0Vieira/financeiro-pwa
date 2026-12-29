@@ -246,7 +246,7 @@ export function assistantFacts(data: Dashboard, topics: readonly AssistantTopic[
       rows(portfolioAllocation(data), (item) => item.label + " " +
         item.share.toLocaleString("pt-BR", { style: "percent", maximumFractionDigits: 1 })) + ". Posições: " +
       rows(data.investments, (item) => item.name + " (valor registrado " + money(item.value) +
-        ", aplicado " + money(item.contributed) + ", avaliação em " + item.updatedOn +
+        ", aplicado " + (item.position?.basis === "incomplete" ? "desconhecido (histórico incompleto)" : money(item.contributed)) + ", avaliação em " + item.updatedOn +
         (item.assetCode ? ", código " + item.assetCode : "") +
         (item.maturesOn ? ", vence em " + item.maturesOn : "") + importedDetail(item) +
         (item.liquidityDays != null ? ", resgate em " + item.liquidityDays + " dias úteis" : ", liquidez não informada") + ")"),

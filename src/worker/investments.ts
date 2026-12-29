@@ -42,6 +42,10 @@ export type PluggyInvestmentTransaction = {
   movementType?: string | null;
   amount?: number | null;
   netAmount?: number | null;
+  /** Units of the operation and the price of each ("value at which it was acquired"). */
+  quantity?: number | null;
+  value?: number | null;
+  expenses?: Record<string, number | null | undefined> | null;
 };
 
 export type InvestmentsStatus = "synced" | "none" | "reconnect" | "error";
@@ -101,7 +105,17 @@ export function movementKindOf(transaction: Pick<PluggyInvestmentTransaction, "t
   }
 }
 
-export type MappedMovement = { external_id: string; occurred_on: string; kind: MovementKind; amount_cents: number };
+export type MappedMovement = {
+  external_id: string; occurred_on: string; kind: MovementKind; amount_cents: number;
+  /** Pluggy's own type, and what the average price is worked out from; null when not informed. */
+  pluggy_type: string; quantity: number | null; unit_price: number | null; gross_cents: number | null; fees_cents: number | null;
+};
+
+/** The expenses of a brokerage note that are fees of the operation; income tax, IOF and "other" taxes are not. */
+const feeFields = ["brokerageFee", "serviceTax", "tradingAssetsNoticeFee", "maintenanceFee", "settlementFee", "clearingFee", "stockExchangeFee", "custodyFee", "operatingFee"];
+/** A finite number, without its sign (a sale may come negative); null otherwise. */
+const size = (value: number | null | undefined) => (typeof value === "number" && Number.isFinite(value) ? Math.abs(value) : null);
+const withinLimit = (value: number | null) => (value !== null && value > 0 && value <= maxMovementCents ? value : null);
 
 export function mapMovement(transaction: PluggyInvestmentTransaction): MappedMovement | null {
   const kind = movementKindOf(transaction);
@@ -109,7 +123,15 @@ export function mapMovement(transaction: PluggyInvestmentTransaction): MappedMov
   const occurredOn = day(transaction.date) ?? day(transaction.tradeDate);
   // Outside the table's checks (amount 1 cent to R$ 100 million, id up to 100 characters) the movement is dropped, not the batch.
   if (!kind || !amount || amount < 1 || amount > maxMovementCents || !occurredOn || !transaction.id || transaction.id.length > maxIdLength) return null;
-  return { external_id: transaction.id, occurred_on: occurredOn, kind, amount_cents: amount };
+  const fees = feeFields.reduce((sum, field) => sum + (size(transaction.expenses?.[field]) ?? 0), 0);
+  return {
+    external_id: transaction.id, occurred_on: occurredOn, kind, amount_cents: amount,
+    pluggy_type: transaction.type.slice(0, 40),
+    quantity: size(transaction.quantity),
+    unit_price: size(transaction.value),
+    gross_cents: withinLimit(cents(size(transaction.amount))),
+    fees_cents: withinLimit(cents(fees)),
+  };
 }
 
 /** Net applied money from the movements (applications minus redemptions), or null with no application. */
@@ -161,6 +183,8 @@ export function mapInvestment(
     value_cents: closed ? 0 : balance,
     gross_cents: closed ? 0 : gross !== null && gross >= balance && gross <= maxBalanceCents ? gross : null,
     contributed_cents: original && original > 0 && original <= maxBalanceCents ? original : context.contributedCents ?? 0,
+    // Only what the bank itself says was applied (contributed_cents may be added up from a partial history).
+    bank_cost_cents: original && original > 0 && original <= maxBalanceCents ? original : null,
     as_of: day(investment.date) ?? context.today,
     asset_class: assetClass,
     asset_code: (investment.type === "EQUITY" || investment.type === "ETF") && code && code.length <= 32 ? code : null,
@@ -179,6 +203,7 @@ export function mapInvestment(
 type Existing = {
   id: string; external_id: string; contributed_cents: number; movements_synced_at: string | null; closed: boolean;
   value_cents: number; gross_cents: number | null; as_of: string; quantity: number | null; bank_silent_since: string | null;
+  bank_cost_cents: number | null;
 };
 /** A position with money in it: only a redemption the bank also reports takes it to zero. */
 const holds = (row: Existing | undefined): row is Existing => Boolean(row && !row.closed && Number(row.value_cents) > 0);
@@ -240,7 +265,7 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   }
 
   const existing = await db.from("investments")
-    .select("id, external_id, contributed_cents, movements_synced_at, closed, value_cents, gross_cents, as_of, quantity, bank_silent_since")
+    .select("id, external_id, contributed_cents, movements_synced_at, closed, value_cents, gross_cents, as_of, quantity, bank_silent_since, bank_cost_cents")
     .eq("user_id", userId).eq("pluggy_item_id", item.id);
   fail(existing.error);
   const known = new Map(((existing.data ?? []) as Existing[]).map((row) => [row.external_id, row]));
@@ -308,6 +333,7 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     // No redemption to explain it: the last value stays, marked with the day the bank stopped informing.
     return {
       ...row, value_cents: before.value_cents, gross_cents: before.gross_cents, as_of: before.as_of, quantity: before.quantity,
+      bank_cost_cents: row.bank_cost_cents ?? before.bank_cost_cents,
       closed: false, bank_silent_since: before.bank_silent_since ?? today,
     };
   });

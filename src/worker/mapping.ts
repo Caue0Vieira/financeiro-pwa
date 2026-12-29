@@ -29,7 +29,15 @@ export type PluggyTransaction = {
   type?: "DEBIT" | "CREDIT";
   status?: "PENDING" | "POSTED";
   category?: string | null;
-  creditCardMetadata?: { installmentNumber?: number | null; totalInstallments?: number | null } | null;
+  /** Open Finance operation, e.g. PAGAMENTO_FATURA. */
+  operationType?: string | null;
+  creditCardMetadata?: {
+    installmentNumber?: number | null;
+    totalInstallments?: number | null;
+    /** Official invoice the purchase belongs to (Open Finance only). */
+    billId?: string | null;
+    purchaseDate?: string | null;
+  } | null;
 };
 
 export type TransactionRow = {
@@ -91,9 +99,16 @@ export function bankNameFor(connectorName: string, accounts: readonly Pick<Plugg
   return "Meu Pluggy";
 }
 
-export const dayOf =(iso?: string | null) => (iso ? Number(saoPauloDate(iso).slice(8, 10)) || null : null);
+/**
+ * A calendar date the bank sends (due or closing date). Midnight UTC is how a plain date is written,
+ * so it keeps that day instead of moving to the previous one in São Paulo.
+ */
+export const calendarDay = (iso: string) => (/T00:00:00(\.0+)?Z?$/.test(iso) ? iso.slice(0, 10) : saoPauloDate(iso));
+
+export const dayOf = (iso?: string | null) => (iso ? Number(calendarDay(iso).slice(8, 10)) || null : null);
 
 const isCardPayment = (tx: PluggyTransaction) =>
+  tx.operationType === "PAGAMENTO_FATURA" ||
   /credit card payment/i.test(tx.category ?? "") ||
   /pagamento\s+(de\s+)?fatura|pgto\.?\s*fatura|fatura\s+(do\s+)?cart/i.test(tx.description);
 

@@ -530,7 +530,8 @@ export interface BankConnections {
   webhookUrl(): Promise<string>;
   list(): Promise<BankConnection[]>;
   /** Stores a connection created in the Pluggy Passport and imports its transactions. */
-  register(itemId: string): Promise<{ inserted: number; warning?: string }>;
-  sync(): Promise<{ inserted: number; warning?: string }>;
+  register(itemId: string): Promise<{ inserted: number; warning?: string; partial?: boolean }>;
+  /** `partial`: the connection did not fit in one Worker run; call again to continue. */
+  sync(): Promise<{ inserted: number; warning?: string; partial?: boolean }>;
   remove(itemId: string): Promise<void>;
 }

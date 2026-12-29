@@ -11,6 +11,21 @@ export type PluggyItem = {
   /** Products the connection collects (ACCOUNTS, TRANSACTIONS, INVESTMENTS...). */
   products?: string[] | null;
   connector: { id: number; name: string };
+  /** When the bank last sent data. */
+  lastUpdatedAt?: string | null;
+  /** Per product, present on partial updates and warnings. */
+  statusDetail?: Record<string, { isUpdated?: boolean; lastUpdatedAt?: string | null } | null> | null;
+};
+
+/** Official card invoice (Open Finance). */
+export type PluggyBill = {
+  id: string;
+  dueDate: string;
+  totalAmount: number;
+  billClosingDate?: string | null;
+  minimumPaymentAmount?: number | null;
+  financeCharges?: { type?: string; amount?: number }[] | null;
+  payments?: { valueType?: string; paymentDate?: string; amount?: number }[] | null;
 };
 
 export class PluggyError extends Error {
@@ -27,11 +42,12 @@ export class PluggyError extends Error {
  */
 const cachedKeys = new Map<string, { key: string; secret: string; expires: number }>();
 
-export function pluggyClient(clientId: string, clientSecret: string) {
+/** `fetch`: the invocation's, which counts every request against its limit. */
+export function pluggyClient(clientId: string, clientSecret: string, request: typeof fetch = (input, init) => fetch(input, init)) {
   async function apiKey() {
     const cached = cachedKeys.get(clientId);
     if (cached && cached.secret === clientSecret && cached.expires > Date.now()) return cached.key;
-    const response = await fetch(`${api}/auth`, {
+    const response = await request(`${api}/auth`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ clientId, clientSecret }),
@@ -44,7 +60,7 @@ export function pluggyClient(clientId: string, clientSecret: string) {
 
   async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
     const send = async () =>
-      fetch(`${api}${path}`, {
+      request(`${api}${path}`, {
         ...init,
         headers: { "content-type": "application/json", "x-api-key": await apiKey(), ...init.headers },
       });
@@ -85,6 +101,7 @@ export function pluggyClient(clientId: string, clientSecret: string) {
     investments: (itemId: string) => paged<PluggyInvestment>(`/investments?itemId=${encodeURIComponent(itemId)}`),
     investmentTransactions: (investmentId: string) =>
       paged<PluggyInvestmentTransaction>(`/investments/${encodeURIComponent(investmentId)}/transactions`),
+    bills: (accountId: string) => paged<PluggyBill>(`/bills?accountId=${encodeURIComponent(accountId)}`),
     accounts: (itemId: string) =>
       call<{ results: PluggyAccount[] }>(`/accounts?itemId=${encodeURIComponent(itemId)}`).then(({ results }) => results),
     async transactions(accountId: string, query: { dateFrom?: string; ids?: string[] }) {

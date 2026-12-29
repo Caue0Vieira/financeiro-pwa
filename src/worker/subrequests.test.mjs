@@ -1,0 +1,236 @@
+// O plano grátis do Worker permite 50 chamadas externas por execução. Cada caminho do Worker de verdade é rodado
+// contra um Supabase e uma Pluggy de mentira, contando cada chamada. Dados fictícios.
+import { register } from 'node:module';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { mockSupabase, owner } from '../../supabase/mockRest.mjs';
+
+// O Worker importa como o Vite resolve: sem extensão, e figuras e o manifesto como texto.
+register('data:text/javascript,' + encodeURIComponent(`
+  export async function resolve(specifier, context, next) {
+    if (/^\\.\\.?\\//.test(specifier) && !/\\.[a-z]+(\\?.*)?$/i.test(specifier)) return next(specifier + '.ts', context);
+    return next(specifier, context);
+  }
+  export async function load(url, context, next) {
+    if (/\\.(svg|png|webp|webmanifest)(\\?.*)?$/.test(url)) return { format: 'module', source: 'export default "{}"', shortCircuit: true };
+    return next(url, context);
+  }`));
+const worker = (await import('./index.ts')).default;
+const { seal, hashToken } = await import('./credentials.ts');
+
+const limit = 50;
+const items = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
+const webhookToken = 'token-ficticio-com-mais-de-32-caracteres';
+const key = 'ab'.repeat(32);
+const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+const base64url = (bytes) => Buffer.from(bytes).toString('base64url');
+
+/** Duas contas e três cartões com `perAccount` lançamentos em 12 meses e 10 aplicações. */
+function fakePluggy(perAccount) {
+  const accounts = [
+    ...[0, 1].map((i) => ({ id: `conta${i}`, type: 'BANK', name: `Conta ${i}`, balance: 1500 })),
+    ...[0, 1, 2].map((i) => ({ id: `cartao${i}`, type: 'CREDIT', name: `Cartao ${i}`, balance: 900,
+      creditData: { balanceDueDate: '2027-01-05', creditLimit: 8000, availableCreditLimit: 7000 } })),
+  ];
+  const added = new Map();
+  const transactions = (id) => [...(added.get(id) ?? []), ...Array.from({ length: perAccount }, (_, i) => ({
+    id: `${id}-${i}`, date: `${day(i % 360)}T15:00:00.000Z`, description: `LOJA FICTICIA ${id} ${i % 80}`,
+    amount: id.startsWith('cartao') ? 25 + (i % 40) : -(25 + (i % 40)), status: 'POSTED' }))];
+  return {
+    total: perAccount * accounts.length,
+    add(id, row) { added.set(id, [...(added.get(id) ?? []), row]); },
+    handle(url) {
+      const path = url.pathname;
+      if (path === '/auth') return { apiKey: 'ficticia' };
+      if (path.startsWith('/items/')) return { id: path.split('/')[2], status: 'UPDATED', executionStatus: 'SUCCESS', products: ['ACCOUNTS', 'TRANSACTIONS', 'INVESTMENTS'], connector: { id: 1, name: 'Banco Inter' } };
+      if (path === '/accounts') return { results: url.searchParams.get('itemId') === items[0] ? accounts : [] };
+      if (path === '/bills') return { totalPages: 1, results: [] };
+      if (path === '/v2/transactions') {
+        const id = url.searchParams.get('accountId');
+        const from = url.searchParams.get('dateFrom') ?? '';
+        const at = Number(url.searchParams.get('after') ?? 0);
+        const all = transactions(id).filter((tx) => tx.date.slice(0, 10) >= from);
+        return { results: all.slice(at, at + 500), next: at + 500 < all.length ? `?accountId=${id}&dateFrom=${from}&after=${at + 500}` : null };
+      }
+      if (path === '/investments') return { totalPages: 1, results: Array.from({ length: 10 }, (_, i) => ({ id: `aplic${i}`, name: `CDB ficticio ${i}`, type: 'FIXED_INCOME', balance: 5000, amountOriginal: 4800, rate: 100, rateType: 'CDI', date: day(0), status: 'ACTIVE' })) };
+      if (path.startsWith('/investments/')) return { totalPages: 1, results: [{ id: `${path.split('/')[2]}-m1`, type: 'BUY', amount: 4800, date: day(400) }] };
+      return null;
+    },
+  };
+}
+
+async function environment({ perAccount = 900, ai = true } = {}) {
+  const supabase = await mockSupabase();
+  const pluggy = fakePluggy(perAccount);
+  await supabase.db.query(`insert into public.pluggy_credentials(user_id,client_id,client_secret,webhook_token_hash) values ($1,$2,$3,$4)`,
+    [owner, '55555555-5555-4555-8555-555555555555', await seal('segredo-ficticio-123', key, owner), await hashToken(webhookToken)]);
+
+  const realFetch = globalThis.fetch;
+  const counted = [];
+  globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    counted.push(`${request.method} ${url.hostname.split('.')[0]}${url.pathname}`);
+    if (url.hostname === 'supabase.ficticio') return supabase.fetch(url, request.method, request.headers, await request.text());
+    if (url.hostname === 'api.pluggy.ai') {
+      const body = pluggy.handle(url);
+      return body ? Response.json(body) : new Response('{}', { status: 404 });
+    }
+    if (url.hostname === 'api.bcb.gov.br') return Response.json([{ data: '28/12/2026', valor: '0.045' }]);
+    if (url.hostname.includes('tesourotransparente')) return new Response('Tipo Titulo;Data Vencimento;Data Base;Taxa Compra Manha;Taxa Venda Manha;PU Compra Manha;PU Venda Manha;PU Base Manha\nTesouro Selic;01/03/2029;28/12/2026;0,05;0,06;15000,00;14990,00;14990,00\n');
+    if (url.hostname === 'fcm.googleapis.com') return new Response(null, { status: 201 });
+    throw new Error(`rede não esperada: ${url.hostname}`);
+  };
+
+  let aiCalls = 0;
+  const env = {
+    SUPABASE_URL: 'http://supabase.ficticio', SUPABASE_SERVICE_ROLE_KEY: 'service-ficticia', PLUGGY_CREDENTIALS_KEY: key,
+    ...(ai && { AI: { run: async (_model, input) => {
+      aiCalls++;
+      const count = input.messages[1].content.split('\n').filter((line) => /^\d+\. /.test(line)).length;
+      // Categorias variadas: o pior caso de gravações de um lote.
+      const names = ['Mercado', 'Alimentação', 'Transporte', 'Saúde', 'Moradia', 'Assinaturas', 'Compras', 'Lazer', 'Educação'];
+      return { response: { items: Array.from({ length: count }, (_, i) => ({ i, category: names[i % names.length] })) } };
+    } } }),
+  };
+
+  /** Runs one invocation and returns its requests and answer. */
+  async function invoke(path, { body, headers = {}, scheduled } = {}) {
+    counted.length = 0;
+    const pending = [];
+    const context = { waitUntil: (promise) => pending.push(promise) };
+    let response;
+    if (scheduled) await worker.scheduled({ scheduledTime: Date.parse(scheduled) }, env, context);
+    else {
+      response = await worker.fetch(new Request(`https://app.ficticio${path}`, {
+        method: 'POST', headers: { authorization: 'Bearer x', 'content-type': 'application/json', ...headers }, body: JSON.stringify(body ?? {}),
+      }), env, context);
+    }
+    const answer = response ? await response.json() : null;
+    await Promise.all(pending);
+    return { calls: counted.length, list: [...counted], status: response?.status, answer };
+  }
+  const count = async (sql, params) => Number((await supabase.query(sql, params))[0].n);
+  const within = (label, result) => {
+    assert.ok(result.calls <= limit, `${label}: ${result.calls} chamadas\n${result.list.join('\n')}`);
+    assert.deepEqual(supabase.failures, [], label);
+  };
+  return { supabase, pluggy, env, invoke, count, within, aiCalls: () => aiCalls, close: () => { globalThis.fetch = realFetch; return supabase.db.close(); } };
+}
+
+/** Um aparelho inscrito, para os caminhos que também mandam avisos. */
+async function device(supabase) {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  await supabase.db.query(`insert into public.push_subscriptions(user_id,endpoint,p256dh,auth,preferences) values ($1,'https://fcm.googleapis.com/fcm/send/ficticio',$2,$3,$4)`,
+    [owner, base64url(await crypto.subtle.exportKey('raw', pair.publicKey)), base64url(crypto.getRandomValues(new Uint8Array(16))),
+      JSON.stringify({ billDue: true, invoiceClosing: true, largeExpense: true, largeExpenseMin: 100, monthlySummary: true, subscriptions: true, budgets: true })]);
+}
+async function vapid(env) {
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
+  env.VAPID_PUBLIC_KEY = base64url(await crypto.subtle.exportKey('raw', pair.publicKey));
+  env.VAPID_PRIVATE_KEY = (await crypto.subtle.exportKey('jwk', pair.privateKey)).d;
+}
+
+/** Sincroniza até não sobrar nada, conferindo o limite a cada chamada. */
+async function drain(env, first) {
+  let result = first;
+  let rounds = 1;
+  while (result.answer.partial) {
+    result = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+    assert.equal(result.status, 200, JSON.stringify(result.answer));
+    env.within(`sincronizar, parte ${++rounds}`, result);
+    assert.ok(rounds < 6, 'a importação não termina');
+  }
+  return rounds;
+}
+
+test('primeira conexão, Sincronizar, categorização e agendamentos ficam dentro de 50 chamadas', async (t) => {
+  const env = await environment();
+  t.after(env.close);
+  const first = await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } });
+  assert.equal(first.status, 200, JSON.stringify(first.answer));
+  env.within('primeira conexão', first);
+  const rounds = await drain(env, first);
+  t.diagnostic(`primeira conexão: ${first.calls} chamadas, ${rounds} execução(ões)`);
+  assert.equal(await env.count('select count(*) as n from public.transactions'), env.pluggy.total, 'tudo importado');
+  assert.equal(await env.count("select count(*) as n from public.pluggy_items where history_synced_at is not null and last_synced_at is not null"), 1);
+  assert.equal(await env.count('select count(*) as n from public.cards where closing_day is not null and bill_balance_cents = 90000'), 3);
+
+  env.pluggy.add('conta0', { id: 'novo', date: `${day(0)}T15:00:00.000Z`, description: 'COISA NOVA', amount: -50, status: 'POSTED' });
+  const again = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+  env.within('sincronizar de novo', again);
+  assert.equal(again.answer.inserted, 1);
+  assert.equal(again.answer.partial, undefined);
+  t.diagnostic(`sincronizar: ${again.calls} chamadas`);
+
+  const legacy = await env.invoke('/api/pluggy/sync');
+  env.within('sincronização das versões antigas', legacy);
+  const afterImport = await env.invoke('/api/categorize');
+  env.within('categorizar depois de importar arquivo', afterImport);
+
+  // 12h em São Paulo (15h UTC): hora par, sincroniza o banco e passa a IA.
+  const even = await env.invoke('', { scheduled: '2026-12-29T15:00:00Z' });
+  env.within('agendamento par com IA', even);
+  t.diagnostic(`agendamento par: ${even.calls} chamadas`);
+});
+
+test('um histórico grande demais para uma execução continua na seguinte, sem perder nem repetir nada', async (t) => {
+  const env = await environment({ perAccount: 6000 });
+  t.after(env.close);
+  const first = await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } });
+  env.within('primeira conexão grande', first);
+  assert.equal(first.answer.partial, true);
+  assert.equal(await env.count('select count(*) as n from public.pluggy_items where history_synced_at is not null'), 0);
+  const rounds = await drain(env, first);
+  t.diagnostic(`30 mil lançamentos: ${rounds} execuções`);
+  assert.equal(await env.count('select count(*) as n from public.transactions'), env.pluggy.total);
+  assert.equal(await env.count('select count(distinct external_id) as n from public.transactions'), env.pluggy.total);
+  assert.equal(await env.count('select count(*) as n from public.pluggy_items where history_synced_at is not null'), 1);
+});
+
+test('sem IA e nas horas de avisos, com aparelho inscrito, o agendamento também cabe', async (t) => {
+  const env = await environment({ ai: false, perAccount: 300 });
+  t.after(env.close);
+  await vapid(env.env);
+  await device(env.supabase);
+  await drain(env, await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } }));
+  const even = await env.invoke('', { scheduled: '2026-12-29T15:00:00Z' });
+  env.within('agendamento par sem IA', even);
+  // 21h e 9h em São Paulo: avisos, limpeza do registro, cotações.
+  for (const scheduled of ['2026-12-30T00:00:00Z', '2027-01-02T12:00:00Z']) {
+    const odd = await env.invoke('', { scheduled });
+    env.within(`agendamento ímpar ${scheduled}`, odd);
+    t.diagnostic(`agendamento ímpar ${scheduled}: ${odd.calls} chamadas`);
+  }
+});
+
+test('o webhook cabe em 50 chamadas, mesmo trazendo a conexão inteira', async (t) => {
+  const env = await environment();
+  t.after(env.close);
+  await vapid(env.env);
+  await device(env.supabase);
+  await env.supabase.db.query(`insert into public.pluggy_items(user_id,item_id,connector_name,own_app) values ($1,$2,'Banco Inter',true)`, [owner, items[0]]);
+  const webhook = (event, id) => env.invoke('/api/pluggy/webhook', {
+    headers: { 'x-webhook-token': webhookToken }, body: { event, eventId: id, itemId: items[0], accountId: 'cartao0', transactionIds: ['cartao0-1'] },
+  });
+  for (const [index, event] of ['item/updated', 'transactions/created', 'item/updated'].entries()) {
+    const result = await webhook(event, `evento-${index}`);
+    assert.equal(result.status, 200);
+    env.within(`webhook ${event}`, result);
+    t.diagnostic(`webhook ${event}: ${result.calls} chamadas`);
+  }
+  assert.equal(await env.count('select count(*) as n from public.transactions'), env.pluggy.total);
+  for (const event of ['transactions/updated', 'transactions/deleted', 'item/error']) env.within(`webhook ${event}`, await webhook(event, event));
+});
+
+test('duas sincronizações ao mesmo tempo não pedem o mesmo lote para a IA', async (t) => {
+  const env = await environment({ perAccount: 0 });
+  t.after(env.close);
+  const account = (await env.supabase.query("insert into public.accounts(user_id,name) values ($1,'Banco') returning id", [owner]))[0].id;
+  for (let i = 0; i < 5; i++) {
+    await env.supabase.query(`insert into public.transactions(user_id,account_id,occurred_on,description,amount_cents,kind,category,status,source,external_id)
+      values ($1,$2,current_date,$3,-100,'expense','Sem categoria','confirmed','pluggy',$3)`, [owner, account, `LOJA ${i}`]);
+  }
+  await Promise.all([env.invoke('/api/categorize'), env.invoke('/api/categorize'), env.invoke('/api/categorize')]);
+  assert.equal(env.aiCalls(), 1);
+});

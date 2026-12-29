@@ -35,3 +35,26 @@ test('installments paid ahead share the current invoice: one purchase, nothing c
   const ahead = [parcel('z1', 1, '2026-12'), parcel('c', 2, '2027-01'), parcel('b', 3, '2027-01'), parcel('a', 4, '2027-01')];
   assert.deepEqual(seen(ahead, '2027-02').map(([number]) => number), [5]);
 });
+
+test('an installment charged a little differently is still the same purchase', () => {
+  const known = [parcel('b', 2, '2026-12'), parcel('c', 3, '2027-01', { amount: -10010 })];
+  assert.deepEqual(seen(known, '2027-02').map(([number, amount]) => [number, amount]), [[4, -10010]]);
+});
+
+test('installments paid ahead are not worked out again, also with a discount or only the last ones', () => {
+  const first = [parcel('a1', 1, '2026-12'), parcel('a2', 2, '2027-01')];
+  const last = [parcel('i', 9, '2027-01'), parcel('j', 10, '2027-01', { amount: -9500 })];
+  const numbers = (known, months) => months.map((month) => seen(known, month).map(([number]) => number));
+  assert.deepEqual(numbers([...first, ...last], ['2027-02', '2027-07', '2027-08', '2027-09']), [[3], [8], [], []]);
+  const all = Array.from({ length: 9 }, (_, i) => parcel(`p${i}`, i + 2, '2027-01', { amount: -9500 }));
+  assert.deepEqual(numbers([parcel('a1', 1, '2026-12'), ...all], ['2027-02', '2027-09']), [[], []]);
+  assert.deepEqual(numbers([...first, parcel('g', 7, '2027-01'), parcel('h', 8, '2027-01')], ['2027-02', '2027-07', '2027-08']), [[3], [], [9]]);
+  // Outra compra igual, feita um mês depois, continua sendo outra.
+  assert.deepEqual(numbers([...first, parcel('b1', 1, '2027-01')], ['2027-02']).map((n) => n.sort()), [[2, 3]]);
+});
+
+test('the worked-out installment is named with its own number', () => {
+  const [next] = projectedInstallments([parcel('a2', 2, '2027-01', { description: 'LOJA PARC 02/10' })], '2027-02', today);
+  assert.equal(next.description, 'LOJA PARC 03/10');
+  assert.equal(projectedInstallments([parcel('a2', 2, '2027-01', { description: 'LOJA 2 de 10' })], '2027-03', today)[0].description, 'LOJA 4 de 10');
+});

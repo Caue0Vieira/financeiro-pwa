@@ -80,7 +80,7 @@ async function seedA(db) {
   await asAdmin(db);
   await db.query("insert into public.pluggy_items(user_id,item_id,connector_name,own_app) values ($1,'item-a','Banco A',true)", [A]);
   await db.query("insert into public.pluggy_accounts(pluggy_account_id,user_id,item_id,account_id) values ('pa-a',$1,'item-a',$2)", [A, account]);
-  await db.query("insert into public.pluggy_credentials(user_id,client_id,client_secret,webhook_token_hash) values ($1,'client-a','v1.x.y','hash-a')", [A]);
+  await db.query("insert into public.pluggy_credentials(user_id,client_id,client_secret,webhook_token_hash,webhook_token_sealed) values ($1,'client-a','v1.x.y','hash-a','v1.url.a')", [A]);
   await db.query("insert into public.monthly_summaries(user_id,month,numbers,text) values ($1,'2026-11-01','{}','Resumo A')", [A]);
   await db.query("insert into public.ai_usage(user_id,day,requests) values ($1,'2026-12-01',1)", [A]);
   await db.query("select public.record_net_worth($1)", [A]);
@@ -135,6 +135,7 @@ test('a conta B não grava em nome de A nem aponta para registros de A', async (
   await refused("insert into public.pluggy_items(user_id,item_id,connector_name) values ($1,'item-b','x')", [B], 'B cria conexão sozinho');
   await refused("insert into public.pluggy_credentials(user_id,client_id,client_secret,webhook_token_hash) values ($1,'c','s','h')", [B], 'B grava credencial');
   await refused("select * from public.pluggy_credentials", [], 'B lê credenciais');
+  await refused("select webhook_token_sealed from public.pluggy_credentials", [], 'B lê a URL do webhook de A');
   await refused("select public.add_installments($1,'x','x',-100,2,'2026-12-01')", [ids.card], 'parcelas no cartão de A');
   await refused("select public.settle_invoice($1,$2,'2026-12-01',100)", [ids.tx, ids.card], 'pagar fatura com lançamento de A');
   await refused("select public.save_recurrence($1::jsonb)", [JSON.stringify({ id: ids.tx, description: 'x', amount: -1, kind: 'expense', category: 'x', day: 1, startMonth: '2026-12-01' })], 'editar recorrência de A');
@@ -223,4 +224,21 @@ test('função e tabela criadas depois pelo mesmo papel nascem fechadas para ano
     has_table_privilege('anon','public.nova_tabela','select') anon_tbl,
     has_table_privilege('service_role','public.nova_tabela','select') svc_tbl`)).rows[0];
   assert.deepEqual(row, { anon_fn: false, auth_fn: false, svc_fn: true, anon_tbl: false, svc_tbl: true });
+});
+
+test('7: reler uma movimentação sem quantidade ou preço não apaga o que já foi lido', async () => {
+  const db = await schema();
+  await as(db, A);
+  const investment = (await db.query("insert into public.investments(name,value_cents,as_of) values ('Ação fictícia',100000,'2026-12-01') returning id")).rows[0].id;
+  const read = (quantity, price) => db.query(`insert into public.investment_movements(investment_id,occurred_on,kind,amount_cents,source,external_id,quantity,unit_price)
+    values ($1,'2026-12-01','contribution',300000,'pluggy','mov-1',$2,$3)
+    on conflict (user_id, external_id) do update set quantity = excluded.quantity, unit_price = excluded.unit_price`, [investment, quantity, price]);
+  const saved = async () => (await db.query('select quantity::float8 q, unit_price::float8 p from public.investment_movements')).rows;
+  await read(100, 30);
+  for (const [quantity, price] of [[null, null], [0, 0]]) {
+    await read(quantity, price);
+    assert.deepEqual(await saved(), [{ q: 100, p: 30 }]);
+  }
+  await read(120, 31);
+  assert.deepEqual(await saved(), [{ q: 120, p: 31 }], 'um valor novo de verdade entra');
 });

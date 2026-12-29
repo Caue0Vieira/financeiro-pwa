@@ -1,4 +1,5 @@
 import type { Analysis, Flow, MonthlyReturn, Valuation as InvestmentValuation } from './investments/analysis.ts';
+import type { Position } from './investments/position.ts';
 
 export type EntryKind = 'income' | 'expense' | 'transfer' | 'card_payment' | 'investment' | 'saving' | 'refund' | 'uncategorized';
 export type EntryStatus = 'planned' | 'confirmed';
@@ -58,6 +59,8 @@ export interface Investment {
    * with `undoInvestmentRedeemed`).
    */
   bankSilentSince?: string | null;
+  /** An operation of this asset could not be saved: its movements don't add up to an average. */
+  historyGap?: boolean;
   institution: string;
   name: string;
   contributed: number;
@@ -76,6 +79,12 @@ export interface Investment {
   ratePct?: number | null;
   issuedOn?: string | null;
   quantity?: number | null;
+  /** Pluggy's type (EQUITY, ETF, FIXED_INCOME…): tells which assets have a price per unit. */
+  pluggyType?: string | null;
+  /** Cents the bank itself says were applied. */
+  bankCost?: number | null;
+  /** What it cost and its purchases and sales, for what came from Open Finance (src/investments/position.ts). */
+  position?: Position;
   /** Worked out by the app (src/investments/analysis.ts); `value` already is today's estimate when `analysis.estimated`. */
   analysis?: Analysis;
 }
@@ -181,6 +190,8 @@ export interface Dashboard {
   accounts: Account[];
   cards: Card[];
   investments: Investment[];
+  /** Positions confirmed as redeemed that can still be undone (7 days). */
+  redeemedInvestments?: { id: string; name: string; redeemedOn: string }[];
   recurrences: Recurrence[];
   invoices: Invoice[];
   coverage: Coverage[];
@@ -431,7 +442,13 @@ export interface BankConnection {
   ownApp: boolean;
 }
 /** The user's own Pluggy application, needed because Meu Pluggy only accepts the holder's accounts. */
-export interface PluggyApp { clientId: string; /** Whether the Worker created the webhook in that app. */ webhook: boolean }
+export interface PluggyApp {
+  clientId: string;
+  /** Whether the Worker created the webhook in that app. */
+  webhook: boolean;
+  /** Whether the webhook URL can be shown again (a sealed copy of its token is kept). */
+  urlStored: boolean;
+}
 export interface PluggyAppStatus {
   own: PluggyApp | null;
   /** Whether the server has its own Pluggy app (used when the user registered none). */
@@ -444,8 +461,10 @@ export interface BankConnections {
   /** Checks the credentials with Pluggy and creates the webhook there; the secret stays on the server. */
   saveApp(clientId: string, clientSecret: string): Promise<PluggyApp>;
   removeApp(): Promise<void>;
-  /** A new secret URL for a webhook created in the Pluggy Passport; shown once, the previous one stops working. */
+  /** A new secret URL for a webhook created in the Pluggy Passport; the previous one stops working. */
   webhookUrl(): Promise<string>;
+  /** The stored URL, fetched only when the owner asks to see or copy it. */
+  storedWebhookUrl(): Promise<string>;
   list(): Promise<BankConnection[]>;
   /** Stores a connection created in the Pluggy Passport and imports its transactions. */
   register(itemId: string): Promise<{ inserted: number; warning?: string }>;

@@ -273,6 +273,7 @@ export function createDemoService(): FinanceService {
         }),
         categories: Array.from(categoryTotals, ([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount),
         accounts: [...accounts], cards: [...cards], investments: [...investments], recurrences: [...recurrences],
+        redeemedInvestments: [...redeemed.values()].map(({ id, name }) => ({ id, name, redeemedOn: today })),
         invoices: monthInvoices, coverage: coverage.filter((item) => item.month === period),
         summary: dismissedSummaries.has(lastMonth()) ? null : summaryOf(lastMonth()),
         categoryBudgets: [...categoryBudgets].map(([category, amount]) => ({ category, amount }))

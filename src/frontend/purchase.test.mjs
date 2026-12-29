@@ -106,3 +106,15 @@ test("the summary lists the month, installments, goals and investments", () => {
   assert.match(text, /Viagem/);
   assert.match(text, /CDB/);
 });
+
+test("6: the summary for Nix neither adds what a zeroed position cost nor compares an old balance with it", () => {
+  const [cdb] = dashboard().investments;
+  const zeroed = { id: "z", name: "Zerado", source: "pluggy", contributed: 100000, value: 0, updatedOn: "2026-11-20", position: { basis: "bank", trades: [] } };
+  assert.match(financialSummary(dashboard({ investments: [cdb, zeroed] })), /\(aportado R\$\s18\.000,00\)/);
+  const silent = { ...zeroed, id: "s", value: 120000, bankSilentSince: "2026-11-25" };
+  const text = financialSummary(dashboard({ investments: [cdb, silent] }));
+  assert.doesNotMatch(text, /aportado/);
+  assert.match(text, /R\$\s1\.200,00 sem atualização desde 2026-11-20/);
+  const sim = simulatePurchase(dashboard({ investments: [cdb, silent] }), { total: 100000, count: 1, mode: "account", today: "2026-11-27" });
+  assert.match(describeSimulation(sim), /sem atualização desde 2026-11-20/);
+});

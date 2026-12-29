@@ -46,7 +46,7 @@ function SummaryDetails({ summary, onSetGoal }: { summary: MonthlySummary; onSet
               ? `Meta de economia de ${money(summary.goal)} batida.`
               : `Meta de economia de ${money(summary.goal)} não batida.`}
           {summary.goalMet === null && onSetGoal && (
-            <button type="button" className="text-button" onClick={onSetGoal}>Definir meta</button>
+            <button type="button" className="button secondary" onClick={onSetGoal}>Definir meta</button>
           )}
         </p>
         {summary.largest && (
@@ -139,13 +139,13 @@ export function SummaryHistory({ summaries }: { summaries: Summaries }) {
       {state === "failed" && (
         <div className="empty" role="alert">
           {navigator.onLine ? "Não foi possível carregar os resumos." : "Sem conexão. Os resumos aparecem quando a internet voltar."}{" "}
-          <button type="button" className="text-button" onClick={() => setAttempt((n) => n + 1)}>Tentar novamente</button>
+          <button type="button" className="button secondary" onClick={() => setAttempt((n) => n + 1)}>Tentar novamente</button>
         </div>
       )}
       {missingLast && (
         <p className="summary-missing">
           O resumo de {monthOnly(lastMonth)} ainda não foi gerado.{" "}
-          <button type="button" className="text-button" disabled={state === "generating"} onClick={() => void generate()}>
+          <button type="button" className="button secondary" disabled={state === "generating"} onClick={() => void generate()}>
             {state === "generating" ? "Gerando…" : "Gerar agora"}
           </button>
         </p>

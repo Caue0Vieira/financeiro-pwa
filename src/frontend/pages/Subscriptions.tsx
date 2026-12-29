@@ -69,7 +69,7 @@ export default function Subscriptions({
         {heading}
         <div className="panel" role="alert">
           <p>{navigator.onLine ? "Não foi possível analisar as cobranças." : "Sem conexão. As assinaturas aparecem quando a internet voltar."}</p>
-          <button type="button" className="text-button" onClick={() => setAttempt((n) => n + 1)}>Tentar novamente</button>
+          <button type="button" className="button secondary" onClick={() => setAttempt((n) => n + 1)}>Tentar novamente</button>
         </div>
       </>
     );
@@ -109,17 +109,17 @@ export default function Subscriptions({
           </button>
         )}
         {item.status !== "ignored" && (
-          <button type="button" className="text-button" disabled={busy === item.key} onClick={() => void decide(item, "ignored")}>
+          <button type="button" className="button secondary" disabled={busy === item.key} onClick={() => void decide(item, "ignored")}>
             {item.status === "confirmed" ? "Não é assinatura" : "Ignorar"}
           </button>
         )}
         {item.status !== "ignored" && (
-          <button type="button" className="text-button" disabled={busy === item.key} onClick={() => void decide(item, "cancelled")}>
+          <button type="button" className="button secondary" disabled={busy === item.key} onClick={() => void decide(item, "cancelled")}>
             Cancelei
           </button>
         )}
         {item.status === "ignored" && (
-          <button type="button" className="text-button" disabled={busy === item.key} onClick={() => void decide(item, null)}>
+          <button type="button" className="button secondary" disabled={busy === item.key} onClick={() => void decide(item, null)}>
             Voltar a sugerir
           </button>
         )}
@@ -144,7 +144,7 @@ export default function Subscriptions({
             : `Última cobrança em ${dateLabel(item.lastDate)}`}
         </p>
         <div className="subscription-actions">
-          <button type="button" className="text-button" disabled={busy === item.key} onClick={() => void decide(item, "confirmed")}>
+          <button type="button" className="button secondary" disabled={busy === item.key} onClick={() => void decide(item, "confirmed")}>
             Desfazer
           </button>
         </div>

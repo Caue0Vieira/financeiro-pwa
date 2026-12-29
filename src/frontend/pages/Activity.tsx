@@ -221,7 +221,7 @@ export default function Activity({
               <div className="advanced-search-actions">
                 <button className="button" disabled={searching}>{searching ? "Buscando…" : "Buscar em todos os meses"}</button>
                 {(found || hasFilters({ ...filters, text: query })) && (
-                  <button type="button" className="text-button" onClick={clearSearch}>Limpar</button>
+                  <button type="button" className="button secondary" onClick={clearSearch}>Limpar</button>
                 )}
               </div>
               {searchError && <p className="inline-error" role="alert">{searchError}</p>}
@@ -270,12 +270,12 @@ export default function Activity({
           </>
         )}
         {error && rows.length === 0 && !loadingMonth && (
-          <button className="text-button load-more" onClick={() => setRetry(retry + 1)}>
+          <button className="button secondary load-more" onClick={() => setRetry(retry + 1)}>
             Tentar novamente
           </button>
         )}
         {!found && current?.hasMore && (
-          <button className="text-button load-more" disabled={loadingMonth} onClick={() => void loadMore()}>
+          <button className="button secondary load-more" disabled={loadingMonth} onClick={() => void loadMore()}>
             Carregar mais
           </button>
         )}

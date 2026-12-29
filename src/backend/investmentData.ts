@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Investment } from "../contracts";
 import { analyzeInvestment, monthlyReturns, type Flow, type MonthlyReturn, type Valuation } from "../investments/analysis.ts";
+import { addDays } from "../date.ts";
+import { isTradable, positionOf, type PositionMovement } from "../investments/position.ts";
 import { emptyRates, ratesFromRows, type RateRow, type Rates } from "../investments/rates.ts";
 import type { TreasuryPrice } from "../investments/treasury.ts";
 
@@ -64,7 +66,6 @@ export function investmentFromRow(x: any): Investment {
     value: Number(x.value_cents),
     ...(x.gross_cents != null && { grossValue: Number(x.gross_cents) }),
     updatedOn: x.as_of,
-    ...(x.bank_silent_since && { bankSilentSince: x.bank_silent_since }),
     assetClass: x.asset_class ?? undefined,
     assetCode: x.asset_code ?? undefined,
     maturesOn: x.matures_on ?? undefined,
@@ -75,40 +76,80 @@ export function investmentFromRow(x: any): Investment {
     ...(x.rate_pct != null && { ratePct: Number(x.rate_pct) }),
     ...(x.issued_on && { issuedOn: x.issued_on }),
     ...(x.quantity != null && { quantity: Number(x.quantity) }),
+    ...(x.pluggy_type && { pluggyType: x.pluggy_type }),
+    ...(x.bank_cost_cents != null && { bankCost: Number(x.bank_cost_cents) }),
+    ...(x.bank_silent_since && { bankSilentSince: x.bank_silent_since }),
+    ...(x.history_gap && { historyGap: true }),
   };
 }
 
 /** The investment with what the app works out by itself; `value` becomes today's estimate. */
-export function withAnalysis(investment: Investment, market: MarketData, today: string, lots?: Lots): Investment {
+export function withAnalysis(investment: Investment, market: MarketData, today: string, movements: readonly PositionMovement[] = []): Investment {
+  const imported = investment.source === "pluggy";
+  const stale = Boolean(investment.bankSilentSince);
+  const position = (value: number) => positionOf({
+    tradable: isTradable(investment.pluggyType), quantity: investment.quantity, value,
+    bankCost: investment.bankCost, issuedOn: investment.issuedOn, stale, gap: investment.historyGap,
+  }, movements);
+  // Of what was imported, only a cost that is known counts as applied: a partial history would invent a yield.
+  const cost = imported ? position(investment.value).cost : undefined;
+  const contributed = imported ? cost ?? 0 : investment.contributed;
+  // An old or zeroed balance yields nothing worth telling: the analysis gets no amount to compare with.
+  const compared = imported && (stale || investment.value <= 0) ? 0 : contributed;
+  // Applications (positive) and money out (negative) by date; left out when they fall short of the cost.
+  const lots = movements.map(({ date, kind, amount }) => ({ date, amount: (kind === "contribution" ? 1 : -1) * amount }));
+  const covered = lots.reduce((sum, lot) => sum + Math.max(lot.amount, 0), 0) >= contributed * 0.99;
   const analysis = analyzeInvestment({
-    name: investment.name, assetClass: investment.assetClass, value: investment.value, grossValue: investment.grossValue, contributed: investment.contributed,
-    updatedOn: investment.updatedOn, source: investment.source, indexer: investment.indexer, ratePct: investment.ratePct,
-    issuedOn: investment.issuedOn, quantity: investment.quantity, maturesOn: investment.maturesOn, lots,
+    name: investment.name, assetClass: investment.assetClass, value: investment.value, grossValue: investment.grossValue, contributed: compared,
+    updatedOn: investment.updatedOn, source: investment.source,
+    // A position the bank stopped informing is shown as last reported: no curve and no Treasury price.
+    indexer: stale ? undefined : investment.indexer, ratePct: investment.ratePct,
+    issuedOn: investment.issuedOn, quantity: stale ? undefined : investment.quantity, maturesOn: investment.maturesOn, lots: covered ? lots : undefined,
   }, { today, rates: market.rates, treasury: market.treasury });
-  return { ...investment, value: analysis.value, analysis };
+  return {
+    ...investment, value: analysis.value, analysis,
+    ...(imported && { position: position(analysis.value), contributed: cost ?? investment.contributed }),
+  };
 }
 
-/** Applications (positive) and redemptions (negative) of an investment, by date. */
-export type Lots = { date: string; amount: number }[];
+/**
+ * Positions the owner confirmed as redeemed that can still be brought back: the server takes the
+ * undo for 7 days. Empty before the migration (the columns don't exist).
+ */
+export function redeemedRecently(rows: readonly any[], today: string) {
+  const oldest = addDays(today, -7);
+  return rows.filter((row) => row.closed && row.redeemed_undo?.redeemed_on >= oldest)
+    .map((row) => ({ id: row.id as string, name: row.name as string, redeemedOn: row.redeemed_undo.redeemed_on as string }));
+}
+
+type MovementRow = {
+  investment_id: string; occurred_on: string; kind: PositionMovement["kind"]; amount_cents: number | string;
+  pluggy_type?: string | null; quantity?: number | string | null; unit_price?: number | string | null;
+  gross_cents?: number | string | null; fees_cents?: number | string | null;
+};
+const optional = (value: number | string | null | undefined) => (value == null ? null : Number(value));
 
 /**
- * The money in and out of each imported investment, from its movements (applications,
- * redemptions and paid-out income). Empty before the migration or when nothing was imported.
+ * The movements of each imported investment, oldest first. Empty before the migration or when
+ * nothing was imported. Every column is asked for, so it also reads a table without the newest ones.
  */
-export async function loadLots(db: SupabaseClient): Promise<Map<string, Lots>> {
-  const lots = new Map<string, Lots>();
+export async function loadMovements(db: SupabaseClient): Promise<Map<string, PositionMovement[]>> {
+  const movements = new Map<string, PositionMovement[]>();
   try {
-    const rows = await allRows<{ investment_id: string; occurred_on: string; kind: string; amount_cents: number | string }>((from, to) =>
-      db.from("investment_movements").select("investment_id, occurred_on, kind, amount_cents").eq("source", "pluggy").order("occurred_on").range(from, to));
+    const rows = await allRows<MovementRow>((from, to) =>
+      db.from("investment_movements").select("*").eq("source", "pluggy").order("occurred_on").order("id").range(from, to));
     for (const row of rows) {
-      const list = lots.get(row.investment_id) ?? [];
-      list.push({ date: row.occurred_on, amount: (row.kind === "contribution" ? 1 : -1) * Number(row.amount_cents) });
-      lots.set(row.investment_id, list);
+      const list = movements.get(row.investment_id) ?? [];
+      list.push({
+        date: row.occurred_on, kind: row.kind, amount: Number(row.amount_cents), type: row.pluggy_type ?? null,
+        quantity: optional(row.quantity), unitPrice: optional(row.unit_price), gross: optional(row.gross_cents), fees: optional(row.fees_cents),
+      });
+      movements.set(row.investment_id, list);
     }
   } catch {
-    lots.clear();
+    movements.clear();
   }
-  return lots;
+  return movements;
 }
 
 /** Earliest date the rates are needed from, for the imported fixed income. */
@@ -131,9 +172,10 @@ export async function loadPerformance(db: SupabaseClient): Promise<MonthlyReturn
 }
 
 async function performanceOf(db: SupabaseClient): Promise<MonthlyReturn[]> {
-  const { data, error } = await db.from("investments").select("id").eq("source", "pluggy");
+  const { data, error } = await db.from("investments").select("id, asset_class").eq("source", "pluggy");
   fail(error);
-  const ids = ((data ?? []) as { id: string }[]).map(({ id }) => id);
+  const imported = (data ?? []) as AssetRow[];
+  const ids = imported.map(({ id }) => id);
   if (!ids.length) return [];
   const [valuations, movements] = await Promise.all([
     allRows<ValuationRow>((from, to) => db.from("investment_valuations")
@@ -144,24 +186,31 @@ async function performanceOf(db: SupabaseClient): Promise<MonthlyReturn[]> {
   if (valuations.length < 2) return [];
   const since = valuations.reduce((first, row) => (row.snapshot_on < first ? row.snapshot_on : first), valuations[0].snapshot_on);
   const market = await loadMarketData(db, since);
-  return monthlyReturns(valuations.map(valuationFromRow), movements.map(flowFromRow), market.rates);
+  return monthlyReturns(valuations.map(valuationFromRow(imported)), movements.map(flowFromRow), market.rates);
 }
 
 type ValuationRow = { investment_id: string; snapshot_on: string; value_cents: number | string; gross_cents?: number | string | null };
 type FlowRow = { investment_id: string; occurred_on: string; kind: Flow["kind"]; amount_cents: number | string };
-const valuationFromRow = (row: ValuationRow): Valuation => ({
-  investmentId: row.investment_id, date: row.snapshot_on, value: Number(row.value_cents),
-  ...(row.gross_cents != null && { gross: Number(row.gross_cents) }),
-});
+type AssetRow = { id: string; asset_class?: string | null };
+/** The assets say which valuations are of fixed income (see periodGain). */
+function valuationFromRow(assets: readonly AssetRow[]) {
+  const fixed = new Set(assets.filter(({ asset_class }) => asset_class === "fixed_income").map(({ id }) => id));
+  return (row: ValuationRow): Valuation => ({
+    investmentId: row.investment_id, date: row.snapshot_on, value: Number(row.value_cents),
+    ...(row.gross_cents != null && { gross: Number(row.gross_cents) }),
+    ...(fixed.has(row.investment_id) && { fixed: true }),
+  });
+}
 const flowFromRow = (row: FlowRow): Flow => ({ investmentId: row.investment_id, date: row.occurred_on, kind: row.kind, amount: Number(row.amount_cents) });
 
 /** Valuations and movements of every investment, imported or hand-typed (see periodGain). */
 export async function loadHistory(db: SupabaseClient): Promise<{ valuations: Valuation[]; flows: Flow[] }> {
-  const [valuations, movements] = await Promise.all([
+  const [valuations, movements, assets] = await Promise.all([
     allRows<ValuationRow>((from, to) => db.from("investment_valuations")
       .select("investment_id, snapshot_on, value_cents").order("snapshot_on").order("investment_id").range(from, to)),
     allRows<FlowRow>((from, to) => db.from("investment_movements")
       .select("investment_id, occurred_on, kind, amount_cents").order("occurred_on").order("id").range(from, to)),
+    allRows<AssetRow>((from, to) => db.from("investments").select("id, asset_class").order("id").range(from, to)),
   ]);
-  return { valuations: valuations.map(valuationFromRow), flows: movements.map(flowFromRow) };
+  return { valuations: valuations.map(valuationFromRow(assets)), flows: movements.map(flowFromRow) };
 }

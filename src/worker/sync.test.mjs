@@ -251,6 +251,19 @@ test('a failure reading the investments keeps the connection and the import, mar
   assert.ok(row.last_synced_at && row.history_synced_at, 'the connection is saved as synced');
 });
 
+test('an investment held back so it does not count twice is said in the warning', async () => {
+  const db = memoryDb({ investments: [{ id: 'old', user_id: user, pluggy_item_id: 'item-1', external_id: 'inv-old', source: 'pluggy', name: 'CDB Fictício', matures_on: null,
+    institution: 'Banco Fictício', value_cents: 100_000, as_of: '2026-12-18', closed: false, bank_silent_since: null }] });
+  link(db, 'item-1');
+  const again = { id: 'inv-new', name: 'CDB Fictício', type: 'FIXED_INCOME', balance: 1_000, amount: 1_000 };
+  const bank = { ...pluggyItem('item-1', {}), investments: async () => [again], investmentTransactions: async () => [] };
+  bank.item = async () => ({ id: 'item-1', status: 'UPDATING', connector: { id: 1, name: 'Banco Fictício' } });
+  const result = await syncItem(db, bank, user, 'item-1');
+  assert.equal(result.investments.held, 1);
+  assert.match(result.warning, /1 investimento ficou fora da soma para não contar em dobro/);
+  assert.deepEqual(db.tables().investments.map((row) => [row.external_id, row.value_cents]), [['inv-old', 100_000]]);
+});
+
 test('a failure saving the status after the import does not fail the sync: the transactions stay and a warning says what happened', async () => {
   const db = memoryDb();
   link(db, 'item-1');

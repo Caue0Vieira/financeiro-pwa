@@ -59,6 +59,9 @@ import {
   Utensils,
   Wallet,
   X,
+  Copy,
+  KeyRound,
+  Trash2,
 } from "lucide-react";
 import type { Entry, Profile } from "../../contracts";
 import { shiftMonth } from "../../date";
@@ -129,6 +132,9 @@ const icons = {
   more: Ellipsis,
   moreVertical: EllipsisVertical,
   check: Check,
+  copy: Copy,
+  key: KeyRound,
+  trash: Trash2,
   sparkles: Sparkles,
   moon: Moon,
   palette: Palette,

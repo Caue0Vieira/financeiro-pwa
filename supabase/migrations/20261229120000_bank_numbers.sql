@@ -435,11 +435,28 @@ begin
   return true;
 end $$;
 
--- Devolve a linha de "lançar sozinho" guardada num casamento, com os comprovantes.
-create function public.restore_replaced(m public.bank_matches) returns void
+-- Devolve a linha de "lançar sozinho" guardada num casamento, com os comprovantes, e diz em que linha ficaram. Se o mês
+-- já foi lançado de novo, a guardada não volta: comprovantes, nota e etiquetas vão para a que está lá.
+create function public.restore_replaced(m public.bank_matches) returns uuid
 language plpgsql security definer set search_path = '' as $$
-declare line jsonb := m.detail->'replaced';
+declare
+  line jsonb := m.detail->'replaced';
+  there uuid;
 begin
+  select t.id into there from public.transactions t
+  where t.user_id = m.user_id and t.recurring_rule_id = (line->>'recurring_rule_id')::uuid and t.id <> m.transaction_id
+    and date_trunc('month', t.occurred_on::timestamp) = date_trunc('month', (line->>'occurred_on')::timestamp)
+  order by t.occurred_on limit 1;
+  if there is not null then
+    update public.receipts set transaction_id = there
+    where user_id = m.user_id and id in (select value::uuid from jsonb_array_elements_text(m.detail->'receipts'));
+    update public.transactions t set
+      notes = case when coalesce(line->>'notes', '') = '' or line->>'notes' = t.notes then t.notes
+        else concat_ws(E'\n', nullif(t.notes, ''), line->>'notes') end,
+      tags = (t.tags || array(select x from jsonb_array_elements_text(coalesce(line->'tags', '[]')) as x where x <> all (t.tags)))[1:10]
+    where t.id = there;
+    return there;
+  end if;
   -- Conta, cartão ou categoria apagados depois: a linha volta sem eles em vez de travar o desfazer.
   if not exists (select 1 from public.accounts where id = (line->>'account_id')::uuid) then line := line - 'account_id'; end if;
   if not exists (select 1 from public.cards where id = (line->>'card_id')::uuid) then line := line - 'card_id'; end if;
@@ -447,6 +464,7 @@ begin
   insert into public.transactions select * from jsonb_populate_record(null::public.transactions, line);
   update public.receipts set transaction_id = (line->>'id')::uuid
   where user_id = m.user_id and id in (select value::uuid from jsonb_array_elements_text(m.detail->'receipts'));
+  return (line->>'id')::uuid;
 end $$;
 
 -- Apagar o lançamento do banco que substituiu o "lançar sozinho" devolve a linha e os comprovantes. O nome do gatilho
@@ -459,9 +477,8 @@ begin
   if not exists (select 1 from auth.users where id = old.user_id) then return null; end if;
   for m in select * from public.bank_matches
     where user_id = old.user_id and transaction_id = old.id and status = 'applied' and detail ? 'replaced' loop
-    perform public.restore_replaced(m);
+    line := public.restore_replaced(m);
     -- Nota, etiquetas e comprovante postos no lançamento do banco depois do casamento vão junto.
-    line := (m.detail->'replaced'->>'id')::uuid;
     update public.receipts set transaction_id = line where user_id = old.user_id and transaction_id = old.id;
     update public.transactions t set
       notes = case when coalesce(old.notes, '') = '' or old.notes = t.notes then t.notes

@@ -465,3 +465,29 @@ test('o patrimônio do dia continua sendo gravado', async () => {
   await db.query("update public.pluggy_items set last_synced_at=now() where item_id='i'");
   assert.equal((await q(db, 'select 1 from public.net_worth_snapshots where user_id=$1', [A])).length, 1);
 });
+
+test('o mês já lançado de novo não impede apagar nem desfazer, e nota e comprovante vão para o que está lá', async () => {
+  for (const how of ['apagar o do banco', 'desfazer']) {
+    const db = await schema();
+    const bank = await account(db);
+    const rent = await rule(db, { day: 5, back: 1 });
+    const auto = await add(db, { account: bank, date: on(1, 5), amount: -180000, source: 'recurring', rule: rent, description: 'Aluguel', category: 'Moradia' });
+    await db.query("update public.transactions set notes='minha nota' where id=$1", [auto.id]);
+    await db.query("insert into public.receipts(user_id,transaction_id,name,content_type,size_bytes,path) values ($1,$2,'r.pdf','application/pdf',10,$3)", [A, auto.id, `${A}/r.pdf`]);
+    const pix = await add(db, { account: bank, date: on(1, 6), amount: -180000, description: 'PIX ALUGUEL' });
+    const other = await add(db, { account: bank, date: on(1, 7), amount: -900, description: 'PADARIA' });
+    assert.equal((await match(db)).recurrence_applied, 1);
+    // O do banco muda de mês e o app lança o mês sozinho outra vez.
+    await asUser(db, A);
+    await db.query('update public.transactions set occurred_on=$2 where id=$1', [pix.id, on(2, 28)]);
+    await asServer(db);
+    const again = await add(db, { account: bank, date: on(1, 5), amount: -180000, source: 'recurring', rule: rent, description: 'Aluguel', category: 'Moradia' });
+    await asUser(db, A);
+    if (how === 'desfazer') await db.query('select public.reject_bank_match((select id from public.bank_matches))');
+    else await db.query('delete from public.transactions where id in ($1,$2)', [pix.id, other.id]);
+    await asServer(db);
+    assert.deepEqual(await q(db, "select id, notes from public.transactions where source='recurring'"), [{ id: again.id, notes: 'minha nota' }], how);
+    assert.equal((await one(db, 'select transaction_id from public.receipts')).transaction_id, again.id, how);
+    await db.close();
+  }
+});

@@ -278,16 +278,24 @@ function chargeKind(charge: { type?: string; additionalInfo?: string | null }): 
 
 const daysAfter = (date: string, days: number) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
 
+/** A longer gap than this between two due dates means a bill is missing from the list. */
+const maxBillGapDays = 45;
+
 /**
- * The bank's bills as they are stored (cents). A bill's payment is usually listed on the next one,
- * so what was paid is every payment dated after the bill closed and up to the next closing.
+ * The bank's bills as they are stored (cents). Pluggy lists the payments that settle a bill on the
+ * next one (docs.pluggy.ai, Credit Card Bills), where payments made ahead of that next one also go,
+ * so they are told apart by date: what was paid towards a bill is what was paid after it closed and
+ * up to the next closing. A stored amount is never cleared, so it is only said when it can't be
+ * wrong: the total, when the payments cover it, or a part of it when nothing was paid ahead of the
+ * bill (its total might already be net of that). Otherwise null, the bank didn't say: never zero,
+ * never more than the total.
  */
 export function officialBills(bills: readonly PluggyBill[]) {
   const cents = (value: number | null | undefined) => (typeof value === "number" ? Math.round(value * 100) : null);
   const dated = bills.map((bill) => {
     const due = calendarDay(bill.dueDate);
     const closing = bill.billClosingDate ? calendarDay(bill.billClosingDate) : null;
-    return { bill, due, closing, from: closing ?? daysAfter(due, -10) };
+    return { bill, due, closing, from: closing ?? daysAfter(due, -10), total: cents(bill.totalAmount) };
   }).sort((a, b) => a.due.localeCompare(b.due));
   const payments = new Map<string, { date: string; cents: number }>();
   for (const { bill } of dated) {
@@ -297,15 +305,24 @@ export function officialBills(bills: readonly PluggyBill[]) {
       payments.set(payment.id ?? `${date}:${payment.amount}`, { date, cents: Math.abs(cents(payment.amount)!) });
     }
   }
-  return dated.map(({ bill, due, closing, from }, index) => {
+  const paidBetween = (after: string, until: string) => [...payments.values()]
+    .reduce((sum, payment) => (payment.date > after && payment.date <= until ? sum + payment.cents : sum), 0);
+  const follows = (earlier: { due: string }, later: { due: string }) => later.due <= daysAfter(earlier.due, maxBillGapDays);
+  // Paid before the bill closed and not taken by the ones before it.
+  let ahead = 0;
+  return dated.map(({ bill, due, closing, from, total }, index) => {
+    const previous = dated[index - 1];
     const next = dated[index + 1];
-    const until = next?.from ?? daysAfter(due, 25);
-    const paid = [...payments.values()].filter((payment) => payment.date > from && payment.date <= until);
+    ahead = previous && follows(previous, { due })
+      ? Math.max(0, ahead + paidBetween(previous.from, from) - (previous.total ?? 0))
+      // The first one, or the one after a gap: any payment before it closed may be for it.
+      : paidBetween(previous ? daysAfter(previous.due, 25) : "", from);
+    const since = paidBetween(from, next && follows({ due }, next) ? next.from : daysAfter(due, 25));
     return {
       id: bill.id,
       due,
       closing,
-      total: cents(bill.totalAmount),
+      total,
       minimum: cents(bill.minimumPaymentAmount),
       charges: Array.isArray(bill.financeCharges)
         ? bill.financeCharges.flatMap((charge) => {
@@ -314,20 +331,26 @@ export function officialBills(bills: readonly PluggyBill[]) {
           return kind && amount ? [{ kind, amount }] : [];
         })
         : null,
-      // A bank that never lists payments didn't say; neither did it about the newest bill without one.
-      paid: paid.length ? paid.reduce((sum, payment) => sum + payment.cents, 0) : next && payments.size ? 0 : null,
+      paid: total === null || total <= 0 || !since ? null : since >= total ? total : ahead ? null : since,
     };
   });
 }
+
+const monthsAfter = (date: string, months: number) => dateInMonth(shiftMonth(date.slice(0, 7), months), Number(date.slice(8, 10)));
 
 /**
  * Some cards send every installment of a purchase at once, all on the purchase date (Duo Gourmet
  * in 12x came as 12 rows on 05/11), so they would all land in one invoice. Installments of the
  * same purchase on the same day move to their own month: number n goes n - 1 months later, also when
  * only some of them arrived.
- * Purchases whose installments already come one per month are left as they are.
+ * Purchases whose installments already come one per month are left as they are, and so are the
+ * ones paid ahead (charged together later, an earlier one being on another day): the bank charges
+ * those in the current invoice. `stored` are installments imported before.
  */
-export function spreadInstallments<T extends Pick<TransactionRow, "occurred_on" | "description" | "installment_number" | "installment_count" | "invoice_month">>(rows: T[]): T[] {
+export function spreadInstallments<T extends Pick<TransactionRow, "occurred_on" | "description" | "installment_number" | "installment_count" | "invoice_month">>(
+  rows: T[],
+  stored: readonly Pick<TransactionRow, "occurred_on" | "description" | "installment_number" | "installment_count">[] = [],
+): T[] {
   const groups = new Map<string, T[]>();
   for (const row of rows) {
     if ((row.installment_count ?? 1) < 2 || !row.installment_number) continue;
@@ -337,13 +360,18 @@ export function spreadInstallments<T extends Pick<TransactionRow, "occurred_on" 
   const moved = new Map<T, T>();
   for (const group of groups.values()) {
     if (new Set(group.map((row) => row.installment_number)).size < 2) continue;
+    const [{ description, installment_count, occurred_on }] = group;
+    const first = Math.min(...group.map((row) => row.installment_number!));
+    // An earlier one that isn't where spreading this purchase would have put it.
+    const paidAhead = [...stored, ...rows].some((other) => other.description === description && other.installment_count === installment_count
+      && other.installment_number! < first && other.occurred_on !== monthsAfter(occurred_on, other.installment_number! - 1));
+    if (paidAhead) continue;
     for (const row of group) {
       const months = row.installment_number! - 1;
       if (!months) continue;
-      const day = Number(row.occurred_on.slice(8, 10));
       moved.set(row, {
         ...row,
-        occurred_on: dateInMonth(shiftMonth(row.occurred_on.slice(0, 7), months), day),
+        occurred_on: monthsAfter(row.occurred_on, months),
         invoice_month: row.invoice_month && `${shiftMonth(row.invoice_month.slice(0, 7), months)}-01`,
       });
     }

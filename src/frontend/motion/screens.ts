@@ -92,6 +92,20 @@ export function changeBetween(
   return { from, to, direction: forward ? 1 : -1, scroll: returning ? origin.scroll : 0 };
 }
 
+/**
+ * Puts `flow` in the page with the other layers laid over it, and only then scrolls to `scroll`: while
+ * `flow` is still over another screen, the page takes that one's height and cuts the position short.
+ */
+export function layOver(flow: HTMLElement, layers: readonly HTMLElement[], scroll: number | undefined) {
+  flow.style.position = flow.style.top = "";
+  for (const element of layers) {
+    if (element !== flow) element.style.position = "absolute";
+    element.style.minHeight = "100dvh";
+    element.style.willChange = "transform, opacity";
+  }
+  if (scroll !== undefined) window.scrollTo({ top: scroll, behavior: "instant" });
+}
+
 export function useScreenChange(page: Page, onSettled: () => void) {
   /** The screens on the page while a change runs; a new object each time, so they are laid out again. */
   const [shown, setShown] = useState<{ pages: Page[] }>();
@@ -126,18 +140,10 @@ export function useScreenChange(page: Page, onSettled: () => void) {
 
   /** Lays the other screens over the one in the flow, at the scroll position they had (or will have). */
   function place(current: Move) {
-    const stays = inFlow(current);
-    if (!current.held) window.scrollTo({ top: current.scrolls.get(current.to) ?? 0, behavior: "instant" });
-    const flow = layer(stays);
+    const flow = layer(inFlow(current));
     if (!flow) return;
-    flow.style.position = flow.style.top = "";
-    for (const name of current.at.keys()) {
-      const element = layer(name);
-      if (!element) continue;
-      if (name !== stays) element.style.position = "absolute";
-      element.style.minHeight = "100dvh";
-      element.style.willChange = "transform, opacity";
-    }
+    const layers = [...current.at.keys()].flatMap((name) => layer(name) ?? []);
+    layOver(flow, layers, current.held ? undefined : current.scrolls.get(current.to) ?? 0);
     paint(current);
   }
 

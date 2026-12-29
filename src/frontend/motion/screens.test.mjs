@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { changeBetween, redirected, springAt } from "./screens.ts";
+import { changeBetween, layOver, redirected, springAt } from "./screens.ts";
 
 test("a mola sai de onde o dedo soltou e assenta na tela escolhida", () => {
   assert.equal(springAt(0, 0.4, 1, 0), 0.4);
@@ -47,4 +47,29 @@ test("as abas de baixo deslizam na ordem delas e abrem do topo", () => {
   assert.deepEqual(como("goals", "home", false, { from: "home", scroll: 400 }), [-1, 0], "toque na aba abre do topo");
   assert.deepEqual(como("goals", "profile", true, { from: "profile", scroll: 40 }), [1, 40], "a ordem das abas vale também ao voltar");
   assert.deepEqual(como("profile", "home", true, { from: "home", scroll: 260 }), [-1, 260], "o botão voltar devolve a rolagem");
+});
+
+test("voltar arrastando: a rolagem só é devolvida com a tela de destino já na página", (t) => {
+  const viewport = 844;
+  // Como no navegador: a altura da página é a da camada que não está solta por cima, e a rolagem é cortada nela.
+  const screen = (height, position) => ({ height, style: { position } });
+  const contas = screen(947, "");
+  const inicio = screen(1600, "absolute");
+  let scrollY = 0;
+  globalThis.window = {
+    scrollTo({ top }) {
+      const tall = Math.max(...[contas, inicio].filter((s) => s.style.position !== "absolute").map((s) => s.height));
+      scrollY = Math.min(top, tall - viewport);
+    },
+  };
+  t.after(() => delete globalThis.window);
+
+  layOver(inicio, [contas, inicio], 586);
+  assert.equal(scrollY, 586, "sem cortar na altura da tela que está saindo (103)");
+  assert.equal(contas.style.position, "absolute");
+  assert.equal(inicio.style.position, "");
+
+  scrollY = 40;
+  layOver(contas, [contas, inicio], undefined);
+  assert.equal(scrollY, 40, "com o dedo na tela a rolagem não é mexida");
 });

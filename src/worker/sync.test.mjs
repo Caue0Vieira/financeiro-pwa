@@ -322,12 +322,41 @@ test('invoices from the bank: a year is read once to place old purchases, only n
   const [settle] = db.calls;
   assert.equal(settle.name, 'settle_sync');
   assert.equal(db.calls.length, 1, 'balances, card cycles and matches go in one request');
+  const unsaid = { minimum: null, charges: null, paid: null };
   assert.deepEqual(settle.args.p_cycles[0].p_bills, [
-    { id: 'b-old', due: '2026-06-05', closing: null, purchases: ['old'] },
-    { id: 'b-new', due: '2027-01-05', closing: '2026-12-28', purchases: ['new'] },
+    { id: 'b-old', due: '2026-06-05', closing: null, total: 1000, ...unsaid, purchases: ['old'] },
+    { id: 'b-new', due: '2027-01-05', closing: '2026-12-28', total: 2000, ...unsaid, purchases: ['new'] },
   ]);
   const item = db.tables().pluggy_items[0];
   assert.deepEqual([item.bank_updated_at, item.execution_status, item.stale_products], ['2026-12-28T10:00:00.000Z', 'PARTIAL_SUCCESS', ['creditCards']]);
+});
+
+test('a new bill makes the sync read that cycle again; bank charges already imported are sent to be marked', async () => {
+  const db = memoryDb({
+    pluggy_items: [{ item_id: 'item-1', user_id: user, last_synced_at: new Date().toISOString(), history_synced_at: today }],
+    cards: [{ id: 'card-1', user_id: user, name: 'Cartão', bills_read_at: today, last_bill_due_on: '2026-06-05' }],
+    pluggy_accounts: [{ pluggy_account_id: 'pa-card', user_id: user, item_id: 'item-1', card_id: 'card-1', account_id: null }],
+  });
+  const history = { 'pa-card': [
+    { ...bought('tarifa', 2), operationType: 'TARIFA', description: 'ANUIDADE' },
+    bought('inicio-do-ciclo', 30, 'b-new'),
+  ] };
+  const asked = [];
+  const bank = openFinance(history);
+  const read = bank.transactions;
+  bank.transactions = async (accountId, options = {}) => { asked.push(options.dateFrom); return read(accountId, options); };
+  await syncItem(db, bank, user, 'item-1');
+  // b-new closed on 28/12: the read starts 40 days before it.
+  assert.deepEqual(asked, ['2026-11-18']);
+  const [settle] = db.calls;
+  assert.deepEqual(settle.args.p_fees, [{ external_id: 'tarifa', kind: 'fee' }]);
+  assert.deepEqual(settle.args.p_cycles[0].p_bills.at(-1).purchases, ['inicio-do-ciclo']);
+
+  // Nothing new the next time: the usual window.
+  db.tables().cards[0].last_bill_due_on = '2027-01-05';
+  asked.length = 0;
+  await syncItem(db, bank, user, 'item-1');
+  assert.ok(asked[0] > '2026-12-01', asked[0]);
 });
 
 test('without invoices (or when the bank refuses them) the card still gets its closing day worked out', async () => {

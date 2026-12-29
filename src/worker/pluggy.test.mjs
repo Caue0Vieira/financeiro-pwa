@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
-import { bankNameFor, invoiceMonthFor, mapTransaction, purchasesAreNegative, saoPauloDate, spreadInstallments } from './mapping.ts';
+import { bankFeeOf, bankNameFor, invoiceMonthFor, mapTransaction, officialBills, purchasesAreNegative, saoPauloDate, spreadInstallments } from './mapping.ts';
 
 test('Meu Pluggy connections take the bank name from their accounts', () => {
   assert.equal(bankNameFor('Banco Inter', []), 'Banco Inter');
@@ -121,6 +121,36 @@ test('webhook signatures are checked against the raw body and time window', asyn
   assert.equal(await validSignature(null, body, secret, now), false);
 });
 
+test('the bank charge is marked only when the bank classifies the operation as one', () => {
+  const fee = (operationType, description) => bankFeeOf({ operationType, description });
+  assert.deepEqual([fee('TARIFA', 'IOF COMPRA INTERNACIONAL'), fee('TARIFA', 'MULTA POR ATRASO'), fee('TARIFA', 'JUROS DE MORA'),
+    fee('TARIFA', 'ANUIDADE'), fee('PACOTE_TARIFA_SERVICOS', 'CESTA'), fee('ENCARGOS_JUROS_CHEQUE_ESPECIAL', 'LIMITE')],
+  ['iof', 'late_fee', 'interest', 'fee', 'fee', 'interest']);
+  // The same words without the bank saying it is a charge: not marked.
+  assert.deepEqual([fee('PAGAMENTO', 'IOF'), fee(null, 'TARIFA'), fee('PIX', 'JUROS')], [null, null, null]);
+});
+
+test('official bills: cents, charges that are charges, and what was paid towards each one', () => {
+  const bill = (id, due, closing, extra) => ({ id, dueDate: `${due}T00:00:00.000Z`, billClosingDate: closing && `${closing}T00:00:00.000Z`, totalAmount: 100.5, ...extra });
+  const paid = (id, date, amount) => ({ id, paymentDate: `${date}T00:00:00.000Z`, amount, valueType: 'FULL_PAYMENT' });
+  const [september, october, november] = officialBills([
+    bill('nov', '2026-11-10', '2026-11-03', { payments: [paid('p2', '2026-10-10', 80)], financeCharges: [] }),
+    bill('sep', '2026-09-10', '2026-09-03', { minimumPaymentAmount: 15, financeCharges: [
+      { type: 'IOF', amount: 1.23 }, { type: 'LATE_PAYMENT_FEE', amount: 2 }, { type: 'LATE_PAYMENT_INTEREST', amount: 3 },
+      { type: 'OTHER', amount: 5, additionalInfo: 'Anuidade' }, { type: 'OTHER', amount: 900, additionalInfo: 'Saldo em atraso' },
+      { type: 'OTHER', amount: 7, additionalInfo: 'Juros de dívida encerrada' }] }),
+    // The payment of September's bill listed on October's.
+    bill('oct', '2026-10-10', '2026-10-03', { payments: [paid('p1', '2026-09-10', 100.5)] }),
+  ]);
+  assert.deepEqual(september, { id: 'sep', due: '2026-09-10', closing: '2026-09-03', total: 10050, minimum: 1500,
+    charges: [{ kind: 'iof', amount: 123 }, { kind: 'late_fee', amount: 200 }, { kind: 'interest', amount: 300 }, { kind: 'fee', amount: 500 }], paid: 10050 });
+  assert.deepEqual([october.paid, october.charges], [8000, null]);
+  // The newest bill: nobody said yet. [] means the bank says there are no charges.
+  assert.deepEqual([november.paid, november.charges], [null, []]);
+  // A bank that never lists payments didn't say.
+  assert.deepEqual(officialBills([bill('a', '2026-09-10', null), bill('b', '2026-10-10', null)]).map((row) => row.paid), [null, null]);
+});
+
 test('installments sent all at once on the purchase date go one per month; monthly ones stay', () => {
   const row = (description, n, count, date, invoice = null) =>
     ({ description, installment_number: n, installment_count: count, occurred_on: date, invoice_month: invoice });
@@ -131,4 +161,7 @@ test('installments sent all at once on the purchase date go one per month; month
   assert.deepEqual(result.slice(4, 6), shop);
   assert.deepEqual(spreadInstallments([row('X', 1, 3, '2026-01-31', '2026-02-01'), row('X', 2, 3, '2026-01-31', '2026-02-01')])[1],
     row('X', 2, 3, '2026-02-28', '2026-03-01'));
+  // Only installments 3 and 4 arrived: the date is still the purchase date.
+  assert.deepEqual(spreadInstallments([row('Y', 3, 4, '2026-12-30', '2027-02-01'), row('Y', 4, 4, '2026-12-30', '2027-02-01')])
+    .map((r) => [r.occurred_on, r.invoice_month]), [['2027-02-28', '2027-04-01'], ['2027-03-30', '2027-05-01']]);
 });

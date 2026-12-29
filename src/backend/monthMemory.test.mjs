@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { rememberedFor, rememberMonths } from "./monthMemory.ts";
-import { loadMarketData, ratesKey } from "./investmentData.ts";
+import * as investmentData from "./investmentData.ts";
+import { loadMarketData, noMarketData, ratesKey } from "./investmentData.ts";
 
 /** A service that counts its reads; `value` is what a read brings right now. */
 function fake() {
@@ -113,4 +114,46 @@ test("cotações ficam no aparelho: valem por 6 horas e servem de reserva quando
   const older = await loadMarketData(db, "2025-01-01", store, 1_000_000 + 60 * hour);
   assert.deepEqual(older.treasury, []);
   assert.equal(JSON.parse(map.get(ratesKey)).since, "2026-01-01");
+});
+
+/** Rate tables that can be made to fail or to answer late. */
+function ratesDb() {
+  const state = { broken: false, wait: Promise.resolve() };
+  const rows = { market_rates: [{ series: "cdi", ref_date: "2026-12-01", value: 0.05 }], treasury_prices: [] };
+  state.db = { from: (table) => {
+    const chain = { select: () => chain, gte: () => chain, order: () => chain, range: async () => {
+      await state.wait;
+      return state.broken ? { data: null, error: { message: "fora do ar" } } : { data: rows[table], error: null };
+    } };
+    return chain;
+  } };
+  return state;
+}
+const ratesStore = () => {
+  const map = new Map();
+  return { map, getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: (k) => map.delete(k) };
+};
+
+test("cotação guardada há mais de um dia não substitui a busca que falhou", async () => {
+  const state = ratesDb(), store = ratesStore(), hour = 3_600_000;
+  await loadMarketData(state.db, "2026-01-01", store, 1_000_000);
+  state.broken = true;
+  assert.notDeepEqual(await loadMarketData(state.db, "2026-01-01", store, 1_000_000 + 24 * hour), noMarketData());
+  // Sem cotação, o app mostra o saldo informado pelo banco, com a data dele.
+  assert.deepEqual(await loadMarketData(state.db, "2026-01-01", store, 1_000_000 + 25 * hour), noMarketData());
+});
+
+test("ao sair, as cotações saem do aparelho, e uma busca em andamento não as grava de volta", async () => {
+  const state = ratesDb(), store = ratesStore();
+  await loadMarketData(state.db, "2026-01-01", store, 1_000_000);
+  investmentData.forgetMarketData(store);
+  assert.equal(store.map.has(ratesKey), false);
+
+  let answer;
+  state.wait = new Promise((resolve) => { answer = resolve; });
+  const reading = loadMarketData(state.db, "2025-01-01", store, 2_000_000);
+  investmentData.forgetMarketData(store);
+  answer();
+  await reading;
+  assert.equal(store.map.has(ratesKey), false);
 });

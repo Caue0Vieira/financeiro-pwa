@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { CardBill, Entry, FinanceService } from "../../contracts";
 import type { PanelDashboard } from "../../backend/panel";
 import { addDays, todayInSaoPaulo } from "../../date";
@@ -23,6 +23,7 @@ export default function BillView({
   commands,
   openEditor,
   matchActions,
+  unavailable,
 }: {
   data: PanelDashboard;
   cardId: string;
@@ -31,6 +32,8 @@ export default function BillView({
   commands: Pick<FinanceCommands, "bankNumbers" | "refresh"> & { search: FinanceService["search"] };
   openEditor: OpenEditor;
   matchActions: MatchActions;
+  /** Why the invoice's month is not coming (no internet, failed read), when that is the case. */
+  unavailable?: ReactNode;
 }) {
   const online = useOnline();
   const [sheet, setSheet] = useState<MatchSheet | null>(null);
@@ -50,7 +53,7 @@ export default function BillView({
   );
   // Opened from another month: wait for that month's panel instead of showing this one's.
   if (data.month !== month) {
-    return <>{title}<div className="screen-stack evo-detail"><PanelSkeleton label="Carregando a fatura…" /></div></>;
+    return <>{title}<div className="screen-stack evo-detail">{unavailable ?? <PanelSkeleton label="Carregando a fatura…" />}</div></>;
   }
 
   const unread = failed(data, "invoices");

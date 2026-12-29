@@ -291,3 +291,62 @@ test('a database failure while reading the connection is not blamed on Pluggy', 
     return true;
   });
 });
+
+const dayAgo = (days) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+/** An Open Finance card: two invoices, one old purchase in the older one. */
+const openFinance = (history) => ({
+  ...pluggy(history),
+  item: async () => ({ id: 'item-1', status: 'UPDATED', executionStatus: 'PARTIAL_SUCCESS', lastUpdatedAt: '2026-12-28T10:00:00.000Z',
+    statusDetail: { creditCards: { isUpdated: false }, accounts: { isUpdated: true } }, connector: { id: 1, name: 'Nubank' } }),
+  accounts: async () => [{ id: 'pa-card', type: 'CREDIT', name: 'Cartão', balance: 50 }],
+  transactions: async (accountId, { dateFrom } = {}) => (history[accountId] ?? []).filter((row) => !dateFrom || row.date >= dateFrom),
+  bills: async () => [
+    { id: 'b-old', dueDate: '2026-06-05T00:00:00.000Z', totalAmount: 10, billClosingDate: null },
+    { id: 'b-new', dueDate: '2027-01-05T00:00:00.000Z', totalAmount: 20, billClosingDate: '2026-12-28T00:00:00.000Z' },
+  ],
+});
+const bought = (id, days, billId) => ({ id, date: dayAgo(days), description: `LOJA ${id}`, amount: 10, creditCardMetadata: { billId } });
+
+test('invoices from the bank: a year is read once to place old purchases, only new rows are inserted', async () => {
+  const db = memoryDb({ pluggy_items: [{ item_id: 'item-1', user_id: user, last_synced_at: new Date().toISOString(), history_synced_at: today }] });
+  const bank = openFinance({ 'pa-card': [bought('old', 200, 'b-old'), bought('new', 1, 'b-new')] });
+  const result = await syncItem(db, bank, user, 'item-1');
+  assert.equal(result.inserted, 1, 'the old purchase is only used to link its invoice');
+  const [cycle, match] = db.calls;
+  assert.equal(cycle.name, 'set_card_cycle');
+  assert.deepEqual(cycle.args.p_bills, [
+    { id: 'b-old', due: '2026-06-05', closing: null, purchases: ['old'] },
+    { id: 'b-new', due: '2027-01-05', closing: '2026-12-28', purchases: ['new'] },
+  ]);
+  assert.deepEqual(match, { name: 'match_bank_data', args: { p_user: user } });
+  const item = db.tables().pluggy_items[0];
+  assert.deepEqual([item.bank_updated_at, item.execution_status, item.stale_products], ['2026-12-28T10:00:00.000Z', 'PARTIAL_SUCCESS', ['creditCards']]);
+});
+
+test('without invoices (or when the bank refuses them) the card still gets its closing day worked out', async () => {
+  const db = memoryDb({ pluggy_items: [{ item_id: 'item-1', user_id: user, last_synced_at: null, history_synced_at: null }] });
+  const bank = { ...pluggy({ 'pa-card': [tx('t1', 'LOJA', 30)] }), bills: async () => { throw new Error('400'); } };
+  await syncItem(db, bank, user, 'item-1');
+  const cycle = db.calls.find((call) => call.name === 'set_card_cycle');
+  assert.deepEqual([cycle.args.p_bills, cycle.args.p_bank_closing, cycle.args.p_bank_due], [[], 3, 10]);
+  assert.equal(db.tables().cards[0].closing_day_source, 'bank');
+});
+
+test('a bank payment marked as invoice payment is not an expense, and one imported as expense is corrected', async () => {
+  const db = memoryDb({ pluggy_items: [{ item_id: 'item-1', user_id: user, last_synced_at: null, history_synced_at: null }] });
+  const paid = { id: 'p1', date: today, description: 'PIX ENVIADO NU', amount: -100 };
+  await syncItem(db, pluggy({ 'pa-bank': [paid] }), user, 'item-1');
+  assert.equal(db.tables().transactions[0].kind, 'expense');
+  await syncItem(db, pluggy({ 'pa-bank': [{ ...paid, operationType: 'PAGAMENTO_FATURA' }] }), user, 'item-1');
+  assert.deepEqual([db.tables().transactions[0].kind, db.tables().transactions[0].category], ['card_payment', 'Cartão']);
+  assert.deepEqual(db.tables().data_fixes.map((fix) => [fix.fix, fix.old.kind]), [['card_payment', 'expense']]);
+});
+
+test('an update does not move a purchase whose month came from the invoice or from the user', async () => {
+  const db = memoryDb({
+    cards: [{ id: 'card', user_id: user, closing_day: 3, due_day: 10 }],
+    transactions: [{ id: 'a', user_id: user, card_id: 'card', source: 'pluggy', external_id: 'p1', occurred_on: '2026-11-02', description: 'LOJA', amount_cents: -3000, installment_count: null, invoice_month: '2026-11-01', invoice_month_source: 'bill' }],
+  });
+  await updateTransactions(db, pluggy({ 'pa-card': [{ id: 'p1', date: '2026-11-05', description: 'LOJA', amount: 30 }] }), user, { itemId: 'item-1', accountId: 'pa-card', transactionIds: ['p1'] });
+  assert.deepEqual([db.tables().transactions[0].occurred_on, db.tables().transactions[0].invoice_month], ['2026-11-05', '2026-11-01']);
+});

@@ -12,7 +12,12 @@ const STATIC_PATHS = new Set([
 ]);
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll([OFFLINE_PATH, '/offline.css'])));
+  event.waitUntil(Promise.all([
+    caches.open(CACHE_NAME).then((cache) => cache.addAll([OFFLINE_PATH, '/offline.css'])),
+    // The first visit loads before the worker takes over: keep the app's page from here too, so it
+    // already opens without internet. Failing only postpones it to the next visit.
+    fetch(SHELL_PATH).then((response) => (response.ok && !response.redirected ? keepShell(response) : undefined)).catch(() => {}),
+  ]));
 });
 
 self.addEventListener('activate', (event) => {

@@ -24,7 +24,7 @@ type GateProps = {
   /** Seconds from the start of the session check to its answer, and to the current state. */
   answeredAfter: number;
   changedAfter: number;
-  /** The panel came from the device: leave at once, without the flight to the bubble. */
+  /** The panel came from the device: the cover goes as soon as it is on screen. */
   brief?: boolean;
   onDone: () => void;
 };
@@ -57,7 +57,7 @@ function Gate({ state, answeredAfter, changedAfter, brief = false, onDone }: Gat
   function leave(from: GateState) {
     leaving.current = true;
     // An empty screen shows its own Nix in the box, so there is no bubble to fly to.
-    const target = !brief && (from === "panel" || from === "loading") && !document.querySelector(".nix-empty") ? bubbleNix() : null;
+    const target = (from === "panel" || from === "loading") && !document.querySelector(".nix-empty") ? bubbleNix() : null;
     const next = ending(from, Boolean(target), prefersReducedMotion());
     if (next.phase === "aprovado" && target) {
       const fig = root.current?.querySelector(".nix-gate-fig")?.getBoundingClientRect();

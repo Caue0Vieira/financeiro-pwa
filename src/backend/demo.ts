@@ -555,10 +555,10 @@ export function createDemoService(): FinanceService {
       if (profile.avatarUrl) URL.revokeObjectURL(profile.avatarUrl);
       profile.avatarUrl = avatar ? URL.createObjectURL(avatar) : undefined;
     },
+    notices: demoNotices(),
     async changePassword() { throw new Error('A senha fica disponível na sua conta autenticada.'); },
     assistant: demoAssistant,
     push: demoPush(),
-    notices: demoNotices(),
     subscriptions: {
       async list() {
         const groups = new Map<string, [string, number][]>();

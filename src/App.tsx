@@ -146,7 +146,7 @@ export default function App() {
 
   // `settle` (retry only) holds the result until the arrow has turned for a moment, so the
   // dashboard and the success cover appear together.
-  const refresh = useCallback(async (settle?: Promise<unknown>) => {
+  const load = useCallback(async (settle?: Promise<unknown>) => {
     if (!service) return;
     const id = ++request.current;
     setError('');
@@ -176,10 +176,16 @@ export default function App() {
     }
   }, [service, month, accountScope]);
 
+  // Never changes: a sync or a save that takes a while holds on to it, and it must read the month
+  // chosen when it ends, not the one chosen when it began.
+  const latestLoad = useRef(load);
+  latestLoad.current = load;
+  const refresh = useCallback((settle?: Promise<unknown>) => latestLoad.current(settle), []);
+
   useEffect(() => {
-    void refresh().catch(() => {});
+    void load().catch(() => {});
     return () => { request.current++; };
-  }, [refresh]);
+  }, [load]);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);

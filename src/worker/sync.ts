@@ -175,6 +175,11 @@ export async function syncItem(
   const links = await step("vincular as contas e os cartões", () => linkAccounts(db, userId, item, accounts));
   const today = saoPauloDate(new Date().toISOString());
 
+  // Each account's transactions are read once, also when a sibling account asks for them first.
+  const reads = new Map<string, ReturnType<Pluggy["transactions"]>>();
+  const read = (accountId: string) =>
+    reads.get(accountId) ?? reads.set(accountId, pluggy.transactions(accountId, { dateFrom })).get(accountId)!;
+
   let inserted = 0;
   for (const account of accounts) {
     try {
@@ -200,7 +205,7 @@ export async function syncItem(
           .eq("pluggy_account_id", account.id).eq("user_id", userId);
         if (saved.error) console.error("bank balance", account.id, saved.error.message);
       }
-      const transactions = await pluggy.transactions(account.id, { dateFrom });
+      const transactions = await read(account.id);
       if (!transactions.length) continue;
 
       const purchasesNegative = account.type === "CREDIT" && purchasesAreNegative(transactions);
@@ -211,13 +216,17 @@ export async function syncItem(
       // Everything this account already imported in the window (dates in São Paulo can be a day
       // before Pluggy's UTC date, hence the margin).
       const known = new Map<string, { kind: string; category: string }>();
+      const imported: (Fingerprinted & { external_id: string })[] = [];
       const since = new Date(Date.parse(dateFrom) - 3 * 86_400_000).toISOString().slice(0, 10);
       for (let from = 0; ; from += 1000) {
-        const { data, error } = await db.from("transactions").select("external_id, kind, category")
+        const { data, error } = await db.from("transactions").select("external_id, kind, category, occurred_on, amount_cents, description")
           .eq("user_id", userId).eq(target.column, target.id).eq("source", "pluggy").gte("occurred_on", since)
           .order("id").range(from, from + 999);
         fail(error);
-        for (const { external_id, kind, category } of data ?? []) known.set(external_id, { kind, category });
+        for (const row of data ?? []) {
+          known.set(row.external_id, { kind: row.kind, category: row.category });
+          imported.push(row);
+        }
         if ((data?.length ?? 0) < 1000) break;
       }
 
@@ -237,8 +246,20 @@ export async function syncItem(
       }
 
       let fresh = rows.filter((row) => !known.has(row.external_id));
-      if (fullHistory && fresh.length) {
-        fresh = skipAlreadyThere(fresh, await heldBy(db, userId, target, since, new Set(rows.map((row) => row.external_id))));
+      // A reconnected bank sends the same entries under new ids, on every read. What the bank brought
+      // before under an id it no longer sends counts as already there; typed and imported entries only
+      // on the first read, as before.
+      if (fresh.length) {
+        const sent = new Set<string>();
+        for (const other of accounts) {
+          const { card_id, account_id } = links.get(other.id)!;
+          if ((card_id ?? account_id) !== target.id) continue;
+          for (const tx of await read(other.id)) sent.add(tx.id);
+        }
+        const there = fullHistory
+          ? await heldBy(db, userId, target, since, sent)
+          : imported.filter((row) => !sent.has(row.external_id));
+        fresh = skipAlreadyThere(fresh, there);
       }
       const toInsert = fresh
         .map((row) => ({
@@ -288,12 +309,12 @@ const fingerprint = (row: { occurred_on: string; amount_cents: number; descripti
   `${row.occurred_on}\u0000${row.amount_cents}\u0000${row.description.trim().replace(/\s+/g, " ").toLowerCase()}`;
 
 /**
- * First import of a connection that lands on an account or card that already has history (the
- * bank was connected before through another item, or its statement was imported): Pluggy gives the
- * new item new transaction ids, so the external id can't tell what is already there. Skips as many
- * rows per (date, amount, description) as the target already holds, so two identical purchases of
- * one day still come in twice when only one was there. `existing` must not include rows that came
- * from this very item (same external ids), or a half-finished earlier run would eat its own rows.
+ * A connection that lands on an account or card that already has history (the bank was connected
+ * before through another item, or its statement was imported): Pluggy gives the new item new
+ * transaction ids, so the external id can't tell what is already there. Skips as many rows per
+ * (date, amount, description) as the target already holds, so two identical purchases of one day
+ * still come in twice when only one was there. `existing` must not include rows whose external id
+ * is in this very response, or an earlier run of the same item would eat its own rows.
  */
 type Fingerprinted = { occurred_on: string; amount_cents: number; description: string };
 export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: Fingerprinted[]) {

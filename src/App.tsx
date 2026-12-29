@@ -23,6 +23,7 @@ import type { FinanceCommands } from './frontend/types';
 
 const ImportView = lazyScreen(() => import('./frontend/pages/ImportView').then((module) => module.default));
 const backend = configuredBackend();
+const loadFailed = 'Não foi possível carregar o painel. Tente novamente em instantes.';
 /** How long the session may take to answer before the panel kept on this device is shown. */
 const slowSession = 3000;
 const previewAllowed = import.meta.env.DEV || import.meta.env.MODE === 'demo';
@@ -180,7 +181,7 @@ export default function App() {
     } catch (failure) {
       await settle;
       if (request.current === id) {
-        setError('Não foi possível carregar o painel. Tente novamente em instantes.');
+        setError(loadFailed);
         setRetry((state) => retryAfter(state, false));
       }
       throw failure;
@@ -407,11 +408,11 @@ export default function App() {
     <>
       {!online && offlineMatters ? (
         <div role="status" className="connection-notice">Sem internet. Painel atualizado {updatedAtLabel(shown.at)}.</div>
-      ) : error && (
+      ) : error && (error !== loadFailed || data.month === month) && (
+        // A failed load of another month is explained where its numbers would be.
         <div role="alert" className="connection-notice">
-          {shown.fromDevice && data.month === month
-            ? <>Não foi possível atualizar. Este é o painel atualizado {updatedAtLabel(shown.at)}. </> : error}
-          {shown.fromDevice && data.month === month && <button type="button" className="text-button" onClick={() => void refresh().catch(() => {})}>Tentar de novo</button>}
+          {shown.fromDevice ? <>Não foi possível atualizar. Este é o painel atualizado {updatedAtLabel(shown.at)}. </> : error}
+          {shown.fromDevice && <button type="button" className="text-button" onClick={() => void refresh().catch(() => {})}>Tentar de novo</button>}
         </div>
       )}
       <FinanceApp

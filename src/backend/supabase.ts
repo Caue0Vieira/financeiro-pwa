@@ -1135,6 +1135,7 @@ export function createSupabaseService(
           id: x.id,
           name: x.name,
           dueDay: x.due_day,
+          ...(x.due_day_source && { dueDaySource: x.due_day_source }),
           closingDay: x.closing_day ?? null,
           design: x.design ?? undefined,
           accountId: x.account_id ?? undefined,

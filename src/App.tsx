@@ -149,9 +149,10 @@ export default function App() {
       setData(result);
       setShown({ at: Date.now(), fromDevice: false });
       setRetry((state) => retryAfter(state, true));
-      // The app opens on the current month, so only that one is kept, and only while this account
-      // is still the one signed in on this device.
-      if (!demo && !signingOut.current && result.month === currentMonth() && backend?.storedSession?.()?.id === accountScope) {
+      // The app opens on the current month, so only that one is kept (whole, never with a part that
+      // failed to load), and only while this account is still the one signed in on this device.
+      if (!demo && !signingOut.current && !result.failedParts?.length && result.month === currentMonth()
+        && backend?.storedSession?.()?.id === accountScope) {
         saveLastPanel(deviceStore(), accountScope, result);
       }
     } catch (failure) {

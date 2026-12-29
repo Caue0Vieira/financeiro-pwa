@@ -1,7 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
 import { encodeAvatar } from "./avatar";
-import { deviceStore } from "./lastPanel";
-import { readStoredSession, sessionKeyFor } from "./storedSession";
 import { prepareReceipt } from "./receiptFile";
 import { filterText, normalizeTags, tagTotals } from "../search";
 import { addDays, currentMonth, shiftMonth, todayInSaoPaulo } from "../date";
@@ -13,6 +11,8 @@ import { buildInvoices, cardDaysOf, loadInvoices, pendingCardCharges, type DateO
 import { investmentFromRow, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { endSession } from "../frontend/signOut";
+import { deviceStore } from "./lastPanel";
+import { readStoredSession, sessionKeyFor } from "./storedSession";
 import type {
   Account,
   Assistant,

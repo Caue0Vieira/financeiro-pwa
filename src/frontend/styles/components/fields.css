@@ -39,6 +39,8 @@ input::placeholder { color: var(--muted); }
 
 @supports (appearance: base-select) and selector(::picker(select)) {
   .select-control, .select-control::picker(select) { appearance: base-select; }
+  /* base-select lays the box out as flex and leaves the text at the top of it. */
+  .select-control { align-items: center; }
   .select-control::picker-icon { color: var(--muted); }
   .select-control::picker(select) {
     max-inline-size: calc(100vw - 24px);

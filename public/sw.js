@@ -40,7 +40,10 @@ const keepShell = async (response) => {
   const files = [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((match) => match[1]))];
   await Promise.all(files.map(async (path) => {
     if (await cache.match(path)) return;
-    await cache.add(path);
+    // Right after a deploy the host can answer a file with the page for a few seconds.
+    const file = await fetch(path);
+    if (!file.ok || file.headers.get('content-type')?.includes('text/html')) throw new Error(path);
+    await cache.put(path, file);
   }));
   await cache.put(SHELL_PATH, response);
 };

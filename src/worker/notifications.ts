@@ -101,10 +101,15 @@ async function loadReaders(db: SupabaseClient, userId?: string): Promise<Reader[
 const recipientsOf = (readers: Reader[]): Recipient[] =>
   readers.flatMap(({ user_id, prefs }) => prefs.map((choice) => ({ user_id, prefs: choice })));
 
+/** Days a purchase may be old and still enter the list: a bank just connected brings a year of them. */
+const listedPurchaseDays = 7;
+
 /** Adds what is new to each user's list; what is there stays untouched. Never stops the pushes. */
-async function saveList(db: SupabaseClient, readers: Reader[], items: Map<string, NoticeItem[]>) {
+async function saveList(db: SupabaseClient, readers: Reader[], items: Map<string, NoticeItem[]>, now: Date) {
+  const since = addDays(saoPauloClock(now).date, -listedPurchaseDays);
   const rows = readers.flatMap(({ user_id, prefs }) =>
-    listedNotices((items.get(user_id) ?? []).filter((item) => prefs.some((choice) => wants(choice, item))))
+    listedNotices((items.get(user_id) ?? []).filter((item) =>
+      (item.kind !== "large_expense" || item.date! >= since) && prefs.some((choice) => wants(choice, item))))
       .map((notice) => ({ user_id, ...notice })));
   if (!rows.length) return;
   const { error } = await db.from("notices").upsert(rows, { ignoreDuplicates: true });
@@ -243,9 +248,11 @@ async function loadItems(db: SupabaseClient, devices: Recipient[], kinds: Notice
     const rows = await db.from("transactions").select("id, user_id, description, amount_cents, occurred_on")
       .in("user_id", wanting).eq("source", "pluggy").eq("kind", "expense").eq("status", "confirmed").lte("amount_cents", -min)
       .gte("created_at", new Date(now.getTime() - 26 * 3_600_000).toISOString())
-      .order("amount_cents").limit(100);
+      // Newest first, so the old history of a bank just connected doesn't take the room of today's.
+      .order("occurred_on", { ascending: false }).order("amount_cents").limit(100);
     fail(rows.error);
-    for (const [userId, list] of byUser(rows.data)) {
+    // Largest first, as the message names them.
+    for (const [userId, list] of byUser(rows.data?.sort((a, b) => Number(a.amount_cents) - Number(b.amount_cents)) ?? null)) {
       add(userId, largeExpenses(list.map((row) => ({
         id: row.id, description: row.description, amount: Number(row.amount_cents), date: row.occurred_on,
       })), min));
@@ -340,21 +347,25 @@ export async function runNotices(
       ...result,
       async list() {
         const readers = await loadReaders(db, options.userId);
-        if (readers.length) await saveList(db, readers, await loadItems(db, recipientsOf(readers), kinds, now));
+        if (readers.length) await saveList(db, readers, await loadItems(db, recipientsOf(readers), kinds, now), now);
       },
     };
   }
 
   const users = [...new Set(devices.map(({ user_id }) => user_id))];
-  const readers = await loadReaders(db, options.userId);
+  // The webhook asks about one account: its devices' choices are already here, so no call is spent
+  // before the push.
+  const readers = options.userId
+    ? [{ user_id: options.userId, prefs: listChoices(devices.map(({ prefs }) => prefs)) }]
+    : await loadReaders(db);
   const [items, log] = await Promise.all([
     loadItems(db, [...devices, ...recipientsOf(readers)], kinds, now),
     db.from("notification_log").select("user_id, kind, ref").in("user_id", users).in("kind", kinds)
       .gte("sent_at", new Date(now.getTime() - 62 * 86_400_000).toISOString()).limit(5000),
   ]);
   fail(log.error);
-  // Before the pushes: whatever happens to them, the list has it.
-  await saveList(db, readers, items);
+  // On the cron, before the pushes: whatever happens to them, the list has it.
+  if (!options.userId) await saveList(db, readers, items, now);
   const sent = new Set((log.data ?? []).map((row) => sentKey(row.user_id, row.kind, row.ref)));
   const deliveries = planDeliveries(devices, items, sent);
 
@@ -397,6 +408,8 @@ export async function runNotices(
     const { error } = await db.from("push_subscriptions").update({ last_sent_at: now.toISOString() }).in("id", [...reached]);
     if (error) console.error("push last sent", error.message);
   }
+  // On the webhook the phone comes first; what doesn't fit here, the next cron pass adds to the list.
+  if (options.userId) await saveList(db, readers, items, now);
   return result;
 }
 

@@ -632,7 +632,7 @@ const pushConfigured = (env: Env) => Boolean(env.SUPABASE_URL && env.SUPABASE_SE
  * for the cron. Few subrequests, since the sync already spent most of this invocation's.
  */
 async function notifyLargeExpenses({ env, budget: invocation }: Services, userId: string) {
-  // Ten: who is subscribed, who has a list, the purchases, the list, the pushes and what is logged after.
+  // Ten: who is subscribed, the purchases, what was sent, the pushes, what is logged after and the list.
   const budget = new SubrequestBudget(Math.min(10, invocation.left), invocation.fetch);
   await runNotices(database(env, budget.fetch), budget, vapidKeys(env), { userId, kinds: ["large_expense"] })
     .then((result) => result.list?.())

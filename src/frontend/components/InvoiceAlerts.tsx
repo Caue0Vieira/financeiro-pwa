@@ -21,7 +21,7 @@ export function useInvoiceAlerts(data: Dashboard, loadInvoices: FinanceService["
   }, []);
 
   useEffect(() => {
-    if (!data.cards.some(({ dueDay }) => dueDay !== null)) return;
+    if (!data.cards.some(({ dueDay }) => dueDay !== null) && !data.invoices.some(({ dueDate }) => dueDate)) return;
     const months = invoiceAlertMonths(today).filter((month) => month !== data.month);
     if (!months.length) return;
     let active = true;

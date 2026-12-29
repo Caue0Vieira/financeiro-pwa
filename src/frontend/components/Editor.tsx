@@ -185,6 +185,8 @@ export default function Editor({
   const usualDates = type === "invoice-dates"
     ? invoiceDates(item.month, invoiceCard?.closingDay ?? null, invoiceCard?.dueDay ?? null)
     : undefined;
+  // The bank's due date stands on its own: saving it back must not turn it into the person's adjustment.
+  const bankDue = type === "invoice-dates" ? item.bill?.dueDate : undefined;
   const [closingDate, setClosingDate] = useState(type === "invoice-dates" ? (item.closingDate ?? "") : "");
   const amount = (n: number | undefined) => (n == null ? undefined : Math.abs(n));
   const read = (f: FormData, k: string) => String(f.get(k) || "").trim();
@@ -321,7 +323,7 @@ export default function Editor({
         cardId: item.cardId,
         month: item.month,
         closingDate: differs(read(f, "closingDate"), usualDates?.closingDate),
-        dueDate: differs(read(f, "dueDate"), usualDates?.dueDate),
+        dueDate: differs(read(f, "dueDate"), bankDue ?? usualDates?.dueDate),
       });
     }
   };
@@ -926,9 +928,12 @@ export default function Editor({
                   type="date"
                   name="dueDate"
                   defaultValue={item.dueDate ?? ""}
-                  min={closingDate ? addDays(closingDate, 1) : undefined}
+                  min={closingDate && !(bankDue && bankDue <= closingDate) ? addDays(closingDate, 1) : undefined}
                 />
               </Field>
+              {bankDue && (
+                <p className="form-hint full">O banco informou vencimento em {dateLabel(bankDue)}. Vale essa data se você não mudar.</p>
+              )}
               {usualDates && (usualDates.closingDate || usualDates.dueDate) && (
                 <p className="form-hint full">
                   Padrão do cartão:{" "}
@@ -974,7 +979,7 @@ export default function Editor({
                 void mutate({ type: "saveInvoiceDates", cardId: item.cardId, month: item.month, closingDate: null, dueDate: null })
               }
             >
-              Voltar ao padrão do cartão
+              {bankDue ? "Desfazer meu ajuste" : "Voltar ao padrão do cartão"}
             </button>
           )}
           {removeAction && !remove && (

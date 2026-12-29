@@ -16,15 +16,15 @@ test('the bank bill is the number shown; without it, the purchases', () => {
 test('says when it is due, overdue, paid or still open', () => {
   const chip = (fields) => billSituation({ ...invoice, bill, ...fields }, today).chip.text;
   assert.equal(chip({}), 'Vence amanhã');
-  assert.equal(chip({ bill: { ...bill, dueDate: '2026-12-29' } }), 'Vence hoje');
-  assert.equal(chip({ bill: { ...bill, dueDate: '2026-12-28' } }), 'Venceu há 1 dia');
-  assert.equal(chip({ bill: { ...bill, dueDate: '2026-12-26' } }), 'Venceu há 3 dias');
+  assert.equal(chip({ dueDate: '2026-12-29' }), 'Vence hoje');
+  assert.equal(chip({ dueDate: '2026-12-28' }), 'Venceu há 1 dia');
+  assert.equal(chip({ dueDate: '2026-12-26' }), 'Venceu há 3 dias');
   assert.equal(chip({ paid: 128437 }), 'Paga');
   assert.equal(chip({ bill: null, closingDate: '2027-01-23', dueDate: '2027-01-30' }), 'Fatura aberta');
 });
 
 test('what the bank reports as paid counts, without adding it to what the app linked', () => {
-  const situation = (paid, linked) => billSituation({ ...invoice, total: 128437, paid: linked, bill: { ...bill, dueDate: '2026-12-09', paid } }, today);
+  const situation = (paid, linked) => billSituation({ ...invoice, dueDate: '2026-12-09', total: 128437, paid: linked, bill: { ...bill, paid } }, today);
   // The bank says it is paid and the app linked nothing.
   assert.equal(situation(128437, 0).chip.text, 'Paga');
   assert.equal(situation(128437, 0).left, 0);
@@ -42,7 +42,7 @@ test('without the bank number and without a linked payment, says it does not kno
   assert.equal(billSituation(old, today).unsure, true);
   assert.equal(billSituation(old, today).chip.text, 'Sem confirmação');
   assert.equal(billSituation({ ...old, paid: 100 }, today).chip.text, 'Venceu há 20 dias');
-  assert.equal(billSituation({ ...old, bill: { ...bill, dueDate: '2026-12-09' } }, today).chip.text, 'Venceu há 20 dias');
+  assert.equal(billSituation({ ...old, bill }, today).chip.text, 'Venceu há 20 dias');
 });
 
 test('shows zero only when the bank says there are no charges', () => {

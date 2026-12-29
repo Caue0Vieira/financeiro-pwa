@@ -1,4 +1,5 @@
 import type { Analysis, Flow, MonthlyReturn, Valuation as InvestmentValuation } from './investments/analysis.ts';
+import type { Position } from './investments/position.ts';
 
 export type EntryKind = 'income' | 'expense' | 'transfer' | 'card_payment' | 'investment' | 'saving' | 'refund' | 'uncategorized';
 export type EntryStatus = 'planned' | 'confirmed';
@@ -58,6 +59,8 @@ export interface Investment {
    * with `undoInvestmentRedeemed`).
    */
   bankSilentSince?: string | null;
+  /** An operation of this asset could not be saved: its movements don't add up to an average. */
+  historyGap?: boolean;
   institution: string;
   name: string;
   contributed: number;
@@ -76,6 +79,12 @@ export interface Investment {
   ratePct?: number | null;
   issuedOn?: string | null;
   quantity?: number | null;
+  /** Pluggy's type (EQUITY, ETF, FIXED_INCOME…): tells which assets have a price per unit. */
+  pluggyType?: string | null;
+  /** Cents the bank itself says were applied. */
+  bankCost?: number | null;
+  /** What it cost and its purchases and sales, for what came from Open Finance (src/investments/position.ts). */
+  position?: Position;
   /** Worked out by the app (src/investments/analysis.ts); `value` already is today's estimate when `analysis.estimated`. */
   analysis?: Analysis;
 }

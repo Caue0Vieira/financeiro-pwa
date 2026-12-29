@@ -225,3 +225,20 @@ test('função e tabela criadas depois pelo mesmo papel nascem fechadas para ano
     has_table_privilege('service_role','public.nova_tabela','select') svc_tbl`)).rows[0];
   assert.deepEqual(row, { anon_fn: false, auth_fn: false, svc_fn: true, anon_tbl: false, svc_tbl: true });
 });
+
+test('7: reler uma movimentação sem quantidade ou preço não apaga o que já foi lido', async () => {
+  const db = await schema();
+  await as(db, A);
+  const investment = (await db.query("insert into public.investments(name,value_cents,as_of) values ('Ação fictícia',100000,'2026-12-01') returning id")).rows[0].id;
+  const read = (quantity, price) => db.query(`insert into public.investment_movements(investment_id,occurred_on,kind,amount_cents,source,external_id,quantity,unit_price)
+    values ($1,'2026-12-01','contribution',300000,'pluggy','mov-1',$2,$3)
+    on conflict (user_id, external_id) do update set quantity = excluded.quantity, unit_price = excluded.unit_price`, [investment, quantity, price]);
+  const saved = async () => (await db.query('select quantity::float8 q, unit_price::float8 p from public.investment_movements')).rows;
+  await read(100, 30);
+  for (const [quantity, price] of [[null, null], [0, 0]]) {
+    await read(quantity, price);
+    assert.deepEqual(await saved(), [{ q: 100, p: 30 }]);
+  }
+  await read(120, 31);
+  assert.deepEqual(await saved(), [{ q: 120, p: 31 }], 'um valor novo de verdade entra');
+});

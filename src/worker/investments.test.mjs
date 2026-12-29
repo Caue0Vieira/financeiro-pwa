@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { appliedFrom, assetClassOf, mapInvestment, mapMovement, movementKindOf, syncInvestments, yieldTerms } from './investments.ts';
+import { appliedFrom, leavesGap, assetClassOf, mapInvestment, mapMovement, movementKindOf, syncInvestments, yieldTerms } from './investments.ts';
+import { investmentFromRow, noMarketData, withAnalysis } from '../backend/investmentData.ts';
 import { marketRefreshDue, refreshMarketData, refreshMarketRates, refreshTreasuryPrices } from './marketData.ts';
 import { saoPauloDate } from './mapping.ts';
 import { PluggyError } from './pluggy.ts';
@@ -135,7 +136,12 @@ test('Pluggy classes, terms and movements are mapped without any manual step', (
     ['contribution', 'withdrawal', 'withdrawal', 'distribution', null]);
   assert.equal(movementKindOf({ type: 'TRANSFER', movementType: 'CREDIT' }), 'contribution');
   assert.equal(movementKindOf({ type: 'TRANSFER' }), null);
-  assert.deepEqual(mapMovement({ id: 'x', date: '2026-01-02T00:00:00Z', type: 'SELL', amount: 100, netAmount: 98.5 }), { external_id: 'x', occurred_on: '2026-01-02', kind: 'withdrawal', amount_cents: 9850 });
+  assert.deepEqual(mapMovement({ id: 'x', date: '2026-01-02T00:00:00Z', type: 'SELL', amount: 100, netAmount: 98.5 }), { external_id: 'x', occurred_on: '2026-01-02', kind: 'withdrawal', amount_cents: 9850,
+    pluggy_type: 'SELL', quantity: null, unit_price: null, gross_cents: 10000, fees_cents: null });
+  assert.deepEqual(mapMovement({ id: 'y', date: '2026-01-02', type: 'BUY', quantity: 7, value: 32.15, amount: 225.05,
+    expenses: { brokerageFee: 1.5, settlementFee: 0.06, incomeTax: 9, iof: 4, other: 3 } }),
+  { external_id: 'y', occurred_on: '2026-01-02', kind: 'contribution', amount_cents: 22505,
+    pluggy_type: 'BUY', quantity: 7, unit_price: 32.15, gross_cents: 22505, fees_cents: 156 });
   assert.equal(mapMovement({ id: 'x', date: '2026-01-02', type: 'BUY', amount: 0 }), null);
   assert.equal(appliedFrom([{ kind: 'contribution', amount_cents: 500 }, { kind: 'withdrawal', amount_cents: 200 }, { kind: 'distribution', amount_cents: 50 }]), 300);
   assert.equal(appliedFrom([{ kind: 'distribution', amount_cents: 50 }]), null);
@@ -146,12 +152,14 @@ test('the investment row carries class, maturity, amount applied and terms from 
   const row = mapInvestment(cdb, context);
   assert.deepEqual({ ...row, synced_at: undefined }, {
     user_id: user, source: 'pluggy', external_id: 'inv-cdb', pluggy_item_id: 'item-1', name: 'CDB Banco Fictício 110% CDI', institution: 'Banco Fictício S.A.',
-    value_cents: 1_045_033, gross_cents: 1_050_010, contributed_cents: 1_000_000, as_of: '2026-12-18', asset_class: 'fixed_income', asset_code: null, matures_on: '2028-06-01',
+    value_cents: 1_045_033, gross_cents: 1_050_010, contributed_cents: 1_000_000, bank_cost_cents: 1_000_000, as_of: '2026-12-18', asset_class: 'fixed_income', asset_code: null, matures_on: '2028-06-01',
     issued_on: '2026-06-01', pluggy_type: 'FIXED_INCOME', pluggy_subtype: 'CDB', indexer: 'cdi', rate_pct: 110, quantity: null, closed: false, synced_at: undefined,
   });
   assert.equal(mapInvestment(stock, context).asset_code, 'PETR4');
   assert.equal(mapInvestment(fund, context).asset_code, null);
   assert.equal(mapInvestment(stock, { ...context, contributedCents: 250_000 }).contributed_cents, 250_000);
+  // Only what the bank itself informs counts as its cost: a sum of movements never does.
+  assert.equal(mapInvestment(stock, { ...context, contributedCents: 250_000 }).bank_cost_cents, null);
   assert.equal(mapInvestment(stock, context).as_of, '2026-12-18');
   assert.equal(mapInvestment(sold, context).closed, true);
   // The balance is net and the amount is before taxes; an amount under the balance is not trusted.
@@ -870,4 +878,125 @@ test('ids the old connection only repeats with nothing take no movement reads fr
   const pluggy = pluggyFake({ investments: [withdrawn(cdb), withdrawn(stock), lci], transactions: {} });
   for (let run = 0; run < 2; run++) await syncInvestments(db, pluggy, user, item, { maxMovementReads: 1 });
   assert.deepEqual(pluggy.calls.transactions, ['inv-lci', 'inv-lci']);
+});
+
+test('the units, prices and fees of each operation are saved, and the bank cost never outlives the quantity it was for', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const transactions = { 'inv-petr4': [{ id: 'op-1', date: '2026-03-02', type: 'BUY', quantity: 100, value: 30, amount: 3000, expenses: { brokerageFee: 2 } }] };
+  const investments = [{ ...stock, amountOriginal: 3002 }];
+  await syncInvestments(db, pluggyFake({ investments, transactions }), user, item);
+  const [movement] = db.tables().investment_movements;
+  assert.deepEqual([movement.pluggy_type, movement.quantity, movement.unit_price, movement.gross_cents, movement.fees_cents], ['BUY', 100, 30, 300000, 200]);
+  assert.equal(db.tables().investments[0].bank_cost_cents, 300200);
+  // A balance the bank stops informing keeps the last one, with the cost that came with it.
+  await syncInvestments(db, pluggyFake({ investments: [{ ...stock, amountOriginal: null, balance: 0, amount: 0 }], transactions }), user, item);
+  assert.equal(db.tables().investments[0].bank_cost_cents, 300200);
+  // Another quantity without a cost drops the old one.
+  await syncInvestments(db, pluggyFake({ investments: [{ ...stock, quantity: stock.quantity + 1, amountOriginal: null }], transactions }), user, item);
+  assert.equal(db.tables().investments[0].bank_cost_cents, null);
+});
+
+test('a zeroed quantity or cost arriving later does not erase what was known', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const sync = (sent) => syncInvestments(db, pluggyFake({ investments: [{ ...stock, ...sent }], transactions: {} }), user, item);
+  const known = () => { const [row] = db.tables().investments; return [Number(row.value_cents), row.quantity, row.bank_cost_cents, row.contributed_cents]; };
+  await sync({ quantity: 100, amountOriginal: 3000 });
+  const [value] = known();
+  assert.ok(value > 0);
+
+  // What Pluggy sends today: quantity and balance zero. The position is held with everything it had.
+  await sync({ quantity: 0, balance: 0, amount: 0, amountOriginal: 0 });
+  assert.deepEqual(known(), [value, 100, 300000, 300000]);
+  assert.ok(db.tables().investments[0].bank_silent_since);
+
+  // A balance again, still with quantity and cost zeroed.
+  await sync({ quantity: 0, amountOriginal: 0 });
+  assert.deepEqual(known(), [value, 100, 300000, 300000]);
+
+  // Another quantity without a cost: the old cost was for the old quantity and would be a wrong average.
+  await sync({ quantity: 130, amountOriginal: 0 });
+  assert.deepEqual(known().slice(1, 3), [130, null]);
+});
+
+const bought = (quantity) => ({ id: 'op-buy', date: '2026-03-02', type: 'BUY', quantity, value: 30, amount: quantity * 30 });
+const stockRow = (db) => { const [row] = db.tables().investments; return [row.quantity, row.bank_cost_cents, row.contributed_cents]; };
+
+test('1: a partial sale that arrives with zeroed quantity and cost does not keep the old ones', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const transactions = { 'inv-petr4': [bought(100)] };
+  await syncInvestments(db, pluggyFake({ investments: [{ ...stock, amountOriginal: 3000 }], transactions }), user, item);
+  await syncInvestments(db, pluggyFake({ investments: [{ ...stock, quantity: 0, amountOriginal: 0, balance: 1400, amount: 1400 }], transactions }), user, item);
+  assert.deepEqual(stockRow(db).slice(0, 2), [null, null]);
+  assert.equal(db.tables().investments[0].value_cents, 140000);
+});
+
+test('2: a position sold out keeps no quantity, no cost and nothing applied, also on the next syncs', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const sold = { id: 'op-sell', date: '2026-12-18', type: 'SELL', quantity: 100, value: 35, amount: 3500 };
+  await syncInvestments(db, pluggyFake({ investments: [{ ...stock, amountOriginal: 3000 }], transactions: { 'inv-petr4': [bought(100)] } }), user, item);
+  const after = pluggyFake({ investments: [{ ...stock, quantity: 0, amountOriginal: 3000, balance: 0, amount: 0 }], transactions: { 'inv-petr4': [bought(100), sold] } });
+  for (let run = 0; run < 2; run++) {
+    await syncInvestments(db, after, user, item);
+    assert.deepEqual(stockRow(db), [null, null, 0], `sync ${run + 1}`);
+    assert.equal(db.tables().investments[0].value_cents, 0);
+    assert.equal(db.tables().investments[0].bank_silent_since, null);
+  }
+});
+
+test('3: an operation with units and no value marks the history as holed, for good', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const transfer = { id: 'op-out', date: '2026-04-02', type: 'TRANSFER', movementType: 'DEBIT', quantity: 50, amount: 0 };
+  await syncInvestments(db, pluggyFake({ investments: [stock], transactions: { 'inv-petr4': [bought(150), transfer] } }), user, item);
+  assert.equal(db.tables().investments[0].history_gap, true);
+  await syncInvestments(db, pluggyFake({ investments: [stock], transactions: { 'inv-petr4': [bought(150)] } }), user, item);
+  assert.equal(db.tables().investments[0].history_gap, true);
+  assert.deepEqual([leavesGap(transfer), leavesGap(bought(1)), leavesGap({ id: 'x', date: '2026-04-02', type: 'INTEREST', quantity: 5, amount: 0 })], [true, false, false]);
+});
+
+// D1: outside shares and ETFs a cost only holds for the reading that brought it.
+const fixedCases = [['CDB sem quantidade', cdb], ['CDB com quantidade 1', { ...cdb, quantity: 1 }],
+  ['fundo sem quantidade', fund], ['fundo com quantidade 1', { ...fund, quantity: 1 }]];
+/** One sync per reading; answers the saved row and the gain the sheet shows (cents, undefined with no result). */
+function readings(asset) {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const applications = [buy('op-0', '2026-06-01', 50_000)];
+  return async (cost, balance, added) => {
+    if (added) applications.push(buy(`op-${applications.length}`, '2026-12-17', added));
+    await syncInvestments(db, pluggyFake({ investments: [{ ...asset, amountOriginal: cost, balance, amount: balance }],
+      transactions: { [asset.id]: [...applications] } }), user, item);
+    const [row] = db.tables().investments;
+    const movements = db.tables().investment_movements.map((movement) => ({ date: movement.occurred_on, kind: movement.kind, amount: movement.amount_cents }));
+    return [row.bank_cost_cents, withAnalysis(investmentFromRow(row), noMarketData(), '2026-12-29', movements).position.gain];
+  };
+}
+/** No old cost, and on the screen either the right gain or none. */
+const without = (answer, gain, name) => {
+  assert.equal(answer[0], null, name);
+  assert.ok(answer[1] === undefined || answer[1] === gain, `${name}: ${answer[1]}`);
+};
+
+test('D1a: a large application read without the bank cost does not show as gain', async () => {
+  for (const [name, asset] of fixedCases) {
+    const read = readings(asset);
+    await read(50_000, 50_100);
+    without(await read(null, 100_100, 50_000), 10_000, name);
+    without(await read(null, 100_100), 10_000, name);
+  }
+});
+
+test('D1b: ten small applications in a row do not add up to a gain', async () => {
+  for (const [name, asset] of fixedCases) {
+    const read = readings(asset);
+    await read(50_000, 50_000);
+    for (let n = 1; n <= 10; n++) without(await read(null, 50_000 + n * 500, 500), 0, `${name} ${n}`);
+  }
+});
+
+test('D1c: the cost comes back with the next reading that brings it', async () => {
+  for (const [name, asset] of fixedCases) {
+    const read = readings(asset);
+    await read(50_000, 50_100);
+    without(await read(null, 50_600, 500), 10_000, name);
+    assert.deepEqual(await read(50_500, 50_600), [5_050_000, 10_000], name);
+  }
 });

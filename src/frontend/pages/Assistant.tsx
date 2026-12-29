@@ -8,6 +8,7 @@ import { Icon, PageHeading, type IconName } from "../components/common";
 import { Nix, type NixMood } from "../components/Nix";
 import { findMerchant, inferCategory } from "../merchants";
 import { cardLabel, dateLabel, money } from "../format";
+import { staleLabel } from "../../investments/totals";
 import {
   actionsGuide, assistantIntent, cancellationProposals, cancellationRequestFor, cancellationTarget, followUpMonth, isSubscriptionForecast, parsePurchaseQuestion, parseQuickEntry,
   proposalFromSimulation, proposalProblem, proposalsFrom, purchaseName, splitAnswer, subscriptionForecastInput,
@@ -331,7 +332,8 @@ export default function Assistant({ data, commands, showNotice }: Props) {
     }
     const stress = portfolioStress(text, data);
     if (stress) {
-      reply(`Simulação sobre a carteira registrada de ${money(data.invested)}:\n\n` +
+      const stale = staleLabel(data.investments, money, dateLabel);
+      reply(`Simulação sobre a carteira registrada de ${money(data.invested)}${stale ? ` (${stale})` : ""}:\n\n` +
         stress.map(({ rate, sign, change, balance }) => `${sign < 0 ? "Queda" : "Alta"} de ${rate.toLocaleString("pt-BR")}%: ${money(balance)} (${sign < 0 ? "" : "+"}${money(change)}).`).join("\n") +
         "\n\nOs cenários aplicam a mesma variação à carteira inteira, sem novos aportes, impostos ou taxas.");
       return;

@@ -29,7 +29,15 @@ export type PluggyTransaction = {
   type?: "DEBIT" | "CREDIT";
   status?: "PENDING" | "POSTED";
   category?: string | null;
-  creditCardMetadata?: { installmentNumber?: number | null; totalInstallments?: number | null } | null;
+  /** Open Finance operation, e.g. PAGAMENTO_FATURA. */
+  operationType?: string | null;
+  creditCardMetadata?: {
+    installmentNumber?: number | null;
+    totalInstallments?: number | null;
+    /** Official invoice the purchase belongs to (Open Finance only). */
+    billId?: string | null;
+    purchaseDate?: string | null;
+  } | null;
 };
 
 export type TransactionRow = {

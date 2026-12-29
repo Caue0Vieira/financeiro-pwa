@@ -11,6 +11,21 @@ export type PluggyItem = {
   /** Products the connection collects (ACCOUNTS, TRANSACTIONS, INVESTMENTS...). */
   products?: string[] | null;
   connector: { id: number; name: string };
+  /** When the bank last sent data. */
+  lastUpdatedAt?: string | null;
+  /** Per product, present on partial updates and warnings. */
+  statusDetail?: Record<string, { isUpdated?: boolean; lastUpdatedAt?: string | null } | null> | null;
+};
+
+/** Official card invoice (Open Finance). */
+export type PluggyBill = {
+  id: string;
+  dueDate: string;
+  totalAmount: number;
+  billClosingDate?: string | null;
+  minimumPaymentAmount?: number | null;
+  financeCharges?: { type?: string; amount?: number }[] | null;
+  payments?: { valueType?: string; paymentDate?: string; amount?: number }[] | null;
 };
 
 export class PluggyError extends Error {
@@ -85,6 +100,7 @@ export function pluggyClient(clientId: string, clientSecret: string) {
     investments: (itemId: string) => paged<PluggyInvestment>(`/investments?itemId=${encodeURIComponent(itemId)}`),
     investmentTransactions: (investmentId: string) =>
       paged<PluggyInvestmentTransaction>(`/investments/${encodeURIComponent(investmentId)}/transactions`),
+    bills: (accountId: string) => paged<PluggyBill>(`/bills?accountId=${encodeURIComponent(accountId)}`),
     accounts: (itemId: string) =>
       call<{ results: PluggyAccount[] }>(`/accounts?itemId=${encodeURIComponent(itemId)}`).then(({ results }) => results),
     async transactions(accountId: string, query: { dateFrom?: string; ids?: string[] }) {

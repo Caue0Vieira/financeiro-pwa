@@ -65,6 +65,8 @@ export function analyzeInvestment(input: AnalysisInput, context: AnalysisContext
   let gross = input.grossValue ?? input.value;
   let basis: Analysis["basis"] = "reported";
   let market: Analysis["market"];
+  // A title that matured stopped yielding that day.
+  const until = input.maturesOn && input.maturesOn < today ? input.maturesOn : today;
 
   if (imported && fixedIncome && input.value > 0) {
     const bond = isTreasury(input.name, input.subtype) && input.quantity
@@ -79,8 +81,8 @@ export function analyzeInvestment(input: AnalysisInput, context: AnalysisContext
       gross = cents;
       basis = "market";
       market = { price: bond.price, date: bond.priceDate };
-    } else if (indexer && dayNumber(input.updatedOn) < dayNumber(today)) {
-      const grown = curveFactor(indexer, input.ratePct!, input.updatedOn, today, rates);
+    } else if (indexer && dayNumber(input.updatedOn) < dayNumber(until)) {
+      const grown = curveFactor(indexer, input.ratePct!, input.updatedOn, until, rates);
       if (grown && grown.observed > 0 && grown.factor > 0) {
         value = Math.round(input.value * grown.factor);
         gross = Math.round(gross * grown.factor);
@@ -95,15 +97,15 @@ export function analyzeInvestment(input: AnalysisInput, context: AnalysisContext
     analysis.profitPct = (analysis.profit / input.contributed) * 100;
     const lots = input.lots?.some((lot) => lot.amount > 0) ? input.lots : input.issuedOn ? [{ date: input.issuedOn, amount: input.contributed }] : [];
     if (imported && fixedIncome && indexer && lots.length) {
-      const dated = lots.filter((lot) => lot.date < today);
+      const dated = lots.filter((lot) => lot.date < until);
       const net = dated.reduce((sum, lot) => sum + lot.amount, 0);
       // Each application grows from its own day: the money of the last lot has not yielded for months.
-      const grown = dated.map((lot) => ({ lot, curve: curveFactor(indexer, input.ratePct!, lot.date, today, rates), cdi: cdiReturn(lot.date, today, rates) }));
+      const grown = dated.map((lot) => ({ lot, curve: curveFactor(indexer, input.ratePct!, lot.date, until, rates), cdi: cdiReturn(lot.date, until, rates) }));
       if (net > 0 && grown.every(({ curve }) => curve && curve.observed >= 0)) {
         const contracted = grown.reduce((sum, { lot, curve }) => sum + lot.amount * curve!.factor, 0);
         const positive = dated.filter((lot) => lot.amount > 0);
         const applied = positive.reduce((sum, lot) => sum + lot.amount, 0);
-        const age = positive.reduce((sum, lot) => sum + lot.amount * (dayNumber(today) - dayNumber(lot.date)), 0) / applied;
+        const age = positive.reduce((sum, lot) => sum + lot.amount * (dayNumber(until) - dayNumber(lot.date)), 0) / applied;
         const tax = taxOnRedemption(contracted - net, age, isTaxExempt(input.name, input.subtype));
         analysis.curve = { gross: Math.round(contracted), net: Math.round(contracted - tax.iof - tax.ir) };
         // The CDI on the same money, lot by lot; under half a percent of gain the ratio only measures noise.

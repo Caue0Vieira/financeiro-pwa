@@ -3,8 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-// Migration 20261221120000_investments_pluggy: imported investments, owner isolation and the public rate tables.
-test('imported investments are keyed by the Pluggy id, isolated per owner, and the rate tables are read-only for users', async () => {
+async function migrated() {
   const db = new PGlite();
   await db.exec(`
     create role anon; create role authenticated; create role service_role;
@@ -23,6 +22,12 @@ test('imported investments are keyed by the Pluggy id, isolated per owner, and t
     const sql = await readFile(new URL(filename, migrations), 'utf8');
     await db.exec(sql.replace('create extension if not exists pgcrypto;', ''));
   }
+  return db;
+}
+
+// Migration 20261221120000_investments_pluggy: imported investments, owner isolation and the public rate tables.
+test('imported investments are keyed by the Pluggy id, isolated per owner, and the rate tables are read-only for users', async () => {
+  const db = await migrated();
   const [ana, bia] = ['00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b2'];
   for (const id of [ana, bia]) await db.query('insert into auth.users(id) values ($1)', [id]);
   await db.query("insert into public.pluggy_items(user_id, item_id, connector_name) values ($1,'11111111-1111-4111-8111-111111111111','Banco Fictício')", [ana]);
@@ -96,4 +101,45 @@ test('imported investments are keyed by the Pluggy id, isolated per owner, and t
   assert.deepEqual((await db.query('select name from public.investments')).rows, [{ name: 'Poupança' }]);
   assert.equal((await db.query('select count(*)::int as n from public.investment_movements')).rows[0].n, 0);
   await db.close();
+});
+
+// Migration 20261229150000_investment_redeem_confirm: "já resgatei" and its undo, only by the owner of a marked position.
+test('the owner confirms a position the bank stopped informing as redeemed, and can undo it', async () => {
+  const db = await migrated();
+  const [ana, bia] = ['00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b2'];
+  for (const id of [ana, bia]) await db.query('insert into auth.users(id) values ($1)', [id]);
+  await db.query("insert into public.pluggy_items(user_id, item_id, connector_name) values ($1,'11111111-1111-4111-8111-111111111111','Banco Fictício')", [ana]);
+  const [{ id }] = (await db.query(`insert into public.investments(user_id, source, external_id, pluggy_item_id, name, institution, value_cents, gross_cents, contributed_cents, as_of)
+    values ($1,'pluggy','inv-cdb','11111111-1111-4111-8111-111111111111','CDB','Banco',100000,101000,90000,'2026-12-20') returning id`, [ana])).rows;
+  const as = (user) => db.exec(`reset role; select set_config('request.jwt.claim.sub','${user}',false); set role authenticated;`);
+  const row = async () => (await db.query('select closed, value_cents::int as value, gross_cents::int as gross, as_of::text as day, bank_silent_since::text as silent from public.investments where id = $1', [id])).rows[0];
+  const worth = async () => (await db.query('select investments_cents::int as n from public.net_worth_snapshots order by snapshot_on desc limit 1')).rows[0]?.n;
+  const history = async () => (await db.query('select snapshot_on::text as day, value_cents::int as value from public.investment_valuations order by 1')).rows;
+
+  await as(ana);
+  await assert.rejects(db.query('select public.confirm_investment_redeemed($1)', [id]), /não está esperando/, 'the bank still informs it');
+  await db.exec('reset role');
+  await db.query("update public.investments set bank_silent_since = '2026-12-25' where id = $1", [id]);
+  const before = await row();
+  await as(bia);
+  await assert.rejects(db.query('select public.confirm_investment_redeemed($1)', [id]), /não está esperando/);
+  await db.exec('reset role; set role anon;');
+  await assert.rejects(db.query('select public.confirm_investment_redeemed($1)', [id]), /permission denied/);
+
+  await as(ana);
+  await db.query('select public.confirm_investment_redeemed($1)', [id]);
+  await db.query('select public.confirm_investment_redeemed($1)', [id]);
+  const after = await row();
+  assert.deepEqual([after.closed, after.value, after.silent], [true, 0, null]);
+  assert.equal(await worth(), 0);
+  await as(bia);
+  await assert.rejects(db.query('select public.undo_investment_redeemed($1)', [id]), /Não há resgate/);
+
+  await as(ana);
+  await db.query('select public.undo_investment_redeemed($1)', [id]);
+  assert.deepEqual(await row(), before);
+  assert.equal(await worth(), 100000);
+  assert.deepEqual(await history(), [{ day: '2026-12-20', value: 100000 }]);
+  await assert.rejects(db.query('select public.undo_investment_redeemed($1)', [id]), /Não há resgate/);
+  await db.exec('reset role');
 });

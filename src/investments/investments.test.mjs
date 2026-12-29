@@ -65,6 +65,15 @@ test('Selic follows its own daily series and IPCA+ combines the month and the re
   near(partial.factor, 1.005 ** (interestDays('2026-12-17', '2026-12-31').length / inMonth));
 });
 
+test('a matured title stops yielding on its maturity date', () => {
+  const rates = flatCdi('2026-06-01', '2026-12-28', 0.05);
+  const title = { name: 'CDB', assetClass: 'fixed_income', value: 100_000, contributed: 90_000, updatedOn: '2026-12-01', source: 'pluggy',
+    indexer: 'cdi', ratePct: 100, issuedOn: '2026-06-01', maturesOn: '2026-12-10' };
+  const at = (today) => analyzeInvestment(title, { today, rates, treasury: [] });
+  assert.deepEqual(at('2026-12-28'), at('2026-12-10'));
+  assert.ok(at('2026-12-10').value > 100_000);
+});
+
 test('cdiReturn accumulates the CDI in percent and is null without data', () => {
   const rates = flatCdi('2026-12-01', '2026-12-18', 0.05);
   near(cdiReturn('2026-12-01', '2026-12-18', rates), (1.0005 ** interestDays('2026-12-01', '2026-12-18').length - 1) * 100);

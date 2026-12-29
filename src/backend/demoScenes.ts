@@ -6,7 +6,7 @@
  */
 import type { BankProduct, Card, CardBill, Entry, Invoice, Recurrence } from '../contracts';
 import { addDays, currentMonth, dateInMonth, todayInSaoPaulo } from '../date.ts';
-import type { PanelCard, PanelDashboard, PanelMatch, PanelService } from './panel';
+import type { PanelDashboard, PanelMatch, PanelService } from './panel';
 
 const scenes = ['numeros', 'quieto', 'parte', 'antigo', 'vazio', 'encargos', 'semoficial', 'semfatura', 'semnumero'] as const;
 
@@ -23,9 +23,9 @@ export function withScene(service: PanelService, name: string | null): PanelServ
     { id: 'aluguel', description: 'Aluguel', amount: -180000, kind: 'expense', category: 'Moradia', startMonth: month, day: 5 },
     { id: 'academia', description: 'Academia', amount: -8990, kind: 'expense', category: 'Saúde', startMonth: month, day: 27 },
   ];
-  const second: PanelCard = {
+  const second: Card = {
     id: 'nubank', name: 'Cartão Nubank', accountId: 'reserva', dueDay: 30, closingDay: 23, closingDaySource: 'estimate', connected: true,
-    billsReadAt: asked === 'semfatura' ? null : `${today}T12:00:00Z`,
+    sendsBills: asked !== 'semfatura',
   };
   const made = (id: string, status: PanelMatch['status'], fields: Partial<PanelMatch> & Pick<PanelMatch, 'entry'>): PanelMatch => ({
     id, status, kind: 'recurrence', transactionId: `t-${id}`, month, reason: 'name', confirmedAt: null, createdAt: `${today}T12:00:00Z`, ...fields,
@@ -92,21 +92,27 @@ export function withScene(service: PanelService, name: string | null): PanelServ
       kind: 'expense', category: bill.category, status: 'planned', source: 'recurrence', recurrenceId: bill.id,
     }));
     const cards = [...base.cards, second];
+    // Installments the bank has not sent yet: beside the open invoice, in no total.
+    const ahead: Entry[] = asked === 'semoficial' ? [{
+      ...bought('n6', 20, 'Geladeira Exemplo', 'Compras', 21990), id: 'previsao', projected: true, installmentNumber: 3, installmentCount: 10,
+    }] : [];
     const invoices = [
       ...base.invoices.map((invoice) => (invoice.cardId === 'cartao'
         ? { ...invoice, bill: otherBill(invoice), ...(applied('m-fatura') && { paid: invoice.total }) }
         : invoice)),
-      nubankInvoice,
+      { ...nubankInvoice, ...(ahead.length && { projected: -ahead[0].amount }) },
     ];
     const settled = base.invoices.find((invoice) => invoice.cardId === 'cartao');
     const toPay = base.toPay
       - (settled && applied('m-fatura') ? Math.max(0, settled.total - settled.paid) : 0)
-      + pending.reduce((sum, entry) => sum - entry.amount, 0) + owed;
+      // As the server does: the bank's own total, once it sends the bill.
+      + pending.reduce((sum, entry) => sum - entry.amount, 0) + (official?.total ?? owed);
     const parte = scene === 'parte';
     return {
       ...base,
       summary: null,
       cards,
+      projectedInstallments: ahead,
       invoices: parte ? [] : invoices,
       accounts: parte ? base.accounts.map(({ id, name }) => ({ id, name })) : base.accounts,
       recurrences: [...base.recurrences, ...bills],

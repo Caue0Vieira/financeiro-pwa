@@ -25,11 +25,11 @@ const key = 'ab'.repeat(32);
 const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
 const base64url = (bytes) => Buffer.from(bytes).toString('base64url');
 
-/** Duas contas e três cartões com `perAccount` lançamentos em 12 meses e 10 aplicações. */
-function fakePluggy(perAccount) {
+/** Contas e cartões com `perAccount` lançamentos em 12 meses, 10 aplicações e, se pedido, faturas oficiais. */
+function fakePluggy(perAccount, { banks = 2, cards = 3, bills = 0, page = 500 } = {}) {
   const accounts = [
-    ...[0, 1].map((i) => ({ id: `conta${i}`, type: 'BANK', name: `Conta ${i}`, balance: 1500 })),
-    ...[0, 1, 2].map((i) => ({ id: `cartao${i}`, type: 'CREDIT', name: `Cartao ${i}`, balance: 900,
+    ...Array.from({ length: banks }, (_, i) => i).map((i) => ({ id: `conta${i}`, type: 'BANK', name: `Conta ${i}`, balance: 1500 })),
+    ...Array.from({ length: cards }, (_, i) => i).map((i) => ({ id: `cartao${i}`, type: 'CREDIT', name: `Cartao ${i}`, balance: 900,
       creditData: { balanceDueDate: '2027-01-05', creditLimit: 8000, availableCreditLimit: 7000 } })),
   ];
   const added = new Map();
@@ -44,13 +44,16 @@ function fakePluggy(perAccount) {
       if (path === '/auth') return { apiKey: 'ficticia' };
       if (path.startsWith('/items/')) return { id: path.split('/')[2], status: 'UPDATED', executionStatus: 'SUCCESS', products: ['ACCOUNTS', 'TRANSACTIONS', 'INVESTMENTS'], connector: { id: 1, name: 'Banco Inter' } };
       if (path === '/accounts') return { results: url.searchParams.get('itemId') === items[0] ? accounts : [] };
-      if (path === '/bills') return { totalPages: 1, results: [] };
+      if (path === '/bills') {
+        return { totalPages: 1, results: Array.from({ length: bills }, (_, i) => ({
+          id: `fatura-${url.searchParams.get('accountId')}-${i}`, dueDate: `${day(i * 30).slice(0, 7)}-05T00:00:00.000Z`, totalAmount: 900 })) };
+      }
       if (path === '/v2/transactions') {
         const id = url.searchParams.get('accountId');
         const from = url.searchParams.get('dateFrom') ?? '';
         const at = Number(url.searchParams.get('after') ?? 0);
         const all = transactions(id).filter((tx) => tx.date.slice(0, 10) >= from);
-        return { results: all.slice(at, at + 500), next: at + 500 < all.length ? `?accountId=${id}&dateFrom=${from}&after=${at + 500}` : null };
+        return { results: all.slice(at, at + page), next: at + page < all.length ? `?accountId=${id}&dateFrom=${from}&after=${at + page}` : null };
       }
       if (path === '/investments') return { totalPages: 1, results: Array.from({ length: 10 }, (_, i) => ({ id: `aplic${i}`, name: `CDB ficticio ${i}`, type: 'FIXED_INCOME', balance: 5000, amountOriginal: 4800, rate: 100, rateType: 'CDI', date: day(0), status: 'ACTIVE' })) };
       if (path.startsWith('/investments/')) return { totalPages: 1, results: [{ id: `${path.split('/')[2]}-m1`, type: 'BUY', amount: 4800, date: day(400) }] };
@@ -59,14 +62,21 @@ function fakePluggy(perAccount) {
   };
 }
 
-async function environment({ perAccount = 900, ai = true } = {}) {
+async function environment({ perAccount = 600, ai = true, ...shape } = {}) {
   const supabase = await mockSupabase();
-  const pluggy = fakePluggy(perAccount);
+  const pluggy = fakePluggy(perAccount, shape);
   await supabase.db.query(`insert into public.pluggy_credentials(user_id,client_id,client_secret,webhook_token_hash) values ($1,$2,$3,$4)`,
     [owner, '55555555-5555-4555-8555-555555555555', await seal('segredo-ficticio-123', key, owner), await hashToken(webhookToken)]);
 
   const realFetch = globalThis.fetch;
   const counted = [];
+  // Espera de segundos é nova tentativa de uma leitura recusada por falta de chamada.
+  const realTimeout = globalThis.setTimeout;
+  const waits = [];
+  globalThis.setTimeout = (run, ms, ...rest) => {
+    if (ms >= 1000) waits.push(ms);
+    return realTimeout(run, ms, ...rest);
+  };
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
@@ -114,8 +124,9 @@ async function environment({ perAccount = 900, ai = true } = {}) {
   const within = (label, result) => {
     assert.ok(result.calls <= limit, `${label}: ${result.calls} chamadas\n${result.list.join('\n')}`);
     assert.deepEqual(supabase.failures, [], label);
+    assert.deepEqual(waits, [], `${label}: esperando para tentar de novo`);
   };
-  return { supabase, pluggy, env, invoke, count, within, aiCalls: () => aiCalls, close: () => { globalThis.fetch = realFetch; return supabase.db.close(); } };
+  return { supabase, pluggy, env, invoke, count, within, aiCalls: () => aiCalls, close: () => { globalThis.fetch = realFetch; globalThis.setTimeout = realTimeout; return supabase.db.close(); } };
 }
 
 /** Um aparelho inscrito, para os caminhos que também mandam avisos. */
@@ -174,15 +185,31 @@ test('primeira conexão, Sincronizar, categorização e agendamentos ficam dentr
   t.diagnostic(`agendamento par: ${even.calls} chamadas`);
 });
 
+for (const [banks, cards, perAccount] of [[1, 3, 1200], [2, 2, 2500]]) {
+  test(`primeira leitura com faturas, ${banks} conta(s) e ${cards} cartões com ${perAccount} lançamentos, fica dentro de 50 chamadas`, async (t) => {
+    const env = await environment({ banks, cards, perAccount, bills: 6 });
+    t.after(env.close);
+    const first = await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } });
+    env.within('primeira conexão', first);
+    await drain(env, first);
+    const again = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+    env.within('sincronizar de novo', again);
+    assert.equal(await env.count('select count(*) as n from public.transactions'), env.pluggy.total);
+    assert.equal(await env.count('select count(*) as n from public.cards where bills_read_at is not null'), cards);
+    assert.ok(await env.count('select count(*) as n from public.card_bills') >= 5 * cards);
+  });
+}
+
 test('um histórico grande demais para uma execução continua na seguinte, sem perder nem repetir nada', async (t) => {
-  const env = await environment({ perAccount: 6000 });
+  // Páginas menores: o que passa do limite é a quantidade de páginas, sem precisar de tantos lançamentos.
+  const env = await environment({ perAccount: 1500, page: 100 });
   t.after(env.close);
   const first = await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } });
   env.within('primeira conexão grande', first);
   assert.equal(first.answer.partial, true);
   assert.equal(await env.count('select count(*) as n from public.pluggy_items where history_synced_at is not null'), 0);
   const rounds = await drain(env, first);
-  t.diagnostic(`30 mil lançamentos: ${rounds} execuções`);
+  t.diagnostic(`75 páginas de lançamentos: ${rounds} execuções`);
   assert.equal(await env.count('select count(*) as n from public.transactions'), env.pluggy.total);
   assert.equal(await env.count('select count(distinct external_id) as n from public.transactions'), env.pluggy.total);
   assert.equal(await env.count('select count(*) as n from public.pluggy_items where history_synced_at is not null'), 1);
@@ -277,4 +304,52 @@ test('parcela anunciada para frente entra como prevista e não conta duas vezes 
   await sync();
   await sync();
   assert.deepEqual(await stored(), [[1, 'p1', 'confirmed', -10000], [2, 'p2-feita', 'confirmed', -10001], [3, 'p3', 'confirmed', -10000]]);
+});
+
+test('uma conta grande demais para uma execução não fica pela metade para sempre, e o banco só é pedido uma vez', async () => {
+  const env = await environment({ perAccount: 0, banks: 1, cards: 0, ai: false });
+  for (let i = 0; i < 16000; i++) env.pluggy.add('conta0', { id: 't' + i, date: `${day(i % 360)}T15:00:00.000Z`, description: 'ITEM ' + (i % 7), amount: -10 - (i % 50), status: 'POSTED' });
+  // Depois do primeiro pedido de atualização, a Pluggy diz que o banco acabou de mandar os dados.
+  let updatedAt;
+  const handle = env.pluggy.handle.bind(env.pluggy);
+  env.pluggy.handle = (url) => {
+    const body = handle(url);
+    return updatedAt && url.pathname.startsWith('/items/') ? { ...body, lastUpdatedAt: updatedAt } : body;
+  };
+  let result = await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } });
+  const answers = [result.answer];
+  let refreshes = 0;
+  while (answers.at(-1).partial && answers.length < 5) {
+    result = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+    assert.ok(result.calls <= limit);
+    refreshes += result.list.filter((call) => call.startsWith('PATCH api/items/')).length;
+    updatedAt = new Date().toISOString();
+    answers.push(result.answer);
+  }
+  assert.equal(answers.at(-1).partial, undefined, 'termina');
+  assert.match(answers.at(-1).warning, /lançamentos demais/);
+  assert.ok(refreshes <= 1, `${refreshes} pedidos de atualização ao banco`);
+  // O que é novo continua entrando.
+  env.pluggy.add('conta0', { id: 'novo', date: `${day(0)}T15:00:00.000Z`, description: 'COISA NOVA', amount: -50, status: 'POSTED' });
+  const next = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+  assert.equal(await env.count("select count(*)::int n from public.transactions where external_id = 'novo'"), 1);
+  assert.equal(next.answer.partial, undefined);
+  await env.close();
+});
+
+test('duas contas e sete cartões com posições zeradas: os investimentos não estouram o limite', async () => {
+  const env = await environment({ perAccount: 30, banks: 2, cards: 7, ai: false });
+  const position = (i, extra) => ({ id: `aplic${i}`, name: `CDB ficticio ${i}`, type: 'FIXED_INCOME', balance: 5000, amountOriginal: 4800, date: day(0), status: 'ACTIVE', ...extra });
+  const handle = env.pluggy.handle.bind(env.pluggy);
+  let positions = Array.from({ length: 10 }, (_, i) => position(i));
+  env.pluggy.handle = (url) => (url.pathname === '/investments' ? { totalPages: 1, results: positions } : handle(url));
+  await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } });
+  for (let i = 0; i < 3; i++) await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+  positions = positions.map((row, i) => (i < 6 ? position(i, { balance: 0, status: 'TOTAL_WITHDRAWAL' }) : row));
+  for (let i = 0; i < 3; i++) {
+    const result = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+    env.within('sincronizar', result);
+    assert.notEqual(result.answer.investments.status, 'error');
+  }
+  await env.close();
 });

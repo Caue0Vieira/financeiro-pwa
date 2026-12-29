@@ -315,8 +315,11 @@ async function removeApp(services: Services, request: Request) {
 async function syncOne(services: Services, request: Request, context: Context, itemId: string) {
   const userId = await signedInUser(services, request);
   const pluggy = await appFor(services, userId, (await ownedItem(services, userId, itemId)).own);
+  // The app calls again while the sync is partial: don't ask for what is already coming or just came.
+  const item = await pluggy.item(itemId).catch(() => null);
+  const fresh = item?.status === "UPDATING" || Date.now() - Date.parse(item?.lastUpdatedAt ?? "") < 10 * 60_000;
   // Meu Pluggy items refuse PATCH (they follow the original connection's daily sync); ignore.
-  await pluggy.refreshItem(itemId).catch(() => undefined);
+  if (!fresh) await pluggy.refreshItem(itemId).catch(() => undefined);
   const result = await recorded(services, userId, itemId, "sync",
     (report) => syncItem(services.db, pluggy, userId, itemId, { budget: services.budget, report }));
   context.waitUntil(afterSync(services, userId, result.inserted));
@@ -547,11 +550,14 @@ async function syncStalestItem(services: Services) {
   }
 }
 
-/** Service-role client; `fetcher` lets a caller count its subrequests. */
+/**
+ * Service-role client; `fetcher` lets a caller count its subrequests. A counted client doesn't
+ * retry: a read refused for lack of room would only wait seconds to be refused again.
+ */
 const database = (env: Env, fetcher?: typeof fetch) =>
   createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
-    ...(fetcher && { global: { fetch: fetcher } }),
+    ...(fetcher && { global: { fetch: fetcher }, db: { retry: false } }),
   });
 
 /**

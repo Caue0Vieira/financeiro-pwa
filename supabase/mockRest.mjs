@@ -118,6 +118,11 @@ export async function mockSupabase() {
       return reply(rows[0].r);
     }
     const returning = prefer.includes('return=representation') ? columns(search.get('select')) : null;
+    // PostgREST 12.2 a 14.1: numa gravação que devolve linhas, o or= só enxerga as colunas do select.
+    if (returning && returning !== '*' && search.has('or')) {
+      const hidden = split(search.get('or').slice(1, -1)).map((part) => part.slice(0, part.indexOf('.'))).find((column) => !returning.includes(ident(column)));
+      if (hidden) throw Object.assign(new Error(`column ${path}.${hidden} does not exist`), { code: '42703' });
+    }
     const run = async (statement) => {
       const rows = await sql(returning ? `with w as (${statement} returning *) select coalesce(json_agg(q), '[]') as r from (select ${returning} from w) q` : statement, params);
       return returning ? rows[0].r : null;

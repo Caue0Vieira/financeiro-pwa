@@ -31,8 +31,12 @@ const cacheMs = 10 * 60_000;
 /** Also kept on the device between openings: the public series change once a day. */
 export const ratesKey = "cintila-cotacoes";
 const deviceMs = 6 * 3_600_000;
+/** Older than this, rates kept on the device no longer stand in for a read that failed. */
+const reserveMs = 24 * 3_600_000;
+// Grows on each sign-out: a read still on its way must not write the rates back.
+let forgotten = 0;
 
-type Store = Pick<Storage, "getItem" | "setItem">;
+type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 type Kept = { since: string; at: number; rates: RateRow[]; treasury: TreasuryPrice[] };
 
 const marketFrom = ({ rates, treasury }: Pick<Kept, "rates" | "treasury">): MarketData => ({
@@ -50,13 +54,24 @@ function readKept(store: Store | null): Kept | null {
   }
 }
 
+/** On sign-out. The series are public, but where they start tells about the person's portfolio. */
+export function forgetMarketData(store: Store | null = deviceStore()) {
+  forgotten++;
+  cached = undefined;
+  try {
+    store?.removeItem(ratesKey);
+  } catch {
+    // Storage blocked: nothing was kept.
+  }
+}
+
 /** From which date the rates kept on this device start, to ask for them ahead of the portfolio. */
 export const keptRatesSince = (store: Store | null = deviceStore()) => readKept(store)?.since;
 
 /**
  * The rates from `since` on and the latest Treasury prices. Kept for ten minutes in memory,
  * because the dashboard is read on every month change, and for six hours on the device; when the
- * read fails, the last ones kept are used. Before the migration exists the tables are missing:
+ * read fails, the ones kept stand in for up to a day. Before the migration exists the tables are missing:
  * there is simply nothing to work out from, and the reported balances are shown as they are.
  */
 export async function loadMarketData(db: SupabaseClient, since: string, store: Store | null = deviceStore(), now = Date.now()): Promise<MarketData> {
@@ -67,6 +82,7 @@ export async function loadMarketData(db: SupabaseClient, since: string, store: S
     cached = { db, since: covers.since, at: now, data: marketFrom(covers) };
     return cached.data;
   }
+  const asked = forgotten;
   try {
     const [rates, treasury] = await Promise.all([
       allRows<RateRow>((from, to) => db.from("market_rates").select("series, ref_date, value")
@@ -75,6 +91,7 @@ export async function loadMarketData(db: SupabaseClient, since: string, store: S
         .select("bond, matures_on, ref_date, buy_pu, sell_pu, sell_rate").order("ref_date").range(from, to)),
     ]);
     const data = marketFrom({ rates, treasury });
+    if (asked !== forgotten) return data;
     cached = { db, since, at: now, data };
     try {
       // Empty tables are not worth keeping: the next read may already have them.
@@ -84,7 +101,7 @@ export async function loadMarketData(db: SupabaseClient, since: string, store: S
     }
     return data;
   } catch {
-    return covers ? marketFrom(covers) : noMarketData();
+    return covers && now - covers.at <= reserveMs ? marketFrom(covers) : noMarketData();
   }
 }
 

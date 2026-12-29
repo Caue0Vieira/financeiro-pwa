@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { billCosts, billPurchases, billSituation, costsByBank, sendsNoBill } from './bill.ts';
+import { billCosts, billPurchases, billSituation, costsByBank } from './bill.ts';
 import { selectInvoiceAlerts } from './invoiceAlerts.ts';
 
 const today = '2026-12-29';
@@ -43,15 +43,6 @@ test('without the bank number and without a linked payment, says it does not kno
   assert.equal(billSituation(old, today).chip.text, 'Sem confirmação');
   assert.equal(billSituation({ ...old, paid: 100 }, today).chip.text, 'Venceu há 20 dias');
   assert.equal(billSituation({ ...old, bill: { ...bill, dueDate: '2026-12-09' } }, today).chip.text, 'Venceu há 20 dias');
-});
-
-test('only says a bank sends no bill after it was read and none came', () => {
-  const card = { connected: true, closingDaySource: 'estimate', billsReadAt: null };
-  assert.equal(sendsNoBill(card), true);
-  assert.equal(sendsNoBill({ ...card, billsReadAt: '2026-12-29T00:00:00Z' }), false);
-  assert.equal(sendsNoBill({ ...card, billsReadAt: undefined }), false);
-  assert.equal(sendsNoBill({ ...card, closingDaySource: null }), false);
-  assert.equal(sendsNoBill({ ...card, connected: false }), false);
 });
 
 test('shows zero only when the bank says there are no charges', () => {

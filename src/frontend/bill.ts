@@ -24,13 +24,6 @@ export function billSituation(invoice: Invoice, today: string) {
   }
 }
 
-/**
- * A connected card whose bank was read and never sent a bill (cards.bills_read_at is empty). Without
- * the column (undefined) or before the first read there is no telling.
- */
-export const sendsNoBill = (card: { connected?: boolean; billsReadAt?: string | null; closingDaySource?: string | null }) =>
-  Boolean(card.connected && card.billsReadAt === null && card.closingDaySource);
-
 export const feeLabel: Record<BankFeeKind, string> = {
   interest: 'Juros', iof: 'IOF', late_fee: 'Multa por atraso', fee: 'Tarifa', other: 'Outros encargos',
 };

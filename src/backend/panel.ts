@@ -3,7 +3,7 @@
  * each bank connection. Every field is optional, so a plain Dashboard (or an older kept panel) is
  * also a PanelDashboard. Candidates to move into src/contracts.ts.
  */
-import type { BankMatch, BankMatchReason, BankProduct, Card, CardBill, Dashboard, DashboardPart, Entry, FinanceService } from '../contracts';
+import type { BankMatch, BankMatchReason, BankProduct, CardBill, Dashboard, DashboardPart, Entry, FinanceService } from '../contracts';
 
 /** A bank_matches row with the bank entry it points to. */
 export interface PanelMatch extends BankMatch {
@@ -21,14 +21,7 @@ export interface PanelBank {
   stale: BankProduct[];
 }
 
-/** A card as the screens read it. */
-export type PanelCard = Card & {
-  /** When the bank last sent bills of this card (column cards.bills_read_at); null: it never did. */
-  billsReadAt?: string | null;
-};
-
 export interface PanelDashboard extends Dashboard {
-  cards: PanelCard[];
   matches?: PanelMatch[];
   banks?: PanelBank[];
 }
@@ -39,8 +32,8 @@ export interface BankNumbers {
   /** "Não é" or "Desfazer". */
   rejectMatch(id: string): Promise<void>;
   confirmClosingDay(cardId: string, day: number): Promise<void>;
-  /** Reads again what Pluggy already has for one connection; resolves with what is still missing. */
-  syncBank(itemId: string): Promise<{ stale: BankProduct[] }>;
+  /** Reads again what Pluggy already has for one connection; resolves with what is still missing and the server's warning. */
+  syncBank(itemId: string): Promise<{ stale: BankProduct[]; warning?: string }>;
   /** The year's official bills and the entries the bank marks as charges. Absent until the server keeps bills (F1). */
   charges?(year: string): Promise<{ bills: CardBill[]; entries: Entry[] }>;
 }

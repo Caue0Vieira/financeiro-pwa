@@ -2,7 +2,7 @@ import type { Analysis, Flow, MonthlyReturn, Valuation as InvestmentValuation } 
 
 export type EntryKind = 'income' | 'expense' | 'transfer' | 'card_payment' | 'investment' | 'saving' | 'refund' | 'uncategorized';
 export type EntryStatus = 'planned' | 'confirmed';
-export type Source = 'manual' | 'statement' | 'invoice' | 'installment' | 'recurrence';
+export type Source = 'manual' | 'statement' | 'invoice' | 'installment' | 'recurrence' | 'pluggy';
 
 export interface Entry {
   id: string;
@@ -26,6 +26,8 @@ export interface Entry {
   bankFee?: BankFeeKind;
   /** Free tags the user gave the entry. */
   tags?: string[];
+  /** An installment the bank has not sent yet, worked out from "n of N": show it as expected; it is in no total. */
+  projected?: boolean;
 }
 
 export interface Account {
@@ -54,6 +56,8 @@ export interface Card {
   billBalance?: number;
   /** Linked to a live Open Finance connection, so those numbers keep moving. */
   connected?: boolean;
+  /** Connected cards only: false while the bank has sent no official invoice. Say the bank doesn't inform it; never show a zero as spending. */
+  sendsBills?: boolean;
   limitsUpdatedAt?: string;
 }
 /**
@@ -131,6 +135,8 @@ export interface Invoice {
    * Left to pay = (bill?.total ?? total) - paid; paid, open or overdue follows from that and the due date.
    */
   bill?: CardBill | null;
+  /** Installments of this month not sent yet (cents): show beside the invoice as expected, never add to total or what is to pay. */
+  projected?: number;
 }
 export interface Coverage { month: string; from: string; to: string }
 
@@ -174,7 +180,11 @@ export type BankMatchReason = 'learned' | 'name' | 'amount' | 'total' | 'near';
  */
 export type BankFeeKind = 'interest' | 'iof' | 'late_fee' | 'fee' | 'other';
 
-/** Official invoice sent by the bank (table card_bills, F1). Cents. */
+/**
+ * Official invoice sent by the bank (table card_bills, F1). Cents. Columns: id, card_id, month (a date,
+ * first of the month), due_on, closing_on, total_cents, minimum_cents, finance_charges, paid_cents.
+ * The open invoice usually has none until it closes. With two bills in one month, show the latest due.
+ */
 export interface CardBill {
   /** The bank's bill id. */
   id: string;
@@ -182,6 +192,7 @@ export interface CardBill {
   /** YYYY-MM of the due date: the app's invoice month. */
   month: string;
   dueDate: string;
+  closingDate?: string | null;
   total: number;
   minimumPayment?: number | null;
   /** [] = the bank says there are none (show zero); null = the bank doesn't inform (never show zero). */
@@ -190,13 +201,6 @@ export interface CardBill {
   paid?: number | null;
 }
 
-/** A sync that failed (table sync_problems, C6); removed once the connection syncs again. */
-export interface SyncProblem {
-  itemId: string;
-  /** What failed, in the app's language (e.g. "importar os lançamentos de Cartão"). */
-  stage: string;
-  occurredAt: string;
-}
 export interface Profile { name: string; avatarUrl?: string }
 export interface Session { id: string; email: string }
 export interface SavingsTarget { id: string; name: string; amount: number; saved: number }
@@ -259,6 +263,8 @@ export interface Dashboard {
   investments: Investment[];
   recurrences: Recurrence[];
   invoices: Invoice[];
+  /** This month's installments the bank has not sent yet (current month or later). Not in `installments` nor in any total. */
+  projectedInstallments?: Entry[];
   coverage: Coverage[];
   /** Spending limit per category (same every month); notices at 80% and 100%. */
   categoryBudgets: CategoryBudget[];

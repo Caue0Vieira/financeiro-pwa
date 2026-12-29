@@ -425,8 +425,8 @@ export default function Editor({
               {item?.status === "planned" && (
                 // One tap instead of opening "Data, categoria e situação"; saves the entry as it was.
                 <p className="planned-confirm full">
-                  <span>Previsto para {dateLabel(item.date)}</span>
-                  <button
+                  <span>Previsto para {dateLabel(item.date)}{item.source === "pluggy" && ". O banco confirma quando cobrar."}</span>
+                  {item.source !== "pluggy" && <button
                     type="button"
                     className="button secondary"
                     disabled={busy}
@@ -434,7 +434,7 @@ export default function Editor({
                   >
                     <Icon name="check" size={16} />
                     {item.amount > 0 ? "Confirmar recebimento" : "Confirmar pagamento"}
-                  </button>
+                  </button>}
                 </p>
               )}
               <Field
@@ -561,7 +561,7 @@ export default function Editor({
                   />
                   <Field label="Situação">
                     <Select name="status" defaultValue={item?.status || "confirmed"}>
-                      <option value="confirmed">Confirmado</option>
+                      {!(item?.status === "planned" && item.source === "pluggy") && <option value="confirmed">Confirmado</option>}
                       <option value="planned">Previsto</option>
                     </Select>
                   </Field>

@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { bankNameFor, calendarDay, dayOf, invoiceMonthFor, mapTransaction, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount, type PluggyTransaction } from "./mapping.ts";
+import { bankFeeOf, bankNameFor, dayOf, invoiceMonthFor, mapTransaction, officialBills, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount, type PluggyTransaction } from "./mapping.ts";
 import { inferCategory } from "../frontend/merchants.ts";
 import { descriptionKey, loadRules } from "./categorize.ts";
 import type { Pluggy, PluggyBill, PluggyItem } from "./pluggy.ts";
@@ -9,7 +9,7 @@ import { DatabaseError, errorDetail } from "./connections.ts";
 import type { SubrequestBudget } from "./notifications.ts";
 
 type Link = { pluggy_account_id: string; account_id: string | null; card_id: string | null; synced_at?: string | null };
-type CardDays = { id: string; closing_day: number | null; due_day: number | null; bills_read_at?: string | null };
+type CardDays = { id: string; closing_day: number | null; due_day: number | null; bills_read_at?: string | null; last_bill_due_on?: string | null };
 
 const fail = (error: { message: string } | null) => {
   if (error) throw new DatabaseError(error.message);
@@ -144,13 +144,29 @@ const automaticCategories = new Set(["Sem categoria", "Transferências", "Invest
 const historyDays = 365;
 const cents = (value: number | null | undefined) => (typeof value === "number" ? Math.round(value * 100) : null);
 
-/** Official invoices with the purchases the bank put in each one, as set_card_cycle reads them. */
-const billList = (bills: PluggyBill[], transactions: PluggyTransaction[]) => bills.map((bill) => ({
-  id: bill.id,
-  due: calendarDay(bill.dueDate),
-  closing: bill.billClosingDate ? calendarDay(bill.billClosingDate) : null,
+/** Official invoices with the purchases the bank put in each one, as set_card_cycle and save_card_bills read them. */
+const billList = (bills: PluggyBill[], transactions: PluggyTransaction[]) => officialBills(bills).map((bill) => ({
+  ...bill,
   purchases: transactions.filter((tx) => tx.creditCardMetadata?.billId === bill.id).map((tx) => tx.id),
 }));
+
+/**
+ * How far back a card's purchases are read to put them in their bills: a year the first time, and
+ * from the start of the cycle when the bank publishes a bill that wasn't there before (the bank only
+ * names a purchase's bill once it exists). Returns null when the usual window is enough.
+ */
+function billsFrom(bills: PluggyBill[], card: CardDays | undefined, dateFrom: string) {
+  if (!bills.length) return null;
+  const yearAgo = daysAgo(historyDays);
+  let from = yearAgo;
+  if (card?.bills_read_at && card.last_bill_due_on) {
+    const starts = officialBills(bills).filter((bill) => bill.due > card.last_bill_due_on!)
+      .map((bill) => Date.parse(bill.closing ?? bill.due) - (bill.closing ? 40 : 50) * 86_400_000);
+    if (!starts.length) return null;
+    from = new Date(Math.max(Math.min(...starts), Date.parse(yearAgo))).toISOString().slice(0, 10);
+  }
+  return from < dateFrom ? from : null;
+}
 
 /** Which parts of the connection the bank did not refresh in its last update. */
 const staleProducts = (item: PluggyItem) => ["accounts", "creditCards", "transactions", "investments"]
@@ -170,6 +186,8 @@ const windowFrom = (lastRead: string | null | undefined) =>
   daysAgo(lastRead ? Math.ceil((Date.now() - Date.parse(lastRead)) / 86_400_000) + 10 : historyDays);
 /** Requests kept for what closes a sync: settle_sync, the connection's status and the caller's own cleanup. */
 const closing = 4;
+/** Room an account finds when it is read first in a run: with that much and nothing saved, it never fits. */
+const wholeRun = 32;
 
 type Held = {
   id?: string; external_id: string | null; kind: string; category: string; source: string;
@@ -202,7 +220,9 @@ async function heldRows(db: SupabaseClient, userId: string, target: Target, sinc
  * The connection's investments come last, without ever failing the transactions sync.
  *
  * One invocation has a limited number of requests (`budget`): accounts that don't fit are left
- * for the next call and the result says `partial`. Accounts read longest ago go first.
+ * for the next call and the result says `partial`. Accounts read longest ago go first. An account
+ * too big for a whole run would be partial forever: it counts as read, so new entries keep coming,
+ * and the result warns that part of its history didn't.
  */
 export async function syncItem(
   db: SupabaseClient,
@@ -239,7 +259,7 @@ export async function syncItem(
   const cards = await step("ler os cartões", async () => {
     const ids = accounts.map((account) => links.get(account.id)!.card_id).filter((id): id is string => Boolean(id));
     if (!ids.length) return new Map<string, CardDays>();
-    const { data, error } = await db.from("cards").select("id, closing_day, due_day, bills_read_at").eq("user_id", userId).in("id", ids);
+    const { data, error } = await db.from("cards").select("id, closing_day, due_day, bills_read_at, last_bill_due_on").eq("user_id", userId).in("id", ids);
     fail(error);
     return new Map(((data ?? []) as CardDays[]).map((card) => [card.id, card]));
   });
@@ -258,13 +278,23 @@ export async function syncItem(
   const done = new Set<string>();
   // Settled after every account is in: the payments that reveal a card's closing day are on the bank side.
   const cycles: Record<string, unknown>[] = [];
-  /** Planned installments the bank now reports as made: saved by the closing call. */
+  /** Planned installments the bank now reports as made, or no longer reports: saved by the closing call. */
   const arrived: Record<string, unknown>[] = [];
+  /** Entries the bank classifies as its own charge, also the ones imported before. */
+  const fees: { external_id: string; kind: string }[] = [];
+  // Only a complete answer says an announced installment is gone.
+  const whole = item.status === "UPDATED" && (!item.executionStatus || item.executionStatus === "SUCCESS")
+    && !staleProducts(item).some((product) => product === "creditCards" || product === "transactions");
+  /** Every id each card's accounts sent in this run. */
+  const sentByCard = new Map<string, Set<string>>();
+  const oversized: string[] = [];
   budget?.hold(closing);
   for (const account of queue) {
     const link = links.get(account.id)!;
     // Invoices (cards), one page of transactions, what is already there and one insert, at the least.
     if (budget && budget.left < (link.card_id ? 4 : 3)) continue;
+    const room = budget?.left ?? 0;
+    const before = inserted;
     try {
       const target = link.card_id ? { column: "card_id" as const, id: link.card_id } : { column: "account_id" as const, id: link.account_id! };
       const card = link.card_id ? cards.get(link.card_id) : undefined;
@@ -279,10 +309,19 @@ export async function syncItem(
           return [] as PluggyBill[];
         })
         : [];
-      // The first time a card's invoices are read, a year of purchases is read to place the old ones too.
-      const yearAgo = daysAgo(historyDays);
-      const wider = bills.length > 0 && !card?.bills_read_at && yearAgo < dateFrom;
-      const fetched = await pluggy.transactions(account.id, { dateFrom: wider ? yearAgo : dateFrom });
+      const widerFrom = billsFrom(bills, card, dateFrom);
+      const fetched = await pluggy.transactions(account.id, { dateFrom: widerFrom ?? dateFrom });
+      if (link.card_id && whole && fetched.length) {
+        const sent = sentByCard.get(link.card_id) ?? new Set<string>();
+        for (const tx of fetched) sent.add(tx.id);
+        sentByCard.set(link.card_id, sent);
+      }
+      const charged = fetched.filter((tx) => bankFeeOf(tx));
+      if (charged.length) {
+        // A charge takes money: positive on a card (unless the bank inverts it), negative on an account.
+        const sign = account.type === "CREDIT" && !purchasesAreNegative(fetched) ? 1 : -1;
+        fees.push(...charged.filter((tx) => tx.amount * sign > 0).map((tx) => ({ external_id: tx.id, kind: bankFeeOf(tx)! })));
+      }
       if (link.card_id) {
         cycles.push({
           p_card: link.card_id,
@@ -292,21 +331,36 @@ export async function syncItem(
         });
       }
       // The wider read only links invoices: the window that gets imported stays the same.
-      const transactions = wider ? fetched.filter((tx) => tx.date.slice(0, 10) >= dateFrom) : fetched;
+      const transactions = widerFrom ? fetched.filter((tx) => tx.date.slice(0, 10) >= dateFrom) : fetched;
       if (!transactions.length) {
         done.add(account.id);
         continue;
       }
 
       const purchasesNegative = account.type === "CREDIT" && purchasesAreNegative(transactions);
-      const rows = spreadInstallments(transactions
+      const mapped = transactions
         .map((tx) => mapTransaction(tx, account, { closingDay, dueDay, purchasesNegative, categorize, today }))
-        .filter((row) => row !== null));
+        .filter((row) => row !== null);
 
       const since = marginOf(dateFrom);
       const held = await heldBy(target);
       const there = held.filter((row) => row.occurred_on >= since);
       const known = new Map(there.filter((row) => row.source === "pluggy" && row.external_id).map((row) => [row.external_id!, row]));
+
+      // Later installments charged together may have been paid ahead: the earlier ones can be older
+      // than what was just read.
+      const installments = held.filter((row) => row.source === "pluggy" && row.installment_number)
+        .map((row) => ({ description: row.description, occurred_on: row.occurred_on, installment_number: row.installment_number!, installment_count: row.installment_count ?? null }));
+      const late = mapped.filter((row) => (row.installment_number ?? 1) > 1 && !known.has(row.external_id));
+      const together = late.filter((row) => late.some((other) => other !== row && other.description === row.description && other.occurred_on === row.occurred_on));
+      if (together.length) {
+        const { data, error } = await db.from("transactions").select("description, occurred_on, installment_number, installment_count")
+          .eq("user_id", userId).eq(target.column, target.id).eq("source", "pluggy").lt("occurred_on", since)
+          .in("description", [...new Set(together.map((row) => row.description))]);
+        fail(error);
+        installments.push(...data ?? []);
+      }
+      const rows = spreadInstallments(mapped, installments);
 
       const corrections = new Map<string, string[]>();
       // Invoice payments that had come in as an expense count twice: their old values are kept.
@@ -357,15 +411,30 @@ export async function syncItem(
       done.add(account.id);
     } catch (failure) {
       // Out of requests: this account and the ones after it wait for the next call.
-      if (budget?.refused) continue;
+      if (budget?.refused) {
+        if (room >= wholeRun && inserted === before) {
+          oversized.push(account.marketingName || account.name);
+          done.add(account.id);
+        }
+        continue;
+      }
       throw failure instanceof SyncError ? failure : new SyncError(`importar os lançamentos de ${account.marketingName || account.name}`, failure);
     }
   }
   budget?.hold(0);
+  // A card fed by two accounts needs both of them read before anything is called gone.
+  for (const [cardId, sent] of sentByCard) {
+    const feeding = accounts.filter((account) => links.get(account.id)!.card_id === cardId);
+    if (feeding.every((account) => done.has(account.id))) arrived.push(...droppedInstallments(holdings.get(cardId) ?? [], sent));
+  }
 
   // The transactions are in. A failure to save balances or the connection's status, or to read its
   // investments, is reported next to the result, but does not undo or fail the import.
   const warnings: string[] = [];
+  if (oversized.length) {
+    report?.("sync", { name: "conta_grande" });
+    warnings.push(`Há lançamentos demais em ${oversized.join(", ")} para importar o histórico de uma vez: só parte entrou. Os novos continuam vindo; o que faltar pode ser importado pelo extrato (OFX ou CSV).`);
+  }
   const settled = await db.rpc("settle_sync", {
     p_user: userId,
     p_balances: accounts.map((account) => ({
@@ -378,6 +447,7 @@ export async function syncItem(
     })),
     p_cycles: cycles,
     p_arrived: arrived,
+    p_fees: fees,
   });
   if (settled.error) {
     console.error("sync settle", itemId, settled.error.message);
@@ -408,8 +478,8 @@ export async function syncItem(
     report?.("status", updated.error);
     warnings.push(`Lançamentos importados, mas falhou ao gravar o status da conexão: ${errorDetail(updated.error)}`);
   }
-  // Listing, saving and marking take up to 7 requests; each movement read is one more.
-  const reads = budget ? Math.min(options.maxMovementReads ?? 6, budget.left - 7) : options.maxMovementReads;
+  // Listing, saving and marking take up to 10 requests; each movement read is one more.
+  const reads = budget ? Math.min(options.maxMovementReads ?? 6, budget.left - 10) : options.maxMovementReads;
   const investments = reads !== undefined && reads < 0
     ? { status: "later" as const, imported: 0 }
     : await syncInvestments(db, pluggy, userId, item, { maxMovementReads: reads });
@@ -454,35 +524,74 @@ export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: 
 }
 
 type Installment = Fingerprinted & { external_id: string; status: string; installment_number: number | null; installment_count: number | null };
+type Slotted = { description: string; amount_cents: number; installment_number?: number | null; installment_count?: number | null };
 /** Cents an installment may differ between what the bank announced and what it charged (rounding). */
 const installmentRounding = 5;
+const samePurchase = (a: Slotted, b: Slotted) => a.description === b.description && a.installment_count === b.installment_count
+  && Math.abs(Number(a.amount_cents) - Number(b.amount_cents)) <= installmentRounding;
+const sameSlot = (a: Slotted, b: Slotted) => a.installment_number === b.installment_number && samePurchase(a, b);
 
 /**
- * Planned installments that were charged: the same id now confirmed, or a new id for the same
- * number of the same purchase. They update the planned row instead of counting twice. Fills
- * `arrived` and returns what is still new.
+ * The installments the bank announced (planned rows) against what it sends now, so none counts
+ * twice. A planned one now charged, under the same id or a new one, is updated instead of added;
+ * an announcement of a number already there (the bank still sends it after charging, say) is left
+ * out; and a planned row left over beside its charge leaves. Fills `arrived` with the planned rows
+ * to update or remove and returns what is still new.
  */
 export function arrivedInstallments<T extends Installment>(rows: T[], fresh: T[], held: Held[], arrived: Record<string, unknown>[]) {
-  const planned = held.filter((row) => row.source === "pluggy" && row.status === "planned" && row.id);
-  if (!planned.length) return fresh;
+  const bank: (Held | T)[] = held.filter((row) => row.source === "pluggy" && row.installment_number);
+  const incoming = fresh.filter((row) => row.installment_number);
+  // How many equal purchases there are: the most charged, or announced, under one same number.
+  const all = [...bank, ...incoming].map((row) => ({ ...row }));
+  const copies = (row: Slotted) => Math.max(1, ...all.filter((other) => samePurchase(other, row)).map((other) =>
+    all.filter((one) => sameSlot(one, other) && (one.status === "planned") === (other.status === "planned")).length));
   const sent = new Map(rows.map((row) => [row.external_id, row]));
+  const planned = () => bank.filter((row): row is Held => row.status === "planned" && "id" in row && Boolean(row.id));
   const settle = (old: Held, row: T) => {
     arrived.push({ id: old.id, external_id: row.external_id, status: row.status, occurred_on: row.occurred_on, amount_cents: row.amount_cents });
     Object.assign(old, { external_id: row.external_id, status: row.status });
   };
-  for (const old of planned) {
+  for (const old of planned()) {
     const row = sent.get(old.external_id!);
     if (row && row.status === "confirmed") settle(old, row);
   }
-  return fresh.filter((row) => {
-    if (!row.installment_number) return true;
-    const old = planned.find((candidate) => candidate.status === "planned" && !sent.has(candidate.external_id!)
-      && candidate.installment_number === row.installment_number && candidate.installment_count === row.installment_count
-      && candidate.description === row.description && Math.abs(Number(candidate.amount_cents) - row.amount_cents) <= installmentRounding);
-    if (!old) return true;
-    settle(old, row);
-    return false;
-  });
+  const added = new Set<T>();
+  // Charges first: an announcement of the same number then finds its place taken.
+  for (const row of [...incoming].sort((a, b) => Number(a.status === "planned") - Number(b.status === "planned"))) {
+    const waiting = planned().filter((old) => sameSlot(old, row));
+    const quiet = waiting.find((old) => !sent.has(old.external_id!));
+    if (quiet) {
+      settle(quiet, row);
+      continue;
+    }
+    const full = bank.filter((other) => sameSlot(other, row)).length >= copies(row);
+    if (full && row.status === "planned") continue;
+    if (full && waiting.length) {
+      settle(waiting[0], row);
+      continue;
+    }
+    bank.push(row);
+    added.add(row);
+  }
+  for (const old of planned()) {
+    const slot = bank.filter((other) => sameSlot(other, old));
+    if (slot.some((other) => other.status !== "planned") && slot.length > copies(old)) {
+      arrived.push({ id: old.id, gone: true });
+      bank.splice(bank.indexOf(old), 1);
+      held.splice(held.indexOf(old), 1);
+    }
+  }
+  return fresh.filter((row) => !row.installment_number || added.has(row));
+}
+
+/**
+ * Planned installments the bank stopped sending in a complete read of the card: a purchase
+ * cancelled, paid early or charged with another amount. They leave instead of staying in the
+ * invoice forever (the closing call keeps the ones the user wrote on).
+ */
+export function droppedInstallments(held: Held[], sent: ReadonlySet<string>) {
+  return held.filter((row) => row.source === "pluggy" && row.status === "planned" && row.id && !sent.has(row.external_id!))
+    .map((row) => ({ id: row.id!, gone: true }));
 }
 
 /**

@@ -14,6 +14,7 @@ import type { OpenEditor, Page } from "../types";
 
 export default function Dashboard({
   data,
+  placeholder,
   monthControl,
   invoiceReminders,
   openEditor,
@@ -27,6 +28,8 @@ export default function Dashboard({
   review,
 }: {
   data: DashboardData;
+  /** Set while `data` is not the month chosen: shown in place of its numbers. */
+  placeholder?: ReactNode;
   monthControl: ReactNode;
   invoiceReminders: ReactNode;
   openEditor: OpenEditor;
@@ -68,32 +71,36 @@ export default function Dashboard({
   // Old data and no internet already have their own band on top: the line is only for a partial update.
   const partial = online && !oldBank(data.banks) ? partialBanks(data.banks) : [];
 
+  const heading = (
+    <header className="home-heading">
+      <div>
+        <p>{greeting}</p>
+        <h1 tabIndex={-1}>{name || "Visão geral"}</h1>
+      </div>
+      <div className="home-heading-actions">
+        <div className="home-period">{monthControl}</div>
+        <button
+          className="profile-action home-avatar"
+          onClick={() => navigate("profile")}
+          aria-label="Abrir perfil"
+        >
+          <Avatar profile={data.profile} />
+        </button>
+      </div>
+    </header>
+  );
+  // The empty first slot is the place of the old-data notice: the month selector stays where it is
+  // in the tree while a month loads, so the keyboard focus stays on it.
+  if (placeholder) return <>{null}{heading}{placeholder}</>;
+
   // Nothing came yet: say how the numbers arrive instead of showing zeros.
   const nothingYet = !data.failedParts?.length && !data.accounts.length && !data.cards.length
     && !data.recent.length && !data.upcoming.length && !data.investments.length;
 
-  const heading = (
-      <header className="home-heading">
-        <div>
-          <p>{greeting}</p>
-          <h1 tabIndex={-1}>{name || "Visão geral"}</h1>
-        </div>
-        <div className="home-heading-actions">
-          <div className="home-period">{monthControl}</div>
-          <button
-            className="profile-action home-avatar"
-            onClick={() => navigate("profile")}
-            aria-label="Abrir perfil"
-          >
-            <Avatar profile={data.profile} />
-          </button>
-        </div>
-      </header>
-  );
-
   if (nothingYet) {
     return (
       <>
+        {null}
         {heading}
         <section className="panel evo-empty">
           <Icon name="bank" size={28} />

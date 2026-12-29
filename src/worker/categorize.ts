@@ -50,7 +50,7 @@ type Pending = { description: string; amount_cents: number };
 
 /** A batch reserved longer ago than this was never finished: it can be asked again. */
 const askedMinutes = 10;
-const free = () => `ai_asked_at.is.null,ai_asked_at.lt.${new Date(Date.now() - askedMinutes * 60_000).toISOString()}`;
+const askedBefore = () => new Date(Date.now() - askedMinutes * 60_000).toISOString();
 
 export function aiRequest(items: readonly Pending[], categories: readonly string[], examples: readonly [string, string][]) {
   const lines = items.map((item, i) => `${i}. ${item.description} (R$ ${(Math.abs(item.amount_cents) / 100).toFixed(2)})`);
@@ -129,16 +129,21 @@ export async function categorizePending(db: SupabaseClient, ai: Ai, userId: stri
   const pending = await db.from("transactions")
     .select("id")
     .eq("user_id", userId).eq("category", unsure).is("category_source", null)
-    .in("kind", ["expense", "uncategorized"]).neq("source", "settlement").or(free())
+    .in("kind", ["expense", "uncategorized"]).neq("source", "settlement").or(`ai_asked_at.is.null,ai_asked_at.lt.${askedBefore()}`)
     .order("occurred_on", { ascending: false }).limit(batchSize);
   fail(pending.error);
   if (!pending.data?.length) return 0;
-  // The same condition again: of two runs that listed a row, only one gets it back here.
-  const reserved = await db.from("transactions").update({ ai_asked_at: new Date().toISOString() })
-    .eq("user_id", userId).in("id", pending.data.map(({ id }) => id as string)).is("category_source", null).or(free())
-    .select("id, description, amount_cents, kind");
-  fail(reserved.error);
-  const rows = (reserved.data ?? []) as (Pending & { id: string; kind: string })[];
+  // The same condition again: of two runs that listed a row, only one gets it back here. Two writes,
+  // one per condition: PostgREST before 14.18 refuses or= on a write that returns rows when it names a
+  // column that isn't returned.
+  const reservation = () => db.from("transactions").update({ ai_asked_at: new Date().toISOString() })
+    .eq("user_id", userId).in("id", pending.data.map(({ id }) => id as string)).is("category_source", null);
+  const returned = "id, description, amount_cents, kind";
+  const fresh = await reservation().is("ai_asked_at", null).select(returned);
+  fail(fresh.error);
+  const abandoned = await reservation().lt("ai_asked_at", askedBefore()).select(returned);
+  fail(abandoned.error);
+  const rows = [...(fresh.data ?? []), ...(abandoned.data ?? [])] as (Pending & { id: string; kind: string })[];
   if (!rows.length) return 0;
 
   const [used, rules] = await Promise.all([
@@ -170,8 +175,8 @@ export async function categorizePending(db: SupabaseClient, ai: Ai, userId: stri
   return categorized;
 }
 
-/** Subrequests a user needs before the updates: pending rows, their reservation, categories in use, rules and one update. */
-const perUserMinimum = 5;
+/** Subrequests a user needs before the updates: pending rows, their reservation (2), categories in use, rules and one update. */
+const perUserMinimum = 6;
 
 /**
  * Cron: users with uncategorised expenses, one batch each, while `budget` has room. The order is

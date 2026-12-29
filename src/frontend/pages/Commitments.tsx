@@ -68,6 +68,7 @@ function commitmentData(data: Dashboard) {
 /** Month view: one collapsed section per kind, showing only what falls in the month. */
 export default function Commitments({
   data,
+  placeholder,
   monthControl,
   setModal,
   openView,
@@ -76,6 +77,8 @@ export default function Commitments({
   openBill,
 }: {
   data: Dashboard;
+  /** Set while `data` is not the month chosen: shown in place of its numbers. */
+  placeholder?: ReactNode;
   monthControl: ReactNode;
   setModal: OpenEditor;
   openView: (view: CommitmentView) => void;
@@ -94,6 +97,20 @@ export default function Commitments({
   const question = questions(data, matchActions.hidden)[0];
   const breakdown = { ...monthBreakdown(data), ...(invoicesFailed && { invoices: 0 }) };
   const breakdownTotal = parts.reduce((sum, { id }) => sum + breakdown[id], 0);
+  // The selector keeps its place in the tree, here and below, so the keyboard focus stays on it.
+  if (placeholder) return (
+    <>
+      {null}
+      <PageHeading title="Contas a pagar" />
+      <div className="screen-stack commitments">
+        <section className="panel commitments-summary" aria-label="Resumo do mês">
+          <div><h2>A pagar no mês</h2></div>
+          {monthControl}
+        </section>
+        {placeholder}
+      </div>
+    </>
+  );
   const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden }, openBill);
   // Open when there is something to look at: paid by itself, to confirm or undone.
   const hasMatches = data.matches?.some((match) => match.month === data.month && match.recurrenceId);
@@ -258,6 +275,7 @@ export default function Commitments({
 export function CommitmentDetail({
   view,
   data,
+  placeholder,
   monthControl,
   setModal,
   matchActions,
@@ -265,6 +283,8 @@ export function CommitmentDetail({
 }: {
   view: CommitmentView;
   data: Dashboard;
+  /** Set while `data` is not the month chosen: shown in place of its numbers. */
+  placeholder?: ReactNode;
   monthControl: ReactNode;
   setModal: OpenEditor;
   matchActions: MatchActions;
@@ -274,6 +294,15 @@ export function CommitmentDetail({
   const { groups, plans, oneOff, otherCardEntries } = commitmentData(data);
   const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden }, openBill);
   const { title, addLabel, mode } = views[view];
+  if (placeholder) return (
+    <>
+      <PageHeading title={title} />
+      <div className="screen-stack commitments">
+        <div className="commitment-detail-month">{monthControl}</div>
+        {placeholder}
+      </div>
+    </>
+  );
 
   let detail: string | undefined;
   let body: ReactNode;

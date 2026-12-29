@@ -237,7 +237,8 @@ export async function syncItem(
         : [];
       // The first time a card's invoices are read, a year of purchases is read to place the old ones too.
       const yearAgo = daysAgo(historyDays);
-      const fetched = await pluggy.transactions(account.id, { dateFrom: bills.length && !billsRead && yearAgo < dateFrom ? yearAgo : dateFrom });
+      const wider = bills.length > 0 && !billsRead && yearAgo < dateFrom;
+      const fetched = await pluggy.transactions(account.id, { dateFrom: wider ? yearAgo : dateFrom });
       if (link.card_id) {
         cycles.push({
           p_user: userId,
@@ -247,7 +248,8 @@ export async function syncItem(
           p_bills: billList(bills, fetched),
         });
       }
-      const transactions = fetched.filter((tx) => tx.date.slice(0, 10) >= dateFrom);
+      // The wider read only links invoices: the window that gets imported stays the same.
+      const transactions = wider ? fetched.filter((tx) => tx.date.slice(0, 10) >= dateFrom) : fetched;
       if (!transactions.length) continue;
 
       const purchasesNegative = account.type === "CREDIT" && purchasesAreNegative(transactions);

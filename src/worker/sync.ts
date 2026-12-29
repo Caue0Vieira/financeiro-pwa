@@ -246,20 +246,25 @@ export async function syncItem(
       }
 
       let fresh = rows.filter((row) => !known.has(row.external_id));
-      // A reconnected bank sends the same entries under new ids, on every read. What the bank brought
-      // before under an id it no longer sends counts as already there; typed and imported entries only
-      // on the first read, as before.
       if (fresh.length) {
-        const sent = new Set<string>();
-        for (const other of accounts) {
-          const { card_id, account_id } = links.get(other.id)!;
-          if ((card_id ?? account_id) !== target.id) continue;
-          for (const tx of await read(other.id)) sent.add(tx.id);
+        const own = new Set(rows.map((row) => row.external_id));
+        if (fullHistory) {
+          fresh = skipAlreadyThere(fresh, await heldBy(db, userId, target, since, own));
+        } else {
+          // A reconnected bank sends the same entries under new ids, on every read: what the bank brought
+          // before under an id it no longer sends counts as already there. Typed and imported entries only
+          // count on the first read.
+          const gone = () => imported.filter((row) => !own.has(row.external_id));
+          if (skipAlreadyThere(fresh, gone()).length < fresh.length) {
+            // Another Pluggy account may feed the same account: its entries are still being sent.
+            for (const other of accounts) {
+              const { card_id, account_id } = links.get(other.id)!;
+              if (other.id === account.id || (card_id ?? account_id) !== target.id) continue;
+              for (const tx of await read(other.id)) own.add(tx.id);
+            }
+            fresh = skipAlreadyThere(fresh, gone());
+          }
         }
-        const there = fullHistory
-          ? await heldBy(db, userId, target, since, sent)
-          : imported.filter((row) => !sent.has(row.external_id));
-        fresh = skipAlreadyThere(fresh, there);
       }
       const toInsert = fresh
         .map((row) => ({

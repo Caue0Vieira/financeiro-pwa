@@ -5,7 +5,7 @@ import { BankIcon } from "../components/BankIcon";
 import { OldDataNotice, PartError } from "../components/BankNumbers";
 import { Icon, PageHeading } from "../components/common";
 import { money, monthName } from "../format";
-import { bankMoment, failed, missingText } from "../numbers";
+import { bankMoment, failed, failedSyncText, missingText } from "../numbers";
 import type { FinanceCommands, OpenEditor, Page } from "../types";
 import { useOnline } from "../useOnline";
 
@@ -195,6 +195,9 @@ export default function Cards({
                 <strong className={`bank-balance${account.balance < 0 ? " negative" : ""}`}>{money(account.balance)}</strong>
               )}
             </header>
+            {!partial && connection?.failed && (
+              <p className="evo-source"><Icon name="alert" size={14} /> {failedSyncText}</p>
+            )}
             {partial && (
               <PartError title={missingText(partial.stale)} onRetry={() => retry(partial)} onFail={(message) => showNotice(message, "error")}>
                 A última atualização do banco veio pela metade. Nessa parte, o que aparece é o último que chegou.

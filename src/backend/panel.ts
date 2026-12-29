@@ -19,7 +19,13 @@ export interface PanelBank {
   bankUpdatedAt: string | null;
   /** Products the last bank update did not bring. */
   stale: BankProduct[];
+  /** A sync failed after the last one that went through. */
+  failed?: boolean;
 }
+
+/** A failure still matters while it is newer than the last sync that went through. */
+export const failedSince = (at: string | null | undefined, lastSynced: string | null | undefined) =>
+  Boolean(at) && (!lastSynced || Date.parse(at!) > Date.parse(lastSynced));
 
 export interface PanelDashboard extends Dashboard {
   matches?: PanelMatch[];
@@ -58,13 +64,16 @@ type MatchRow = {
   confirmed_at: string | null; created_at: string;
   transactions: { occurred_on: string; description: string; amount_cents: number | string; account_id: string | null } | null;
 };
-type ItemRow = { item_id: string; connector_name: string; bank_updated_at: string | null; stale_products: string[] | null };
+type ItemRow = { item_id: string; connector_name: string; bank_updated_at: string | null; stale_products: string[] | null; last_synced_at?: string | null };
+/** Newest first (table sync_errors). */
+export type ErrorRow = { item_id: string; stage: string; code: string; created_at: string };
 export type LinkRow = { item_id?: string | null; account_id: string | null; card_id: string | null };
 type Read<T> = { data: T[] | null; error: DbError };
 
 export const matchColumns = 'id, kind, status, transaction_id, card_id, recurring_rule_id, month, reason, confirmed_at, created_at, '
   + 'transactions(occurred_on, description, amount_cents, account_id)';
-export const itemColumns = 'item_id, connector_name, bank_updated_at, stale_products';
+export const itemColumns = 'item_id, connector_name, bank_updated_at, stale_products, last_synced_at';
+export const errorColumns = 'item_id, stage, code, created_at';
 
 export function matchFromRow(row: MatchRow): PanelMatch | null {
   if (!row.transactions) return null;
@@ -82,11 +91,13 @@ export function matchFromRow(row: MatchRow): PanelMatch | null {
 }
 
 /** Turns the three reads into what the screens use, and names the parts that could not be read. */
-export function panelExtras({ matches, items, links, cards }: {
+export function panelExtras({ matches, items, links, cards, errors }: {
   matches: Read<unknown>;
   items: Read<unknown>;
   links: Read<LinkRow>;
   cards: { id: string; account_id?: string | null }[];
+  /** Without it (or before the migration) no bank is marked as failed. */
+  errors?: Read<ErrorRow>;
 }): { matches: PanelMatch[]; banks: PanelBank[]; failed: DashboardPart[] } {
   const failed: DashboardPart[] = [];
   if (matches.error && !notMigrated(matches.error)) failed.push('matches');
@@ -100,6 +111,7 @@ export function panelExtras({ matches, items, links, cards }: {
       .filter((id): id is string => Boolean(id)))],
     bankUpdatedAt: item.bank_updated_at,
     stale: (item.stale_products ?? []) as BankProduct[],
+    ...(failedSince(errors?.data?.find((row) => row.item_id === item.item_id)?.created_at, item.last_synced_at) && { failed: true }),
   }));
   return {
     matches: matches.error ? [] : ((matches.data ?? []) as MatchRow[]).map(matchFromRow).filter((match) => match !== null),

@@ -65,6 +65,79 @@ grant execute on function public.save_card_bills(uuid, uuid, jsonb) to service_r
 -- settle_sync passa a gravar também as faturas e as marcas de encargo (p_fees).
 drop function public.settle_sync(uuid, jsonb, jsonb, jsonb);
 
+-- Vencimento: o dia acompanha as faturas oficiais, sem passar por cima do que o dono digitou.
+-- bank: veio do banco; bills: trocado pelo dia das faturas; user: digitado. null: gravado antes desta versão,
+-- não se sabe por quem, e por isso não é trocado.
+alter table public.cards add column due_day_source text check (due_day_source in ('bank', 'bills', 'user'));
+
+create function public.card_due_day_origin() returns trigger
+language plpgsql security invoker set search_path = '' as $$
+begin
+  if auth.uid() is not null then
+    if tg_op = 'INSERT' or new.due_day is distinct from old.due_day then
+      new.due_day_source := case when new.due_day is not null then 'user' end;
+    end if;
+  elsif tg_op = 'UPDATE' and old.due_day is null and new.due_day is not null then
+    new.due_day_source := 'bank';
+  end if;
+  return new;
+end $$;
+create trigger cards_due_day_origin before insert or update of due_day on public.cards
+  for each row execute function public.card_due_day_origin();
+
+-- A regra de quando trocar está no Worker (billsDueDay); aqui só se aceita 1 dia de diferença num dia que
+-- não foi digitado. O anterior fica em data_fixes. Fechamento que era palpite acompanha (7 dias antes).
+create function public.follow_bills_due_day(p_user uuid, p_card uuid, p_day int) returns void
+language plpgsql security definer set search_path = '' as $$
+declare c public.cards%rowtype;
+begin
+  select * into c from public.cards where id = p_card and user_id = p_user for update;
+  if p_day is null or p_day not between 1 and 31 or c.due_day is null or abs(p_day - c.due_day) <> 1
+    or coalesce(c.due_day_source, 'user') = 'user' then
+    return;
+  end if;
+  insert into public.data_fixes (user_id, fix, row_id, old, new) values (p_user, 'due_day_bills', p_card,
+    jsonb_build_object('due_day', c.due_day, 'closing_day', c.closing_day, 'due_day_source', c.due_day_source),
+    jsonb_build_object('due_day', p_day));
+  update public.cards set due_day = p_day, due_day_source = 'bills',
+    closing_day = case when closing_day_source = 'estimate' then case when p_day > 7 then p_day - 7 else p_day + 23 end
+      else closing_day end
+  where id = p_card;
+end $$;
+revoke all on function public.follow_bills_due_day(uuid, uuid, int) from public, anon, authenticated;
+grant execute on function public.follow_bills_due_day(uuid, uuid, int) to service_role;
+
+-- O mesmo de antes, menos quando o desfazer devolve um fechamento que era palpite: continua palpite.
+create or replace function public.card_closing_day_by_user() returns trigger
+language plpgsql security invoker set search_path = '' as $$
+begin
+  if auth.uid() is not null and pg_trigger_depth() = 1
+    and coalesce(current_setting('nitido.keep_closing_source', true), '') <> 'on' then
+    if tg_op = 'INSERT' or new.closing_day is distinct from old.closing_day then
+      new.closing_day_source := case when new.closing_day is not null then 'user' end;
+    end if;
+  end if;
+  return new;
+end $$;
+
+-- Desfazer pelo app: volta o dia anterior, que passa a valer como digitado e não é mais trocado.
+create function public.undo_card_due_day(p_card uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare before jsonb;
+begin
+  select f.old into before from public.data_fixes f
+  join public.cards c on c.id = f.row_id and c.user_id = f.user_id and c.due_day_source = 'bills'
+  where f.fix = 'due_day_bills' and f.row_id = p_card and f.user_id = auth.uid();
+  if before is null then raise exception 'Não há ajuste de vencimento para desfazer.'; end if;
+  perform set_config('nitido.keep_closing_source', 'on', true);
+  update public.cards set due_day = (before->>'due_day')::int,
+    closing_day = case when closing_day_source = 'estimate' then (before->>'closing_day')::int else closing_day end
+  where id = p_card and user_id = auth.uid();
+  perform set_config('nitido.keep_closing_source', '', true);
+end $$;
+revoke all on function public.undo_card_due_day(uuid) from public, anon;
+grant execute on function public.undo_card_due_day(uuid) to authenticated;
+
 /*
  * p_balances: [{"pluggy_account_id", "card_id"|null, "balance", "limit", "available", "synced"}] (centavos).
  * p_fees: [{"external_id", "kind"}] lançamentos que o banco classifica como juros, IOF, multa ou tarifa.
@@ -117,6 +190,8 @@ begin
 
   for entry in select value from jsonb_array_elements(coalesce(p_cycles, '[]')) loop
     begin
+      -- Antes do ciclo, para os meses das compras já saírem com o vencimento certo.
+      perform public.follow_bills_due_day(p_user, (entry->>'p_card')::uuid, (entry->>'p_due_day')::int);
       perform public.set_card_cycle(p_user, (entry->>'p_card')::uuid, (entry->>'p_bank_closing')::int,
         (entry->>'p_bank_due')::int, coalesce(entry->'p_bills', '[]'));
       perform public.save_card_bills(p_user, (entry->>'p_card')::uuid, entry->'p_bills');

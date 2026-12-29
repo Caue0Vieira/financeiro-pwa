@@ -58,6 +58,9 @@ const missingNames: Record<BankProduct, { what: string; plural: boolean }> = {
   investments: { what: 'os investimentos', plural: true },
 };
 
+/** One line, no codes: the technical detail stays on the server side. */
+export const failedSyncText = "A última sincronização teve uma falha. Parte pode estar atrasada.";
+
 /** "Faltou o cartão", "Faltaram os lançamentos", "Faltaram a conta e o cartão". */
 export function missingText(products: BankProduct[]) {
   const names = products.map((product) => missingNames[product]).filter(Boolean);

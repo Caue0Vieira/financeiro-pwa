@@ -13,7 +13,7 @@ import { investmentFromRow, keptRatesSince, loadHistory, loadLots, loadMarketDat
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { endSession } from "../frontend/signOut";
 import { deviceStore } from "./lastPanel";
-import { itemColumns, matchColumns, notMigrated, panelExtras, type BankNumbers, type LinkRow, type PanelDashboard, type PanelService } from "./panel";
+import { errorColumns, itemColumns, matchColumns, notMigrated, panelExtras, type BankNumbers, type ErrorRow, type LinkRow, type PanelDashboard, type PanelService } from "./panel";
 import { readStoredSession, sessionKeyFor } from "./storedSession";
 import type {
   Account,
@@ -175,6 +175,7 @@ export function createSupabaseService(
    */
   const syncAll = oneAtATime(async (onProgress) => syncBanks(await bankConnections.list(), syncConnection, onProgress));
   let syncOwner: string | undefined;
+  const recentFailures = () => db.from("sync_errors").select(errorColumns).order("created_at", { ascending: false }).limit(100);
   const bankConnections: TrackedBankConnections = {
     app: () => api("app", "GET"),
     saveApp: (clientId, clientSecret) => api<{ own: PluggyApp }>("app", "PUT", { clientId, clientSecret }).then((r) => r.own),
@@ -187,10 +188,16 @@ export function createSupabaseService(
       if (error) ({ data, error } = await db.from("pluggy_items").select(`${columns}, investments_status`).order("created_at"));
       if (error) ({ data, error } = await db.from("pluggy_items").select(columns).order("created_at"));
       fail(error);
-      return ((data ?? []) as any[]).map((x) => ({
-        itemId: x.item_id, bank: x.connector_name, status: x.status, lastSyncedAt: x.last_synced_at, ownApp: Boolean(x.own_app),
-        investments: x.investments_status ?? null, bankUpdatedAt: x.bank_updated_at ?? null,
-      }));
+      // Only a warning line: a missing table or a failed read never hides the connections.
+      const failures = ((await recentFailures()).data ?? []) as ErrorRow[];
+      return ((data ?? []) as any[]).map((x) => {
+        const problem = failures.find((row) => row.item_id === x.item_id);
+        return {
+          itemId: x.item_id, bank: x.connector_name, status: x.status, lastSyncedAt: x.last_synced_at, ownApp: Boolean(x.own_app),
+          investments: x.investments_status ?? null, bankUpdatedAt: x.bank_updated_at ?? null,
+          lastProblem: problem ? { at: problem.created_at, stage: problem.stage, code: problem.code } : null,
+        };
+      });
     },
     // Linking imports too: while it goes, "Sincronizar" waits for it.
     // Marked as a link: who joins it through "Sincronizar" is told a bank was linked, not that all synced.
@@ -925,7 +932,7 @@ export function createSupabaseService(
       const lotsAhead = loadLots(db);
       const keptSince = keptRatesSince();
       const ratesAhead = keptSince ? loadMarketData(db, keptSince) : undefined;
-      const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances, worth, bankMatches, bankItems] = await Promise.all([
+      const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances, worth, bankMatches, bankItems, bankFailures] = await Promise.all([
         db.rpc("monthly_dashboard", { p_month: first(month) }),
         db.rpc("nitido_planning", { p_month: first(month) }),
         db.from("card_invoice_dates").select("card_id, closing_on, due_on").eq("month", first(month)),
@@ -939,6 +946,7 @@ export function createSupabaseService(
         db.from("bank_matches").select(matchColumns).or(`status.eq.suggested,month.eq.${first(month)}`)
           .order("created_at", { ascending: false }).limit(200),
         db.from("pluggy_items").select(itemColumns),
+        recentFailures(),
       ]);
       fail(error);
       fail(planning.error);
@@ -1104,6 +1112,7 @@ export function createSupabaseService(
       const extras = panelExtras({
         matches: bankMatches, items: bankItems,
         links: { data: (bankBalances.data ?? []) as LinkRow[], error: bankBalances.error }, cards: cards as any[],
+        errors: { data: (bankFailures.data ?? []) as ErrorRow[], error: bankFailures.error },
       });
       return {
         matches: extras.matches,
@@ -1150,6 +1159,7 @@ export function createSupabaseService(
           id: x.id,
           name: x.name,
           dueDay: x.due_day,
+          ...(x.due_day_source && { dueDaySource: x.due_day_source }),
           closingDay: x.closing_day ?? null,
           design: x.design ?? undefined,
           accountId: x.account_id ?? undefined,

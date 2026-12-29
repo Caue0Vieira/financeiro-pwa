@@ -87,13 +87,18 @@ async function orphanCards(db: SupabaseClient, userId: string, bankId: string) {
     .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
 }
 
-/** Links each Pluggy account to an app account (BANK) or card (CREDIT), creating them once. */
+/**
+ * Links each Pluggy account to an app account (BANK) or card (CREDIT), creating them once. `shared`
+ * holds the accounts and cards that another connection still linked also feeds.
+ */
 async function linkAccounts(db: SupabaseClient, userId: string, item: PluggyItem, accounts: PluggyAccount[]) {
-  const { data, error } = await db.from("pluggy_accounts").select("pluggy_account_id, account_id, card_id, synced_at").eq("item_id", item.id);
+  const { data, error } = await db.from("pluggy_accounts").select("pluggy_account_id, account_id, card_id, synced_at, item_id").eq("user_id", userId);
   fail(error);
-  const links = new Map((data as Link[]).map((link) => [link.pluggy_account_id, link]));
+  const stored = data as (Link & { item_id: string })[];
+  const links = new Map<string, Link>(stored.filter((link) => link.item_id === item.id).map((link) => [link.pluggy_account_id, link]));
+  const shared = new Set(stored.filter((link) => link.item_id !== item.id).map((link) => link.card_id ?? link.account_id));
   const missing = accounts.filter((account) => !links.has(account.id));
-  if (!missing.length) return links;
+  if (!missing.length) return { links, shared };
   // Asked once for all of them: every account of an item belongs to the same bank.
   const bankId = await bankAccount(db, userId, bankNameFor(item.connector.name, accounts));
   const orphans = missing.some((account) => account.type === "CREDIT") ? await orphanCards(db, userId, bankId) : [];
@@ -139,7 +144,7 @@ async function linkAccounts(db: SupabaseClient, userId: string, item: PluggyItem
     }
     links.set(account.id, link);
   }
-  return links;
+  return { links, shared };
 }
 
 /** Categories the app chose by itself; rows with any other category were set by the user. */
@@ -207,7 +212,7 @@ const wholeRun = 32;
 type Held = {
   id?: string; external_id: string | null; kind: string; category: string; source: string;
   occurred_on: string; amount_cents: number; description: string;
-  status?: string; installment_number?: number | null; installment_count?: number | null;
+  status?: string; installment_number?: number | null; installment_count?: number | null; created_at?: string;
 };
 
 /** What an account or card already holds since `since`, from any source. */
@@ -215,7 +220,7 @@ async function heldRows(db: SupabaseClient, userId: string, target: Target, sinc
   const held: Held[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await db.from("transactions")
-      .select("id, external_id, kind, category, source, occurred_on, amount_cents, description, status, installment_number, installment_count")
+      .select("id, external_id, kind, category, source, occurred_on, amount_cents, description, status, installment_number, installment_count, created_at")
       .eq("user_id", userId).eq(target.column, target.id).gte("occurred_on", since).order("id").range(from, from + 999);
     fail(error);
     held.push(...(data ?? []) as Held[]);
@@ -253,7 +258,7 @@ export async function syncItem(
   ]));
   const [stored, rules] = await step("ler os dados da conexão no banco", async () => {
     const [row, learnedRules] = await Promise.all([
-      db.from("pluggy_items").select("last_synced_at, history_synced_at").eq("item_id", itemId).eq("user_id", userId).single(),
+      db.from("pluggy_items").select("last_synced_at, history_synced_at, created_at").eq("item_id", itemId).eq("user_id", userId).single(),
       loadRules(db, userId),
     ]);
     fail(row.error);
@@ -263,7 +268,10 @@ export async function syncItem(
   const categorize = (description: string) => learned(description) ?? inferCategory(description);
   const lastSync = stored.data?.last_synced_at as string | null;
   const historyDone = Boolean(stored.data?.history_synced_at);
-  const links = await step("vincular as contas e os cartões", () => linkAccounts(db, userId, item, accounts));
+  const { links, shared } = await step("vincular as contas e os cartões", () => linkAccounts(db, userId, item, accounts));
+  const registered = stored.data?.created_at as string | undefined;
+  /** Stored before this connection was registered: none of its accounts can have brought it. */
+  const olderThanIt = (row: Held) => Boolean(registered && row.created_at && row.created_at < registered);
   const today = saoPauloDate(new Date().toISOString());
 
   const readAt = (account: PluggyAccount) => links.get(account.id)!.synced_at ?? (historyDone ? lastSync : null);
@@ -449,16 +457,19 @@ export async function syncItem(
       fresh = arrivedInstallments(rows, fresh, there, arrived, older);
       // A reconnected bank sends the same entries under new ids, on every read. What the bank brought
       // before under an id it no longer sends counts as already there; typed and imported entries only
-      // on the first read of the account.
+      // on the first read of the account. When another linked connection also feeds this account, its
+      // entries are not sent here either: then only what was there before this connection counts.
       if (fresh.length) {
         const first = !readAt(account);
         const own = new Set(fetched.map((tx) => tx.id));
-        let before = there.filter((row) => (first || row.source === "pluggy") && !(row.external_id && own.has(row.external_id)));
-        // The other accounts that feed this one are asked only when something here looks like a new entry:
-        // it may be theirs, still being sent. It costs requests, also when they wait for the next run.
+        let before = there.filter((row) => (first || (row.source === "pluggy" && (!shared.has(target.id) || olderThanIt(row))))
+          && !(row.external_id && own.has(row.external_id)));
+        // The other accounts of this connection that feed this one are asked only when something stored
+        // since it was registered looks like a new entry: it may be theirs, still being sent. It costs
+        // requests, also when they wait for the next run.
         const looking = new Set(fresh.map(fingerprint));
         const others = feeding(target.id).filter((other) => other.id !== account.id);
-        if (others.length && before.some((row) => row.external_id && looking.has(fingerprint(row)))) {
+        if (others.length && before.some((row) => row.external_id && !olderThanIt(row) && looking.has(fingerprint(row)))) {
           const sent = new Set<string>();
           for (const other of others) {
             // From the earlier of the two windows, so the read also serves that account's own turn.

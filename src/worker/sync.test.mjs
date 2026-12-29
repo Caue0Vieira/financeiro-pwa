@@ -512,6 +512,33 @@ test('a typed entry only holds back a bank entry on the first read', async () =>
   assert.equal((await read(db, 'item-1', { 'pa-bank': [on(1, 't1', 'CAFE', -5)] })).inserted, 1);
 });
 
+test('another connection still linked to the same account does not hide new purchases', async () => {
+  const db = memoryDb();
+  const connect = (itemId, createdAt) => db.tables().pluggy_items.push(
+    { item_id: itemId, user_id: user, last_synced_at: null, history_synced_at: null, created_at: createdAt });
+  const only = (itemId, id, transactions) => ({ ...pluggyItem(itemId, { [id]: transactions }),
+    accounts: async () => [{ id, type: 'BANK', name: id, balance: 100 }] });
+  connect('item-a', '0');
+  connect('item-b', '0');
+  await syncItem(db, only('item-a', 'pa-a', []), user, 'item-a');
+  await syncItem(db, only('item-b', 'pa-b', []), user, 'item-b');
+  assert.equal((await syncItem(db, only('item-a', 'pa-a', [on(1, 'a1', 'TARIFA', -5)]), user, 'item-a')).inserted, 1);
+  assert.equal((await syncItem(db, only('item-b', 'pa-b', [on(1, 'b1', 'TARIFA', -5)]), user, 'item-b')).inserted, 1);
+  assert.equal(db.tables().transactions.length, 2);
+});
+
+test('a reconnection that left the old connection linked still holds back the old history', async () => {
+  const db = memoryDb();
+  link(db, 'item-old');
+  await read(db, 'item-old', oldHistory());
+  link(db, 'item-new');
+  db.tables().pluggy_items.find((row) => row.item_id === 'item-new').created_at = '999999';
+  const bankOnly = (itemId, transactions) => ({ ...pluggyItem(itemId, transactions),
+    accounts: async () => [{ id: 'pa-bank-2', type: 'BANK', name: 'Conta', balance: 100 }] });
+  const again = bankOnly('item-new', { 'pa-bank-2': newHistory()['pa-bank'] });
+  for (let reading = 1; reading <= 3; reading++) assert.equal((await syncItem(db, again, user, 'item-new')).inserted, 0, `read ${reading}`);
+});
+
 test('the protection costs no request: one read per account and no query beyond a read with nothing new', async () => {
   const calls = async (history, next) => {
     const db = await reconnected(history);
@@ -614,4 +641,38 @@ test('the sibling account is only asked first when a new entry looks like one al
   const calm = await partialRead(db, 'item-1', news, 99);
   assert.equal(calm.inserted, 1);
   assert.deepEqual(calm.asked.map((call) => call.accountId).sort(), ['pa-bank', 'pa-savings']);
+});
+
+test('after a reconnection, what is really new still comes in: next day, a third equal one, a second refund', async () => {
+  const history = (prefix) => ({ 'pa-bank': [on(1, `${prefix}1`, 'CAFE', -5), on(1, `${prefix}2`, 'CAFE', -5)],
+    'pa-card': [on(2, `${prefix}3`, 'ESTORNO LOJA', -30)] });
+  const db = await reconnected(history('o'));
+  assert.equal((await read(db, 'item-new', history('n'))).inserted, 0);
+  const more = history('n');
+  more['pa-bank'].push(on(0, 'x1', 'CAFE', -5), on(1, 'x2', 'CAFE', -5));
+  more['pa-card'].push(on(2, 'x3', 'ESTORNO LOJA', -30));
+  assert.equal((await read(db, 'item-new', more)).inserted, 3);
+  assert.equal((await read(db, 'item-new', more)).inserted, 0);
+});
+
+test('two syncs at once after a reconnection bring the new entries once', async () => {
+  for (let round = 0; round < 10; round++) {
+    const db = await reconnected(oldHistory());
+    const next = newHistory();
+    next['pa-bank'].push(on(0, 'z1', 'NOVA', -9), on(1, 'z2', 'CAFE', -5));
+    const before = db.tables().transactions.length;
+    const [a, b] = await Promise.all([read(db, 'item-new', next), read(db, 'item-new', next)]);
+    assert.deepEqual([a.inserted + b.inserted, db.tables().transactions.length], [2, before + 2]);
+  }
+});
+
+test('what was stored before the connection was registered never asks the sibling account first', async () => {
+  const db = await reconnectedTwoAccounts();
+  db.tables().pluggy_items.find((row) => row.item_id === 'item-new').created_at = '999999';
+  const before = rowsOf(db);
+  // Uma chamada de sobra além da mínima: se a irmã fosse pedida na vez desta conta, ela apareceria aqui.
+  const first = await partialRead(db, 'item-new', twoAccounts('n'));
+  assert.deepEqual(first.asked.map((call) => call.accountId), ['pa-bank']);
+  assert.deepEqual([first.partial, first.inserted], [true, 0]);
+  assert.deepEqual(rowsOf(db), before);
 });

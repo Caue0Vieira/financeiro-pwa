@@ -67,6 +67,7 @@ function commitmentData(data: Dashboard) {
 /** Month view: one collapsed section per kind, showing only what falls in the month. */
 export default function Commitments({
   data,
+  placeholder,
   monthControl,
   setModal,
   openView,
@@ -74,6 +75,8 @@ export default function Commitments({
   refresh,
 }: {
   data: Dashboard;
+  /** Set while `data` is not the month chosen: shown in place of its numbers. */
+  placeholder?: ReactNode;
   monthControl: ReactNode;
   setModal: OpenEditor;
   openView: (view: CommitmentView) => void;
@@ -91,6 +94,7 @@ export default function Commitments({
   const question = questions(data, matchActions.hidden)[0];
   const breakdown = { ...monthBreakdown(data), ...(invoicesFailed && { invoices: 0 }) };
   const breakdownTotal = parts.reduce((sum, { id }) => sum + breakdown[id], 0);
+  if (placeholder) return <PendingMonth title="Contas a pagar" monthControl={monthControl} placeholder={placeholder} />;
   const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden });
   // Open when there is something to look at: paid by itself, to confirm or undone.
   const hasMatches = data.matches?.some((match) => match.month === data.month && match.recurrenceId);
@@ -255,12 +259,15 @@ export default function Commitments({
 export function CommitmentDetail({
   view,
   data,
+  placeholder,
   monthControl,
   setModal,
   matchActions,
 }: {
   view: CommitmentView;
   data: Dashboard;
+  /** Set while `data` is not the month chosen: shown in place of its numbers. */
+  placeholder?: ReactNode;
   monthControl: ReactNode;
   setModal: OpenEditor;
   matchActions: MatchActions;
@@ -269,6 +276,7 @@ export function CommitmentDetail({
   const { groups, plans, oneOff, otherCardEntries } = commitmentData(data);
   const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden });
   const { title, addLabel, mode } = views[view];
+  if (placeholder) return <PendingMonth title={title} monthControl={monthControl} placeholder={placeholder} />;
 
   let detail: string | undefined;
   let body: ReactNode;
@@ -337,6 +345,19 @@ export function CommitmentDetail({
         <section className="panel screen-list commitment-section">{body}</section>
       </div>
       <MatchSheets data={data} sheet={sheet} bills={paidBills(data)} actions={matchActions} open={setSheet} />
+    </>
+  );
+}
+
+/** The screen while the month chosen is not here: its title, the selector and why. */
+function PendingMonth({ title, monthControl, placeholder }: { title: string; monthControl: ReactNode; placeholder: ReactNode }) {
+  return (
+    <>
+      <PageHeading title={title} />
+      <div className="screen-stack commitments">
+        <div className="commitment-detail-month">{monthControl}</div>
+        {placeholder}
+      </div>
     </>
   );
 }

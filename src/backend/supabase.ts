@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { encodeAvatar } from "./avatar";
+import { syncBanks, type OnBankSync, type TrackedBankConnections } from "./bankSync";
 import { prepareReceipt } from "./receiptFile";
 import { filterText, normalizeTags, tagTotals } from "../search";
 import { addDays, currentMonth, shiftMonth, todayInSaoPaulo } from "../date";
@@ -16,7 +17,6 @@ import { readStoredSession, sessionKeyFor } from "./storedSession";
 import type {
   Account,
   Assistant,
-  BankConnections,
   PluggyApp,
   FinanceService,
   Entry,
@@ -164,7 +164,7 @@ export function createSupabaseService(
     if (!response.ok) throw new Error(result.error ?? "Não foi possível falar com o servidor.");
     return result as T;
   };
-  const bankConnections: BankConnections = {
+  const bankConnections: TrackedBankConnections = {
     app: () => api("app", "GET"),
     saveApp: (clientId, clientSecret) => api<{ own: PluggyApp }>("app", "PUT", { clientId, clientSecret }).then((r) => r.own),
     removeApp: () => api<void>("app", "DELETE"),
@@ -181,25 +181,15 @@ export function createSupabaseService(
       }));
     },
     register: (itemId) => api<{ inserted: number; warning?: string }>("items", "POST", { itemId }),
-    /** One request per connection: a single Worker invocation can't import several banks at once. */
-    async sync() {
-      let inserted = 0;
-      const warnings: string[] = [];
-      const failed: string[] = [];
-      for (const { itemId, bank } of await bankConnections.list()) {
-        try {
-          const result = await api<{ inserted: number; warning?: string }>(`items/${encodeURIComponent(itemId)}/sync`);
-          inserted += result.inserted;
-          if (result.warning) warnings.push(`${bank}: ${result.warning}`);
-        } catch (error) {
-          failed.push(`${bank}: ${error instanceof Error ? error.message : "erro"}`);
-        }
-      }
-      if (failed.length) {
-        throw new Error(`${inserted} lançamento(s) novo(s). Não foi possível sincronizar ${failed.join("; ")}`);
-      }
-      return { inserted, ...(warnings.length && { warning: warnings.join(" ") }) };
-    },
+    /**
+     * One request per connection (a single Worker invocation can't import several banks at once),
+     * all of them side by side.
+     */
+    sync: async (onProgress?: OnBankSync) => syncBanks(
+      await bankConnections.list(),
+      (itemId) => api<{ inserted: number; warning?: string }>(`items/${encodeURIComponent(itemId)}/sync`),
+      onProgress,
+    ),
     remove: (itemId) => api<void>(`items/${encodeURIComponent(itemId)}`, "DELETE"),
   };
   /** Streams the Worker's /api/chat answer (plain text) into `onText`. */

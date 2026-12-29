@@ -11,7 +11,8 @@ create table public.notices (
   ref text not null check (length(ref) between 1 and 200),
   title text check (length(title) between 1 and 200),
   body text check (length(body) <= 500),
-  url text check (url ~ '^/\?abrir=[a-z-]{2,30}$'),
+  -- Só caminhos do próprio app: a tela, a fatura de um cartão ou os resumos (ver src/notices.ts).
+  url text check (url ~ '^/\?abrir=([a-z-]{2,30}|commitments&cartao=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}&mes=[0-9]{4}-(0[1-9]|1[0-2])|analytics&aba=resumos)$'),
   created_at timestamptz not null default now(),
   read_at timestamptz,
   primary key (user_id, kind, ref)
@@ -29,7 +30,7 @@ grant update (read_at) on public.notices to authenticated;
 grant all on public.notices to service_role;
 revoke all on sequence public.notices_id_seq from public, anon, authenticated;
 
--- As últimas escolhas de avisos da conta: continuam valendo na lista depois que o último aparelho sai.
+-- As últimas escolhas de avisos da conta: continuam valendo depois que o último aparelho sai.
 create table public.notice_preferences (
   user_id uuid primary key references auth.users(id) on delete cascade,
   preferences jsonb not null
@@ -49,16 +50,15 @@ revoke all on function public.remember_notice_preferences() from public, anon, a
 create trigger remember_notice_preferences after insert or update of preferences on public.push_subscriptions
   for each row execute function public.remember_notice_preferences();
 
--- Quem tem lista (todas as contas, com ou sem aparelho) e o que cada uma quer: as escolhas dos
--- aparelhos; sem aparelho, a última guardada; sem nenhuma, [] (o app usa os padrões).
+-- Quem tem lista (todas as contas, com ou sem aparelho), as escolhas de cada aparelho e a última
+-- salva na conta. O que isso tira ou não da lista é decidido no Worker (listChoices em src/notices.ts).
 create function public.notice_audience(p_user uuid default null)
-returns table (user_id uuid, preferences jsonb)
+returns table (user_id uuid, preferences jsonb, last_choice jsonb)
 language sql stable security definer set search_path = '' as $$
-  select u.id, coalesce(
-    (select jsonb_agg(s.preferences) from public.push_subscriptions s where s.user_id = u.id),
-    (select jsonb_build_array(p.preferences) from public.notice_preferences p where p.user_id = u.id),
-    '[]'::jsonb)
-  from auth.users u
+  select u.id,
+    coalesce((select jsonb_agg(s.preferences) from public.push_subscriptions s where s.user_id = u.id), '[]'::jsonb),
+    p.preferences
+  from auth.users u left join public.notice_preferences p on p.user_id = u.id
   where p_user is null or u.id = p_user
   limit 500;
 $$;

@@ -515,7 +515,7 @@ export interface AppNotice {
   kind: import('./notices.ts').NoticeKind;
   title: string;
   body: string;
-  /** Screen it opens, as the push sends it (`/?abrir=commitments`): read it with pageFromLink. */
+  /** Where it leads, as the push sends it (`/?abrir=commitments&cartao=…&mes=…`): open it with FinanceApp's openLink. */
   url: string;
   /** When it entered the list (ISO timestamp). */
   createdAt: string;

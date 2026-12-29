@@ -109,7 +109,21 @@ test('a limpeza de 90 dias tira da lista e apaga o texto, mas não esquece', asy
   await db.close();
 });
 
-test('quem tem lista: toda conta, com as escolhas dos aparelhos ou a última que ficou', async () => {
+test('o destino é sempre uma tela do app: nada de endereço de fora nem parâmetro solto', async () => {
+  const db = await schema();
+  await asServer(db);
+  const save = (url) => db.query("insert into public.notices(user_id,kind,ref,title,url) values ($1,'bill_due',gen_random_uuid()::text,'x',$2)", [A, url]);
+  const card = '00000000-0000-4000-8000-0000000000a1';
+  for (const url of ['/?abrir=home', `/?abrir=commitments&cartao=${card}&mes=2027-01`, '/?abrir=analytics&aba=resumos']) await save(url);
+  for (const url of [
+    'https://exemplo.invalid/?abrir=home', '//exemplo.invalid', '/outra', '/?abrir=home&ir=https://exemplo.invalid',
+    `/?abrir=home&cartao=${card}&mes=2027-01`, '/?abrir=commitments&cartao=x&mes=2027-01', `/?abrir=commitments&cartao=${card}&mes=2027-13`,
+    '/?abrir=commitments&aba=resumos', '/?abrir=analytics&aba=resumos&x=1', '/?abrir=home\nhttps://exemplo.invalid',
+  ]) await assert.rejects(() => save(url), /violates check constraint/, url);
+  await db.close();
+});
+
+test('quem tem lista: toda conta, com as escolhas de cada aparelho e a última salva', async () => {
   const insert = `insert into public.push_subscriptions(endpoint,p256dh,auth,preferences) values ($1,'${'B'.repeat(87)}','${'C'.repeat(22)}',$2)`;
   const db = await schema(async (before) => {
     await as(before, A);
@@ -118,16 +132,16 @@ test('quem tem lista: toda conta, com as escolhas dos aparelhos ou a última que
   });
   const audience = async () => {
     await asServer(db);
-    return Object.fromEntries((await rows(db, 'select * from public.notice_audience()')).map((r) => [r.user_id, r.preferences]));
+    return Object.fromEntries((await rows(db, 'select * from public.notice_audience()')).map((r) => [r.user_id, [r.preferences, r.last_choice]]));
   };
-  assert.deepEqual(await audience(), { [A]: [{ budget: false }], [B]: [] });
+  assert.deepEqual(await audience(), { [A]: [[{ budget: false }], { budget: false }], [B]: [[], null] });
   await as(db, A);
   await db.query(insert, ['https://push.example/novo', '{"billDue":false}']);
-  assert.equal((await audience())[A].length, 2);
+  assert.equal((await audience())[A][0].length, 2);
   await as(db, A);
   await db.query("update public.push_subscriptions set preferences='{\"billDue\":false,\"budget\":false}' where endpoint like '%novo'");
   await db.query('delete from public.push_subscriptions');
-  assert.deepEqual((await audience())[A], [{ billDue: false, budget: false }], 'sem aparelho, vale a última escolha');
+  assert.deepEqual((await audience())[A], [[], { billDue: false, budget: false }], 'sem aparelho, a última escolha continua guardada');
   assert.deepEqual(Object.keys(Object.fromEntries((await rows(db, 'select * from public.notice_audience($1)', [B])).map((r) => [r.user_id, 1]))), [B]);
   await asAdmin(db);
   await db.query('delete from auth.users where id=$1', [A]);

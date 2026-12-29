@@ -6,7 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import { mockSupabase, owner } from '../../supabase/mockRest.mjs';
 import { pruneLog, runNotices, SubrequestBudget } from './notifications.ts';
 import { toBase64Url } from './webpush.ts';
-import { listedNotices } from '../notices.ts';
+import { composeNotices, defaultPreferences, invoicesClosing, linkTarget, listChoices, listedNotices } from '../notices.ts';
 
 const other = '00000000-0000-4000-8000-000000000002';
 // 30/12/2026, 12h em São Paulo.
@@ -130,22 +130,73 @@ test('falha ao guardar não impede o envio, e o aviso entra na lista na vez segu
   assert.deepEqual(await env.listed(), expected);
 });
 
-test('aviso desligado não entra na lista; ligado em um dos aparelhos, entra', async (t) => {
+test('desligar um aviso tira só do celular: a lista guarda tudo', async (t) => {
   const env = await setup(t);
-  await env.device(phone, { billDue: false });
-  await env.run();
-  assert.deepEqual(await env.listed(), [expected[1]]);
-  await env.device(laptop, { billDue: true, budget: false });
-  await env.run();
+  await env.device(phone, { billDue: false, budget: false });
+  assert.equal((await env.run()).sent, 0);
+  assert.equal(env.pushes.length, 0);
   assert.deepEqual(await env.listed(), expected);
 });
 
-test('sem aparelho vale a última escolha guardada', async (t) => {
+test('o vencimento de investimento entra na lista mesmo desligado, sem ir ao celular', async (t) => {
   const env = await setup(t);
-  await env.device(phone, { budget: false });
+  await env.sql("insert into public.investments(user_id,name,value_cents,as_of,matures_on) values ($1,'CDB ficticio',100000,'2026-12-01','2027-01-02')", [owner]);
+  await env.device(phone);
+  assert.equal((await env.run()).sent, 2, 'só a conta e o limite vão ao celular');
+  assert.deepEqual(await env.listed(), [...expected, 'investment_maturity: Investimento perto do vencimento']);
+});
+
+test('o valor de gasto alto escolhido continua valendo na lista, mesmo sem aparelho', async (t) => {
+  const env = await setup(t);
+  await env.sql(`insert into public.transactions(user_id,account_id,occurred_on,description,amount_cents,kind,category,status,source,external_id,created_at)
+    values ($1,$2,'2026-12-30','TV ficticia',-250000,'expense','Casa','confirmed','pluggy','tv','2026-12-30T14:00:00Z')`, [owner, env.account]);
+  await env.device(phone, { largeExpense: false, largeExpenseMin: 300000 });
   await env.sql('delete from public.push_subscriptions');
-  await env.run();
-  assert.deepEqual(await env.listed(), [expected[0]]);
+  await env.run({ userId: owner, kinds: ['large_expense'] });
+  assert.deepEqual(await env.listed(), []);
+  await env.device(laptop, { largeExpense: false, largeExpenseMin: 100000 });
+  await env.run({ userId: owner, kinds: ['large_expense'] });
+  assert.equal((await env.listed()).length, 1);
+});
+
+test('a regra da lista fica num ponto só: tudo ligado, com o menor valor de gasto alto', () => {
+  const off = { ...defaultPreferences, billDue: false, largeExpense: false, largeExpenseMin: 90000 };
+  const [choice, ...rest] = listChoices([off, { ...off, largeExpenseMin: 20000 }], defaultPreferences);
+  assert.equal(rest.length, 0);
+  assert.equal(choice.largeExpenseMin, 20000);
+  assert.ok(Object.values(choice).every(Boolean));
+  assert.equal(listChoices([], off)[0].largeExpenseMin, 90000);
+  assert.equal(listChoices([])[0].largeExpenseMin, defaultPreferences.largeExpenseMin);
+});
+
+const cardA = '00000000-0000-4000-8000-0000000000a1';
+const cardB = '00000000-0000-4000-8000-0000000000b2';
+
+test('a fatura fechando leva ao cartão e ao mês certos; com várias no mesmo push, a Contas a pagar', () => {
+  // Fecha dia 1º, vence dia 10: em 30/12 é a fatura de janeiro. A outra fecha dia 1º e vence no mês seguinte.
+  const items = invoicesClosing('2026-12-30', [
+    { id: cardA, name: 'Cartão A', closingDay: 1, dueDay: 10 },
+    { id: cardB, name: 'Cartão B', closingDay: 1, dueDay: 1 },
+  ], []);
+  assert.deepEqual(items.map((item) => item.bill), [{ cardId: cardA, month: '2027-01' }, { cardId: cardB, month: '2027-02' }]);
+  assert.equal(composeNotices(items)[0].url, '/?abrir=commitments');
+  assert.equal(composeNotices([items[0]])[0].url, `/?abrir=commitments&cartao=${cardA}&mes=2027-01`);
+  assert.deepEqual(listedNotices(items).map((row) => row.url), [
+    `/?abrir=commitments&cartao=${cardA}&mes=2027-01`, `/?abrir=commitments&cartao=${cardB}&mes=2027-02`,
+  ]);
+});
+
+test('o link abre a fatura ou os resumos; o antigo e o de cartão que sumiu ficam na própria tela', () => {
+  const cards = [{ id: cardA }, { id: cardB, archived: true }];
+  assert.deepEqual(linkTarget(`/?abrir=commitments&cartao=${cardA}&mes=2027-01`, cards), { bill: { cardId: cardA, month: '2027-01' } });
+  assert.deepEqual(linkTarget('/?abrir=analytics&aba=resumos', cards), { summaries: true });
+  for (const href of [
+    '/?abrir=commitments', '/?abrir=home', '/?abrir=analytics', '/', 'https://[',
+    `/?abrir=commitments&cartao=${cardB}&mes=2027-01`,
+    '/?abrir=commitments&cartao=00000000-0000-4000-8000-0000000000c3&mes=2027-01',
+    `/?abrir=commitments&cartao=${cardA}&mes=2027-13`,
+    `/?abrir=commitments&cartao=${cardA}`,
+  ]) assert.equal(linkTarget(href, cards), undefined, href);
 });
 
 test('o webhook lista só os gastos altos da conta pedida', async (t) => {
@@ -171,7 +222,7 @@ test('os oito tipos entram no banco com texto que continua certo dias depois, me
   const long = '🧾'.repeat(400);
   const items = [
     { kind: 'bill_due', ref: 'a', label: long, amount: 100, date: '2026-12-31' },
-    { kind: 'invoice_closing', ref: 'b', label: 'Cartão', amount: 500, date: '2027-01-01' },
+    { kind: 'invoice_closing', ref: 'b', label: 'Cartão', amount: 500, date: '2027-01-01', bill: { cardId: cardA, month: '2027-01' } },
     { kind: 'large_expense', ref: 'c', label: long, amount: 90000, date: '2026-12-30' },
     { kind: 'budget', ref: 'd', label: 'Casa', amount: 90, limit: 100, level: 80 },
     { kind: 'monthly_summary', ref: 'e', label: 'novembro', amount: 0 },
@@ -182,7 +233,9 @@ test('os oito tipos entram no banco com texto que continua certo dias depois, me
   const listed = listedNotices(items);
   const { error } = await env.db.from('notices').upsert(listed.map((row) => ({ user_id: owner, ...row })), { ignoreDuplicates: true });
   assert.equal(error, null);
-  assert.equal((await env.listed()).length, 8);
+  assert.equal((await env.listed()).length, 8, 'o banco aceita todos os destinos');
+  assert.deepEqual((await env.sql("select url from public.notices where kind in ('invoice_closing','monthly_summary') order by kind")).map((row) => row.url),
+    [`/?abrir=commitments&cartao=${cardA}&mes=2027-01`, '/?abrir=analytics&aba=resumos']);
   assert.doesNotMatch(listed.map(({ title, body }) => `${title} ${body}`).join(' '), /amanhã|em 2 dias/);
 });
 

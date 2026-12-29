@@ -103,7 +103,7 @@ test("composed notices: one per kind, in Portuguese, opening the right screen", 
   assert.equal(composeNotices([]).length, 0);
   const [summary] = composeNotices([{ kind: "monthly_summary", ref: "2026-10", label: "outubro", amount: 0 }]);
   assert.equal(summary.title, "Seu resumo de outubro chegou");
-  assert.equal(summary.url, "/?abrir=home");
+  assert.equal(summary.url, "/?abrir=analytics&aba=resumos");
   const [fresh] = composeNotices([{ kind: "subscription", ref: "nova:gemini", label: "Google Gemini", amount: 9699 }]);
   assert.equal(fresh.title, "Nova assinatura: Google Gemini");
   assert.equal(fresh.url, "/?abrir=subscriptions");

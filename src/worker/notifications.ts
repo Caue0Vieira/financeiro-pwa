@@ -4,7 +4,7 @@ import { addDays, shiftMonth } from "../date.ts";
 import { chargeDate } from "../recurring.ts";
 import {
   billsDueTomorrow, budgetAlerts, composeNotices, dueKinds, invoicesClosing, knownPushService, largeExpenses,
-  listedNotices, normalizePreferences, preferenceOf, stoppedBanks, subscriptionItems, wants, type Notice, type NoticeItem, type NoticeKind,
+  listChoices, listedNotices, normalizePreferences, preferenceOf, stoppedBanks, subscriptionItems, wants, type Notice, type NoticeItem, type NoticeKind,
 } from "../notices.ts";
 import { sendPush, type PushResult, type VapidKeys } from "./webpush.ts";
 import { monthOnly } from "../summary.ts";
@@ -82,7 +82,7 @@ const first = (month: string) => `${month}-01`;
 
 /** A user and one set of choices: a device's, or one the list goes by. */
 type Recipient = { user_id: string; prefs: PushPreferences };
-/** Who has a list: a kind is off only when all their devices (or the last choice kept) turned it off. */
+/** Who has a list, and the choices it goes by (listChoices). */
 type Reader = { user_id: string; prefs: PushPreferences[] };
 
 async function loadReaders(db: SupabaseClient, userId?: string): Promise<Reader[]> {
@@ -92,8 +92,9 @@ async function loadReaders(db: SupabaseClient, userId?: string): Promise<Reader[
     console.error("notice audience", error.message);
     return [];
   }
-  return ((data ?? []) as { user_id: string; preferences: unknown[] }[]).map(({ user_id, preferences }) => ({
-    user_id, prefs: (preferences.length ? preferences : [{}]).map(normalizePreferences),
+  return ((data ?? []) as { user_id: string; preferences: unknown[]; last_choice: unknown }[]).map(({ user_id, preferences, last_choice }) => ({
+    user_id,
+    prefs: listChoices(preferences.map(normalizePreferences), last_choice ? normalizePreferences(last_choice) : undefined),
   }));
 }
 

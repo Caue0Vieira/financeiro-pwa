@@ -137,8 +137,8 @@ export default function Investments({ data, setModal, commands, onConnections, o
     // Also after a failure: the bank may have informed the position again in the meantime.
     await onChanged().catch(() => setRedeemError((current) => current ?? { id, text: "Não consegui atualizar a tela. Recarregue o app." }));
     setRevision((value) => value + 1);
-    // The rows just moved: a second tap aimed at the old place must not press anything.
-    setTimeout(() => setSaving(""), 600);
+    // The rows just moved: for a second, a tap aimed at the old place must not press anything.
+    setTimeout(() => setSaving(""), 1000);
   }
 
   async function deleteMovement(id: string) {

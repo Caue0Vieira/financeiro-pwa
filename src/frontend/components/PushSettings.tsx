@@ -17,7 +17,7 @@ const switches: { key: Exclude<keyof PushPreferences, "largeExpenseMin">; label:
   { key: "bankStopped", label: "Banco parado", detail: "Quando um banco pede nova autorização ou para de atualizar." },
   { key: "subscriptions", label: "Assinaturas", detail: "Quando aparece uma assinatura nova ou uma fica mais cara." },
   { key: "contributionDay", label: "Dia de aporte", detail: "Na primeira segunda-feira do mês, para quem tem investimentos." },
-  { key: "investmentMaturity", label: "Vencimento de investimentos", detail: "Até sete dias antes de um vencimento registrado na carteira." },
+  { key: "maturityNotice", label: "Vencimento de investimentos", detail: "Até sete dias antes de um vencimento registrado na carteira." },
   { key: "monthlySummary", label: "Resumo mensal", detail: "No dia 1, quando o resumo do mês anterior fica pronto." },
 ];
 

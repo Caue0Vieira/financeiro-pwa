@@ -1,7 +1,6 @@
 // "Dia de aporte": o aviso mensal no cron, sem nada para a pessoa cadastrar. Banco em memória com as migrations
 // reais (supabase/mockRest.mjs), serviço de push de mentira. Dados fictícios.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 import { mockSupabase, owner } from '../../supabase/mockRest.mjs';
@@ -84,11 +83,6 @@ test('texto fixo, sem valor, abrindo Investimentos; a chave vem ligada', () => {
   assert.equal(normalizePreferences({}).contributionDay, true);
   assert.equal(normalizePreferences({ billDue: false }).contributionDay, true);
   assert.equal(normalizePreferences({ contributionDay: false }).contributionDay, false);
-});
-
-test('vencimento de investimento também vem ligado; quem gravou desligado continua desligado', () => {
-  assert.equal(normalizePreferences({ billDue: true }).investmentMaturity, true);
-  assert.equal(normalizePreferences({ investmentMaturity: false }).investmentMaturity, false);
 });
 
 test('conta com investimento e nenhuma preferência gravada recebe, às 9h, uma vez no mês', async (t) => {
@@ -182,37 +176,46 @@ test('sem aparelho o aviso só entra na lista do sininho', async (t) => {
   assert.equal((await env.listed()).length, 1);
 });
 
-test('a migration tira só o "desligado" gravado do vencimento, pode rodar de novo e a conta passa a receber', async (t) => {
+/** O que o app anterior grava ao ativar ou mudar uma chave: o padrão inteiro dele, sem as chaves novas. */
+const oldAppSave = {
+  billDue: true, invoiceClosing: true, largeExpense: true, largeExpenseMin: 50000, budget: true,
+  monthlySummary: true, subscriptions: true, bankStopped: true, investmentMaturity: false,
+};
+
+/** Uma conta com um título vencendo em 2027-01-18 e um aparelho; devolve quantos avisos foram ao celular. */
+async function maturing(t, preferences) {
   const env = await setup(t);
-  const migration = await readFile(new URL('../../supabase/migrations/20261230130000_investment_maturity_default.sql', import.meta.url), 'utf8');
   await env.sql("insert into public.investments(user_id,name,value_cents,as_of,matures_on) values ($1,'CDB ficticio',100000,'2026-12-01','2027-01-18')", [owner]);
-  const choices = { billDue: false, largeExpenseMin: 12300, budget: false, contributionDay: false };
-  await env.device(owner, 'https://fcm.googleapis.com/fcm/send/desligado', { ...choices, investmentMaturity: false });
-  const stored = async () => Object.fromEntries((await env.sql('select endpoint, preferences from public.push_subscriptions'))
-    .map((row) => [row.endpoint.split('/').at(-1), row.preferences]));
-  const falses = async () => Number((await env.sql(
-    "select count(*) as n from public.push_subscriptions where preferences -> 'investmentMaturity' = 'false'::jsonb"))[0].n);
+  await env.device(owner, undefined, preferences);
+  env.save = (next) => env.sql('update public.push_subscriptions set preferences=$1', [JSON.stringify(next)]);
+  env.sentOn = async (date) => (await env.run(at(date, '09:00'))).sent;
+  return env;
+}
 
-  // Antes: gravado como desligado, não vai nada.
-  await env.run(at('2027-01-12', '09:00'));
-  assert.equal(env.pushes.length, 0);
-
-  await env.device(owner, 'https://web.push.apple.com/ligado', { investmentMaturity: true, billDue: true });
-  await env.device(owner, 'https://web.push.apple.com/sem-escolha', { budget: false });
-  assert.equal(await falses(), 1);
-  await env.supabase.db.exec(migration);
-  const after = await stored();
-  assert.deepEqual(after, {
-    desligado: choices,
-    ligado: { investmentMaturity: true, billDue: true },
-    'sem-escolha': { budget: false },
-  });
-  assert.equal(await falses(), 0);
-  await env.supabase.db.exec(migration);
-  assert.deepEqual(await stored(), after);
-
-  await env.sql("delete from public.push_subscriptions where endpoint like '%apple.com%'");
-  await env.run(at('2027-01-12', '11:00'));
-  assert.deepEqual(env.pushes, ['https://fcm.googleapis.com/fcm/send/desligado']);
+test('o "desligado" antigo do vencimento é ignorado, mesmo que o app antigo grave de novo', async (t) => {
+  const env = await maturing(t, { investmentMaturity: false });
+  await env.save(oldAppSave);
+  assert.equal(await env.sentOn('2027-01-12'), 1);
   assert.deepEqual(env.supabase.failures, []);
+});
+
+test('a chave antiga não vale nem como ligada: desligar na nova desliga e continua desligado', async (t) => {
+  const env = await maturing(t, { investmentMaturity: true, maturityNotice: false });
+  assert.equal(await env.sentOn('2027-01-12'), 0);
+  // O app relê, normaliza e grava de novo a cada chave mexida.
+  const [{ preferences }] = await env.sql('select preferences from public.push_subscriptions');
+  const saved = normalizePreferences(preferences);
+  await env.save({ ...saved, budget: false });
+  assert.equal(normalizePreferences(saved).maturityNotice, false);
+  assert.equal('investmentMaturity' in saved, false);
+  assert.equal(await env.sentOn('2027-01-13'), 0);
+});
+
+test('app antigo gravando por cima de quem desligou no novo: as chaves novas somem e voltam a ligado', async (t) => {
+  const env = await maturing(t, { maturityNotice: false, contributionDay: false });
+  await env.save(oldAppSave);
+  const [{ preferences }] = await env.sql('select preferences from public.push_subscriptions');
+  const { maturityNotice, contributionDay } = normalizePreferences(preferences);
+  assert.deepEqual([maturityNotice, contributionDay], [true, true]);
+  assert.equal(await env.sentOn('2027-01-12'), 1);
 });

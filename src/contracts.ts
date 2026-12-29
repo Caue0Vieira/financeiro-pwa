@@ -516,8 +516,11 @@ export interface PushPreferences {
   bankStopped: boolean;
   /** A new subscription was found or one got more expensive. */
   subscriptions: boolean;
-  /** An investment matures within 7 days. On unless turned off. */
-  investmentMaturity?: boolean;
+  /**
+   * An investment matures within 7 days. On unless turned off. Not the former `investmentMaturity`: the app
+   * saved that one as off without being asked, so a stored value of it is ignored.
+   */
+  maturityNotice: boolean;
   /** "Dia de aporte": first Monday of the month, for accounts with an open investment. On unless turned off. */
   contributionDay: boolean;
 }

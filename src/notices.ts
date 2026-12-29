@@ -18,7 +18,7 @@ export const defaultPreferences: PushPreferences = {
   monthlySummary: true,
   subscriptions: true,
   bankStopped: true,
-  investmentMaturity: true,
+  maturityNotice: true,
   contributionDay: true,
 };
 
@@ -37,7 +37,7 @@ export function normalizePreferences(value: unknown): PushPreferences {
     monthlySummary: flag('monthlySummary'),
     subscriptions: flag('subscriptions'),
     bankStopped: flag('bankStopped'),
-    investmentMaturity: flag('investmentMaturity'),
+    maturityNotice: flag('maturityNotice'),
     contributionDay: flag('contributionDay'),
   };
 }
@@ -50,7 +50,7 @@ export const preferenceOf: Record<NoticeKind, keyof PushPreferences> = {
   budget: 'budget',
   monthly_summary: 'monthlySummary',
   subscription: 'subscriptions',
-  investment_maturity: 'investmentMaturity',
+  investment_maturity: 'maturityNotice',
   // Same switch as a stopped bank: it is the bank that stopped informing.
   investment_silent: 'bankStopped',
   bank_stopped: 'bankStopped',
@@ -416,7 +416,7 @@ export function listChoices(devices: PushPreferences[], last?: PushPreferences):
     monthlySummary: true,
     subscriptions: true,
     bankStopped: true,
-    investmentMaturity: true,
+    maturityNotice: true,
     contributionDay: true,
   }];
 }

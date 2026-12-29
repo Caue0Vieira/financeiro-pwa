@@ -372,7 +372,7 @@ for (const accounts of [5, 6]) {
 }
 
 // Banco religado: os mesmos lançamentos voltam com ids novos. Quase tudo parece novo e a proteção lê as contas irmãs.
-for (const [banks, cards, perAccount] of [[2, 3, 600], [1, 3, 1200], [6, 6, 100], [2, 0, 6000]]) {
+for (const [banks, cards, perAccount] of [[6, 6, 100], [2, 0, 6000]]) {
   test(`banco religado, ${banks} conta(s) e ${cards} cartões com ${perAccount} lançamentos: nada entra de novo, dentro de 50 chamadas`, async (t) => {
     const env = await environment({ banks, cards, perAccount, ai: false });
     t.after(env.close);

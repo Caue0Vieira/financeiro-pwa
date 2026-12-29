@@ -33,7 +33,7 @@ export function Sidebar({
   preview,
 }: NavigationProps & { profile: Profile; preview: boolean }) {
   // Screens opened from another one still belong to it.
-  const current = page === "commitment-detail" ? "commitments" : page === "networth" ? "home" : page === "bill" ? "cards" : page;
+  const current = page === "commitment-detail" ? "commitments" : page === "networth" ? "home" : page === "bill" ? "cards" : page === "review" ? "analytics" : page;
   const render = ({ id, label, icon }: { id: Page; label: string; icon: IconName }) => (
     <button key={id} aria-current={current === id ? "page" : undefined} onClick={() => navigate(id)}>
       {current === id && (

@@ -24,6 +24,7 @@ export default function Dashboard({
   onToggleBalance,
   onDismissSummary,
   onSummaryHistory,
+  review,
 }: {
   data: DashboardData;
   monthControl: ReactNode;
@@ -36,6 +37,8 @@ export default function Dashboard({
   onToggleBalance: () => void;
   onDismissSummary: (month: string) => void;
   onSummaryHistory: () => void;
+  /** "Revisão da semana": shown only when nothing else has the highlight. */
+  review: ReactNode;
 }) {
   const name = data.profile.name.trim();
   const hour = Number(
@@ -182,14 +185,14 @@ export default function Dashboard({
         <div className="screen-stack home-main-stack">
           {question ? (
             <MatchQuestion data={data} match={question} actions={matchActions} hideValues={!balanceVisible} />
-          ) : data.summary && !data.summary.dismissed && (
+          ) : data.summary && !data.summary.dismissed ? (
             <SummaryCard
               summary={data.summary}
               onDismiss={() => onDismissSummary(data.summary!.month)}
               onHistory={onSummaryHistory}
               onSetGoal={() => openEditor({ type: "goal" })}
             />
-          )}
+          ) : review}
           {invoiceReminders}
           <section className="panel recent-panel screen-list">
             <header className="panel-head">

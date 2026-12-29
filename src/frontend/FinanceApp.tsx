@@ -8,6 +8,9 @@ import { Avatar, BackNavigation, Icon, MonthControl, PageHeading } from "./compo
 import { MobileNav, Sidebar } from "./components/Navigation";
 import { AssistantBubble } from "./components/AssistantBubble";
 import { PartError } from "./components/BankNumbers";
+import { ReviewCard } from "./components/ReviewCard";
+import { reviewWeek, weekLabel } from "./insights/week";
+import { todayInSaoPaulo } from "../date";
 import { observeGoals } from "./nix/goals";
 import { PageSkeleton } from "./components/Skeleton";
 import type { ActivityFilter } from "./pages/Activity";
@@ -41,6 +44,7 @@ const Commitments = lazyScreen(() => import("./pages/Commitments").then((module)
 const CommitmentDetail = lazyScreen(() => import("./pages/Commitments").then((module) => module.CommitmentDetail));
 const Cards = lazyScreen(() => import("./pages/Cards").then((module) => module.default));
 const BillView = lazyScreen(() => import("./pages/BillView").then((module) => module.default));
+const WeekReview = lazyScreen(() => import("./pages/WeekReview").then((module) => module.default));
 const Investments = lazyScreen(() => import("./pages/Investments").then((module) => module.default));
 const NetWorth = lazyScreen(() => import("./pages/NetWorth").then((module) => module.default));
 const Assistant = lazyScreen(() => import("./pages/Assistant").then((module) => module.default));
@@ -74,7 +78,7 @@ const toastExitMs = 180;
 /** Where a screen was opened from, to shrink back into it on leaving. */
 type Origin = { from: Page; opener?: number; scroll: number };
 /** Screens a link can open (`/?abrir=commitments`): push notifications and the manifest shortcuts. */
-const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "networth", "connections", "assistant", "profile", "subscriptions"];
+const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "networth", "connections", "assistant", "profile", "subscriptions", "review"];
 export function pageFromLink(href: string): Page | undefined {
   try {
     const page = new URL(href, window.location.origin).searchParams.get("abrir") as Page | null;
@@ -332,6 +336,7 @@ export default function FinanceApp({
         navigate={navigate}
         matchActions={matchActions}
         refresh={commands.refresh}
+        review={<ReviewCard entries={commands.entries} revision={data} visible={balanceVisible} onOpen={() => navigate("review")} />}
         balanceVisible={balanceVisible}
         onToggleBalance={() => setBalanceVisible((visible) => !visible)}
         onDismissSummary={(summaryMonth) => {
@@ -369,6 +374,27 @@ export default function FinanceApp({
         key={planningTab}
         initialTab={planningTab}
         summaries={commands.summaries}
+        analyticsTop={(
+          <section className="panel screen-list evo-top">
+            <button
+              type="button"
+              className="transaction card-row"
+              data-opens="review"
+              onClick={() => {
+                // Coming back lands on the same tab.
+                setPlanningTab("analytics");
+                navigate("review");
+              }}
+            >
+              <span className="transaction-icon tone-mint" data-tone="mint"><Icon name="calendar" size={18} /></span>
+              <span className="transaction-info">
+                <strong>Revisão da semana</strong>
+                <span>{weekLabel(reviewWeek(todayInSaoPaulo()).start, reviewWeek(todayInSaoPaulo()).end)}</span>
+              </span>
+              <Icon name="chevronRight" size={16} />
+            </button>
+          </section>
+        )}
         data={data}
         monthControl={monthControl}
         analyze={commands.analysis}
@@ -378,6 +404,17 @@ export default function FinanceApp({
     ),
     cards: (
       <Cards data={data} cards={activeCards} commands={commands} openEditor={openEditor} navigate={navigate} showNotice={showNotice} openBill={openBill} />
+    ),
+    review: (
+      <WeekReview
+        data={data}
+        entries={commands.entries}
+        alerts={invoiceAlerts}
+        hidden={matchActions.hidden}
+        openEditor={openEditor}
+        openBill={openBill}
+        navigate={navigate}
+      />
     ),
     bill: billRef ? (
       <BillView

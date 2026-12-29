@@ -9,6 +9,7 @@ export type Page =
   | "commitments"
   | "commitment-detail"
   | "bill"
+  | "review"
   | "investments"
   | "networth"
   | "goals"

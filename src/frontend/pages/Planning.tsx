@@ -39,7 +39,10 @@ export default function Planning({
   onViewTransactions,
   initialTab = "budget",
   summaries,
+  analyticsTop,
 }: {
+  /** Rows that open their own screen, above the analysis. */
+  analyticsTop?: ReactNode;
   initialTab?: Tab;
   summaries?: Summaries;
   data: Dashboard;
@@ -285,6 +288,8 @@ export default function Planning({
               {tab === "budget" ? (
                 <Budget data={data} openEditor={openEditor} />
               ) : openedAnalytics && (
+                <>
+                {analyticsTop}
                 <Analytics
                   month={data.month}
                   revision={data}
@@ -292,6 +297,7 @@ export default function Planning({
                   summaries={summaries}
                   onViewTransactions={onViewTransactions}
                 />
+                </>
               )}
             </div>
           ))}

@@ -52,7 +52,8 @@ export default function Investments({ data, setModal, commands, onConnections }:
   const redemptions = data.redeemedInvestments ?? [];
   const online = useOnline();
   const [answering, setAnswering] = useState("");
-  const [answerError, setAnswerError] = useState("");
+  /** Id whose answer could not be saved. */
+  const [answerFailed, setAnswerFailed] = useState("");
   // The button pressed leaves the screen: focus goes to the one that reverses it.
   const focusNext = useRef("");
   const activityFrom = from || "1900-01-01";
@@ -117,7 +118,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
   async function answerRedemption(type: "confirmInvestmentRedeemed" | "undoInvestmentRedeemed", id: string) {
     if (answering) return;
     setAnswering(id);
-    setAnswerError("");
+    setAnswerFailed("");
     try {
       await commands.mutate({ type, id });
       focusNext.current = `${type === "confirmInvestmentRedeemed" ? "undo" : "redeem"}:${id}`;
@@ -125,7 +126,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
       await commands.refresh().catch(() => {});
       setRevision((value) => value + 1);
     } catch {
-      setAnswerError("Não deu para salvar agora. Tente de novo.");
+      setAnswerFailed(id);
     } finally {
       setAnswering("");
     }
@@ -144,6 +145,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
       setDeleting(false);
     }
   }
+  const answerError = <p className="portfolio-error" role="alert">Não deu para salvar agora. Tente de novo.</p>;
   // One list at a time keeps the screen short; a tab only exists when it has something to show.
   const views: [View, string][] = [["portfolio", "Carteira"],
     ...(performance.length ? [["returns", "Rentabilidade"] as [View, string]] : []),
@@ -234,11 +236,11 @@ export default function Investments({ data, setModal, commands, onConnections }:
               aria-label={`Desfazer o resgate de ${item.name}`} onClick={() => void answerRedemption("undoInvestmentRedeemed", item.id)}>
               Desfazer
             </button>
+            {answerFailed === item.id && answerError}
           </div>
         ))}
-        {answerError && <p className="portfolio-note" role="alert">{answerError}</p>}
         {silent.length > 1 && (
-          <p className="portfolio-note">O banco parou de informar {silent.length} destes investimentos. Os valores deles são os últimos que vieram.</p>
+          <p className="portfolio-note">O banco parou de informar {silent.length} investimentos. Os valores deles são os últimos que vieram.</p>
         )}
         {data.investments.length === 0 ? (
           <p className="portfolio-note">
@@ -290,6 +292,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
                       aria-label={`Já resgatei ${item.name}`} onClick={() => void answerRedemption("confirmInvestmentRedeemed", item.id)}>
                       Já resgatei
                     </button>
+                    {answerFailed === item.id && answerError}
                   </div>
                 )}
                 {expanded && analysis && (

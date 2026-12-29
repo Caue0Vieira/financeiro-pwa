@@ -692,6 +692,7 @@
 /* A position the bank stopped informing, what was marked as redeemed and a connection without investments. */
 .portfolio-silent { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 0 0 10px 52px; color: var(--muted); font-size: .8rem; line-height: 1.45; }
 .portfolio-silent p { flex: 1 1 180px; margin: 0; }
+.portfolio-silent p.portfolio-error { flex-basis: 100%; color: var(--text); font-weight: 700; }
 .portfolio-wide { padding-left: 0; }
 .analysis-total > .stale-total { color: var(--muted); font-weight: 645; }
 .portfolio-note .text-button { display: inline; min-height: 0; padding: 0 4px; font-weight: 700; }

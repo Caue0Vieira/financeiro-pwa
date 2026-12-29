@@ -7,3 +7,12 @@
 @media (max-width: 820px) {
   .screens[data-moving] .assistant-composer { margin: 0 var(--pin-right) var(--pin-bottom) var(--pin-left); }
 }
+
+/* The browser's mark on a tap (a blue square) would stay in sight on a screen that is sliding away.
+   The controls that change screens answer with :active instead. */
+.assistant-bubble, .mobile-back, .home-quick-actions button, .more-shortcut, .more-account button,
+.screen :is(.home-avatar, .networth-card, .profile-budget, .profile-shortcut-tile, .card-row, .commitment-installment, .portfolio-row, .text-button, .button) {
+  -webkit-tap-highlight-color: transparent;
+}
+/* The others already had their own answer. */
+.screen :is(.home-avatar, .networth-card, .profile-budget, .profile-shortcut-tile, .card-row, .commitment-installment, .portfolio-row, .text-button):active { opacity: .84; }

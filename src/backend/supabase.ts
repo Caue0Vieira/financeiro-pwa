@@ -211,10 +211,11 @@ export function createSupabaseService(
     rejectMatch: (id) => rpc("reject_bank_match", { p_id: id }),
     confirmClosingDay: (cardId, day) => rpc("confirm_card_closing_day", { p_card: cardId, p_closing_day: day }),
     async syncBank(itemId) {
-      await syncBanks([{ itemId, bank: "o banco" }], syncConnection);
+      const { warning: said } = await syncBanks([{ itemId, bank: "o banco" }], syncConnection);
+      const warning = said?.replace(/^o banco: /, "");
       const { data, error } = await db.from("pluggy_items").select("stale_products").eq("item_id", itemId).maybeSingle();
       // Before the migration there is nothing to say about what is missing.
-      return { stale: error ? [] : data?.stale_products ?? [] };
+      return { stale: error ? [] : data?.stale_products ?? [], ...(warning && { warning }) };
     },
   };
   /** Streams the Worker's /api/chat answer (plain text) into `onText`. */

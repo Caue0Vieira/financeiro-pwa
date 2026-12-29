@@ -32,8 +32,8 @@ export interface BankNumbers {
   /** "Não é" or "Desfazer". */
   rejectMatch(id: string): Promise<void>;
   confirmClosingDay(cardId: string, day: number): Promise<void>;
-  /** Reads again what Pluggy already has for one connection; resolves with what is still missing. */
-  syncBank(itemId: string): Promise<{ stale: BankProduct[] }>;
+  /** Reads again what Pluggy already has for one connection; resolves with what is still missing and the server's warning. */
+  syncBank(itemId: string): Promise<{ stale: BankProduct[]; warning?: string }>;
 }
 
 export type PanelService = FinanceService & { bankNumbers?: BankNumbers };

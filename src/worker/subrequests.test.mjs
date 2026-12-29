@@ -304,3 +304,34 @@ test('parcela anunciada para frente entra como prevista e não conta duas vezes 
   await sync();
   assert.deepEqual(await stored(), [[1, 'p1', 'confirmed', -10000], [2, 'p2-feita', 'confirmed', -10001], [3, 'p3', 'confirmed', -10000]]);
 });
+
+test('uma conta grande demais para uma execução não fica pela metade para sempre, e o banco só é pedido uma vez', async () => {
+  const env = await environment({ perAccount: 0, banks: 1, cards: 0, ai: false });
+  for (let i = 0; i < 16000; i++) env.pluggy.add('conta0', { id: 't' + i, date: `${day(i % 360)}T15:00:00.000Z`, description: 'ITEM ' + (i % 7), amount: -10 - (i % 50), status: 'POSTED' });
+  // Depois do primeiro pedido de atualização, a Pluggy diz que o banco acabou de mandar os dados.
+  let updatedAt;
+  const handle = env.pluggy.handle.bind(env.pluggy);
+  env.pluggy.handle = (url) => {
+    const body = handle(url);
+    return updatedAt && url.pathname.startsWith('/items/') ? { ...body, lastUpdatedAt: updatedAt } : body;
+  };
+  let result = await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } });
+  const answers = [result.answer];
+  let refreshes = 0;
+  while (answers.at(-1).partial && answers.length < 5) {
+    result = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+    assert.ok(result.calls <= limit);
+    refreshes += result.list.filter((call) => call.startsWith('PATCH api/items/')).length;
+    updatedAt = new Date().toISOString();
+    answers.push(result.answer);
+  }
+  assert.equal(answers.at(-1).partial, undefined, 'termina');
+  assert.match(answers.at(-1).warning, /lançamentos demais/);
+  assert.ok(refreshes <= 1, `${refreshes} pedidos de atualização ao banco`);
+  // O que é novo continua entrando.
+  env.pluggy.add('conta0', { id: 'novo', date: `${day(0)}T15:00:00.000Z`, description: 'COISA NOVA', amount: -50, status: 'POSTED' });
+  const next = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+  assert.equal(await env.count("select count(*)::int n from public.transactions where external_id = 'novo'"), 1);
+  assert.equal(next.answer.partial, undefined);
+  await env.close();
+});

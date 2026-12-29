@@ -170,6 +170,8 @@ const windowFrom = (lastRead: string | null | undefined) =>
   daysAgo(lastRead ? Math.ceil((Date.now() - Date.parse(lastRead)) / 86_400_000) + 10 : historyDays);
 /** Requests kept for what closes a sync: settle_sync, the connection's status and the caller's own cleanup. */
 const closing = 4;
+/** Room an account finds when it is read first in a run: with that much and nothing saved, it never fits. */
+const wholeRun = 32;
 
 type Held = {
   id?: string; external_id: string | null; kind: string; category: string; source: string;
@@ -202,7 +204,9 @@ async function heldRows(db: SupabaseClient, userId: string, target: Target, sinc
  * The connection's investments come last, without ever failing the transactions sync.
  *
  * One invocation has a limited number of requests (`budget`): accounts that don't fit are left
- * for the next call and the result says `partial`. Accounts read longest ago go first.
+ * for the next call and the result says `partial`. Accounts read longest ago go first. An account
+ * too big for a whole run would be partial forever: it counts as read, so new entries keep coming,
+ * and the result warns that part of its history didn't.
  */
 export async function syncItem(
   db: SupabaseClient,
@@ -265,11 +269,14 @@ export async function syncItem(
     && !staleProducts(item).some((product) => product === "creditCards" || product === "transactions");
   /** Every id each card's accounts sent in this run. */
   const sentByCard = new Map<string, Set<string>>();
+  const oversized: string[] = [];
   budget?.hold(closing);
   for (const account of queue) {
     const link = links.get(account.id)!;
     // Invoices (cards), one page of transactions, what is already there and one insert, at the least.
     if (budget && budget.left < (link.card_id ? 4 : 3)) continue;
+    const room = budget?.left ?? 0;
+    const before = inserted;
     try {
       const target = link.card_id ? { column: "card_id" as const, id: link.card_id } : { column: "account_id" as const, id: link.account_id! };
       const card = link.card_id ? cards.get(link.card_id) : undefined;
@@ -382,7 +389,13 @@ export async function syncItem(
       done.add(account.id);
     } catch (failure) {
       // Out of requests: this account and the ones after it wait for the next call.
-      if (budget?.refused) continue;
+      if (budget?.refused) {
+        if (room >= wholeRun && inserted === before) {
+          oversized.push(account.marketingName || account.name);
+          done.add(account.id);
+        }
+        continue;
+      }
       throw failure instanceof SyncError ? failure : new SyncError(`importar os lançamentos de ${account.marketingName || account.name}`, failure);
     }
   }
@@ -396,6 +409,10 @@ export async function syncItem(
   // The transactions are in. A failure to save balances or the connection's status, or to read its
   // investments, is reported next to the result, but does not undo or fail the import.
   const warnings: string[] = [];
+  if (oversized.length) {
+    report?.("sync", { name: "conta_grande" });
+    warnings.push(`Há lançamentos demais em ${oversized.join(", ")} para importar o histórico de uma vez: só parte entrou. Os novos continuam vindo; o que faltar pode ser importado pelo extrato (OFX ou CSV).`);
+  }
   const settled = await db.rpc("settle_sync", {
     p_user: userId,
     p_balances: accounts.map((account) => ({

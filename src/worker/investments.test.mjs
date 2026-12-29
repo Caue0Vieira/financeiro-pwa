@@ -965,6 +965,24 @@ test('N2: a bad reread of an operation already saved in full does not hole the h
   assert.equal(db.tables().investments[0].history_gap, true);
 });
 
+test('N2: once holed, the saved operations are not looked up again', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  let lookups = 0;
+  const counting = { ...db, from: (table) => {
+    const query = db.from(table);
+    if (table !== 'investment_movements') return query;
+    const select = query.select.bind(query);
+    query.select = (columns) => { if (columns === 'external_id, quantity') lookups++; return select(columns); };
+    return query;
+  } };
+  const sync = () => syncInvestments(counting, pluggyFake({ investments: [stock], transactions: { 'inv-petr4': [{ ...bought(5), amount: 0, value: null }] } }), user, item);
+  await sync();
+  await sync();
+  await sync();
+  assert.equal(db.tables().investments[0].history_gap, true);
+  assert.equal(lookups, 1);
+});
+
 // D1: outside shares and ETFs a cost only holds for the reading that brought it.
 const fixedCases = [['CDB sem quantidade', cdb], ['CDB com quantidade 1', { ...cdb, quantity: 1 }],
   ['fundo sem quantidade', fund], ['fundo com quantidade 1', { ...fund, quantity: 1 }]];

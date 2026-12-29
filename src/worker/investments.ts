@@ -385,7 +385,8 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
       const transactions = await pluggy.investmentTransactions(id);
       movements.set(id, transactions.map(mapMovement).filter((movement) => movement !== null));
       const holes = transactions.filter(leavesGap).map((transaction) => transaction.id);
-      if (holes.length) unsaved.set(id, holes);
+      // Already holed stays holed: nothing left to check, and one request less on every sync.
+      if (holes.length && !known.get(id)?.history_gap) unsaved.set(id, holes);
       read.push(id);
     } catch (failure) {
       if (failure instanceof PluggyError && failure.status >= 400 && failure.status < 500 && failure.status !== 401 && failure.status !== 429) {

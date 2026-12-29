@@ -13,7 +13,7 @@ import { attention } from "../insights/attention";
 import { monthPace, paceFrom, type Pace } from "../insights/pace";
 import { dayName, markReviewSeen, reviewWeek, shortDayName, weekHistoryFrom, weekLabel, weekReview } from "../insights/week";
 import type { InvoiceAlert } from "../invoiceAlerts";
-import { matchName, questions } from "../numbers";
+import { failed, isIncomeMatch, matchName, questions } from "../numbers";
 import type { OpenEditor, Page } from "../types";
 import { useEntries } from "../useEntries";
 
@@ -26,6 +26,7 @@ export default function WeekReview({
   openEditor,
   openBill,
   navigate,
+  refresh,
 }: {
   data: PanelDashboard;
   entries: FinanceService["entries"];
@@ -35,6 +36,7 @@ export default function WeekReview({
   openEditor: OpenEditor;
   openBill: (cardId: string, month: string) => void;
   navigate: (page: Page) => void;
+  refresh: () => Promise<unknown>;
 }) {
   const today = todayInSaoPaulo();
   const latest = reviewWeek(today).end;
@@ -56,7 +58,9 @@ export default function WeekReview({
   }) : [];
   const invoiceOf = (alert: InvoiceAlert) => data.invoices.find((invoice) => invoice.cardId === alert.cardId && invoice.month === alert.month);
 
-  const attentionPanel = items.length > 0 && (
+  // Without the invoices none is listed (the alerts come empty); say so instead of looking clear.
+  const invoicesMissing = end === latest && failed(data, "invoices");
+  const attentionPanel = (items.length > 0 || invoicesMissing) && (
     <section className="panel screen-list" aria-labelledby="week-attention">
       <header className="panel-head"><h2 id="week-attention">Pede atenção</h2></header>
       {items.map((item) => {
@@ -64,7 +68,7 @@ export default function WeekReview({
           return (
             <button type="button" className="transaction card-row" key="question" onClick={() => navigate("commitments")}>
               <span className="transaction-icon" data-tone="rose"><Icon name="receipt" size={18} /></span>
-              <span className="transaction-info"><strong>{matchName(data, item.question)} foi paga?</strong><span>Um toque para confirmar</span></span>
+              <span className="transaction-info"><strong>{matchName(data, item.question)} {isIncomeMatch(data, item.question) ? "já caiu?" : "foi paga?"}</strong><span>Um toque para confirmar</span></span>
               <Icon name="chevronRight" size={16} />
             </button>
           );
@@ -98,6 +102,7 @@ export default function WeekReview({
           </button>
         );
       })}
+      {invoicesMissing && <PartError onRetry={refresh}>As faturas não vieram, então não aparecem aqui.</PartError>}
     </section>
   );
 

@@ -454,6 +454,7 @@ export default function FinanceApp({
         openEditor={openEditor}
         openBill={openBill}
         navigate={navigate}
+        refresh={commands.refresh}
       />
     ),
     bill: billRef ? (

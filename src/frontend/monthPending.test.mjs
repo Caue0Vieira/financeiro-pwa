@@ -85,10 +85,11 @@ test("orçamento e contas a pagar trocam os números pelo mesmo aviso", async ()
   const placeholder = createElement("p", null, "mês pendente");
   const monthControl = createElement("p", null, "seletor");
   const nothing = () => {};
+  const matchActions = { hidden: new Set() };
   const screens = [
     ["/src/frontend/pages/Planning.tsx", "default", { data, placeholder, monthControl, analyze: nothing, openEditor: nothing, onViewTransactions: nothing }],
-    ["/src/frontend/pages/Commitments.tsx", "default", { data, placeholder, monthControl, setModal: nothing, openView: nothing }],
-    ["/src/frontend/pages/Commitments.tsx", "CommitmentDetail", { view: "fixed", data, placeholder, monthControl, setModal: nothing }],
+    ["/src/frontend/pages/Commitments.tsx", "default", { data, placeholder, monthControl, setModal: nothing, openView: nothing, matchActions, refresh: nothing }],
+    ["/src/frontend/pages/Commitments.tsx", "CommitmentDetail", { view: "fixed", data, placeholder, monthControl, setModal: nothing, matchActions }],
   ];
   for (const [path, name, props] of screens) {
     const module = await vite.ssrLoadModule(path);

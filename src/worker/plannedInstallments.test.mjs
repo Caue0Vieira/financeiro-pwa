@@ -39,7 +39,7 @@ async function environment(first) {
     item: async () => ({ id: itemId, status: bank.status, executionStatus: 'SUCCESS', products: ['TRANSACTIONS'], connector: { id: 1, name: 'Banco Fictício' } }),
     accounts: async () => [{ id: 'cartao', type: 'CREDIT', name: 'Cartão', balance: 100, creditData: {} }],
     bills: async () => [],
-    transactions: async () => bank.list,
+    transactions: async (id, { dateFrom } = {}) => bank.list.filter((tx) => !dateFrom || tx.date.slice(0, 10) >= dateFrom),
     investments: async () => [],
     investmentTransactions: async () => [],
     connector: async () => ({ id: 1, products: [] }),
@@ -137,4 +137,24 @@ test('the app cannot confirm by hand an installment the bank announced, so its c
   await e.sync([part('a1', 1, -5), part('n2', 2, -1), part('a3', 3, 55), part('a4', 4, 85)]);
   assert.deepEqual(await e.rows(), secondCharged);
   await e.mock.db.close();
+});
+
+test('two equal purchases a while apart: the one installment of the older never stands for the newer', async () => {
+  const half = (id, n, days) => ({ ...part(id, n, days, 50), creditCardMetadata: { installmentNumber: n, totalInstallments: 2 } });
+  const expected = plan('1:5000:confirmed', '1:5000:confirmed', '2:5000:confirmed', '2:5000:planned');
+  // A compra nova feita depois e antes da cobrança da 2ª parcela da antiga.
+  for (const [a1, a2, b1, b2] of [[-34, -4, -2, 28], [-40, -4, -10, 20]]) {
+    const old = [half('a1', 1, a1), half('a2', 2, a2)];
+    const all = [...old, half('b1', 1, b1), half('b2', 2, b2)];
+    // Tudo na primeira leitura, ou a compra nova só depois, já com a 1ª parcela da antiga fora da janela.
+    for (const first of [all, old]) {
+      const e = await environment(first);
+      if (first === old) await e.sync(all);
+      assert.deepEqual(await e.rows(), expected, `entra (${a2}, ${b1}, ${first.length})`);
+      await e.sync(all);
+      await e.sync(all);
+      assert.deepEqual(await e.rows(), expected, `fica (${a2}, ${b1}, ${first.length})`);
+      await e.mock.db.close();
+    }
+  }
 });

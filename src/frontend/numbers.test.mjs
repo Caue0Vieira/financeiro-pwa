@@ -69,4 +69,7 @@ test('a pagar muda de nome quando uma parte falhou e deixa as faturas de fora', 
   assert.deepEqual(toPayNow(data), { title: 'A pagar no mês', value: 5000, incomplete: false });
   assert.deepEqual(toPayNow({ ...data, failedParts: ['invoices'] }), { title: 'A pagar, sem as faturas', value: 3000, incomplete: true });
   assert.equal(toPayNow({ ...data, failedParts: ['invoices', 'recurrences'] }).title, 'A pagar, sem as faturas e as contas fixas');
+  // Paid according to the bank: the server already left it out.
+  const paidByBank = panel({ toPay: 2000, invoices: [{ total: 3000, paid: 0, bill: { total: 3000, paid: 3000 } }] });
+  assert.equal(toPayNow(paidByBank).value, 2000);
 });

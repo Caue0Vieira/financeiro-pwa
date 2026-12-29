@@ -142,3 +142,16 @@ test('a day typed by the owner, one with no known origin and bills that disagree
   assert.deepEqual([await mixed.card(), await mixed.fixes()], [before, 0]);
   await mixed.mock.db.close();
 });
+
+test('undo still counts after the bank went back and forth: 7, 8 and 7 again', async () => {
+  const e = await environment();
+  await e.sync({ bills: eighth });
+  await e.sync({ bills: [...eighth, ...due('2027-01-07', '2027-02-07', '2027-03-07')] });
+  assert.equal((await e.card()).due, 7);
+  const [{ id }] = await e.mock.query('select id from public.cards');
+  await e.asOwner('select public.undo_card_due_day($1)', [id]);
+  assert.deepEqual([(await e.card()).due, (await e.card()).source], [7, 'user']);
+  await e.sync({ bills: [...eighth, ...due('2027-04-08', '2027-05-08', '2027-06-08')] });
+  assert.equal((await e.card()).due, 7);
+  await e.mock.db.close();
+});

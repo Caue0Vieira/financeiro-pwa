@@ -3,6 +3,7 @@ import { shiftMonth } from "../date.ts";
 import { mentionedMonth, parseMoney } from "./assistantActions.ts";
 import { termsLabel } from "../investments/labels.ts";
 import { money } from "./format.ts";
+import { invoiceAmounts } from "./invoiceAmounts.ts";
 
 export type AssistantTopic = "portfolio" | "budget" | "bills" | "goals" | "accounts" | "entries";
 
@@ -232,9 +233,9 @@ export function assistantFacts(data: Dashboard, topics: readonly AssistantTopic[
       ", gastos " + money(data.expenses) + ", a pagar " + money(data.toPay) +
       ", sobra prevista " + money(data.projectedSurplus) + ", limite " + money(data.budget) +
       ". Categorias: " + rows(data.categories, (item) => item.name + " " + money(item.amount)),
-    bills: () => "Faturas " + data.month + ": " + rows(data.invoices.filter((item) => item.total > item.paid),
+    bills: () => "Faturas " + data.month + ": " + rows(data.invoices.filter((item) => invoiceAmounts(item).left > 0),
       (item) => (data.cards.find((card) => card.id === item.cardId)?.name ?? "cartão") + " " +
-        money(item.total - item.paid) + (item.dueDate ? " vence " + item.dueDate : "")) +
+        money(invoiceAmounts(item).left) + (item.dueDate ? " vence " + item.dueDate : "")) +
       ". Parcelas: " + rows(data.installments, (item) => item.description + " " + money(Math.abs(item.amount)) +
         " (" + (item.installmentNumber ?? "?") + "/" + (item.installmentCount ?? "?") + ")") +
       ". Recorrências de despesa ativas: " + rows(data.recurrences.filter((item) => item.kind === "expense" &&

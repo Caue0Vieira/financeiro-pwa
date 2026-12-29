@@ -146,6 +146,8 @@ O Open Finance envia `amountProfit`, `annualRate` e as rentabilidades como `null
 
 Se uma conexão foi feita sem o produto de investimentos, a sincronização marca `pluggy_items.investments_status = 'reconnect'` e o app mostra, em Investimentos e em Conexões, "Atualize esta conexão no Pluggy Passport e toque em Sincronizar". É um passo único.
 
+**Conectar o banco de novo.** Os mesmos investimentos podem voltar com outro id. A posição antiga só é trocada pela nova quando dá para ter certeza (mesma quantidade do mesmo código, mesma data de emissão, ou a antiga sumindo no momento em que a nova chega). Na dúvida, nada é encerrado: a nova fica fora da carteira, a sincronização avisa, e ela entra quando a dúvida acaba (a antiga volta a ser informada, o dono confirma o resgate ou desconecta a conexão antiga). Atualizar a conexão existente no Passport é melhor que **Desconectar**, que apaga as posições dela e o histórico.
+
 O saldo mostrado é o líquido de IR e IOF (`balance`). O valor bruto (`amount`) fica em `gross_cents` e só entra na comparação com o CDI, que também é bruto. O ganho no período não conta aportes, resgates nem o saldo que já existia quando um banco foi conectado.
 
 Antes de publicar, aplique as migrações `20261221120000_investments_pluggy.sql` e `20261223120000_investment_gross_value.sql` no Supabase. Sem a segunda, a sincronização dos investimentos falha.

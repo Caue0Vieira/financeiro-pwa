@@ -274,6 +274,11 @@ export async function syncItem(
   if (investments.status === "error") {
     warnings.push(`Lançamentos importados, mas falhou ao ler os investimentos${investments.error ? `: ${investments.error}` : ""}`);
   }
+  // Said on every sync while it lasts: it would otherwise be missing from the portfolio in silence.
+  if (investments.held) {
+    warnings.push(`${investments.held === 1 ? "1 investimento ficou" : `${investments.held} investimentos ficaram`} fora da soma para não contar em dobro: `
+      + "o banco pode estar repetindo o que já está na carteira sem atualização. Nada foi apagado.");
+  }
   return { inserted, investments, ...(warnings.length && { warning: warnings.join(" ") }) };
 }
 

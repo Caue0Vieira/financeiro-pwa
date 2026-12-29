@@ -200,8 +200,23 @@ export function mapInvestment(
 type Existing = {
   id: string; external_id: string; contributed_cents: number; movements_synced_at: string | null; closed: boolean;
   value_cents: number; gross_cents: number | null; as_of: string; quantity: number | null; bank_silent_since: string | null;
-  name: string; matures_on: string | null;
+  name: string; matures_on: string | null; asset_code: string | null; issued_on: string | null;
 };
+/** What tells whether two positions are the same asset. */
+type Asset = Pick<Existing, "name" | "matures_on" | "asset_code" | "issued_on" | "quantity" | "value_cents"> & { institution?: string };
+const differ = (a: string | null | undefined, b: string | null | undefined) => Boolean(a && b && a !== b);
+/** May be the same asset: nothing that identifies it says otherwise. Enough to doubt, never to close. */
+const lookalike = (old: Asset, row: Asset) => old.matures_on === row.matures_on
+  && (old.name === row.name || Boolean(old.asset_code && old.asset_code === row.asset_code))
+  && !differ(old.asset_code, row.asset_code) && !differ(old.issued_on, row.issued_on) && !differ(old.institution, row.institution);
+/** Both carry a ticker and a quantity: the bank reports one position per ticker. */
+const counted = (old: Asset, row: Asset) => Boolean(old.asset_code) && old.quantity != null && row.quantity != null;
+/** Stands for it: shares and real estate funds by quantity, whatever the price; the rest by value. */
+const twinOf = (old: Asset, row: Asset) => lookalike(old, row) && (counted(old, row)
+  ? Number(old.quantity) === Number(row.quantity)
+  : Math.abs(row.value_cents - Number(old.value_cents)) <= Number(old.value_cents) * 0.1);
+/** Sure enough to replace a position quiet for days, next to others still informed. */
+const certainTwin = (old: Asset, row: Asset) => twinOf(old, row) && (counted(old, row) || Boolean(old.issued_on && old.issued_on === row.issued_on));
 /** A position with money in it: only a redemption the bank also reports takes it to zero. */
 const holds = (row: Existing | undefined): row is Existing => Boolean(row && !row.closed && Number(row.value_cents) > 0);
 
@@ -219,7 +234,7 @@ export async function syncInvestments(
   userId: string,
   item: PluggyItem,
   options: { maxMovementReads?: number } = {},
-): Promise<{ status: InvestmentsStatus; imported: number; error?: string }> {
+): Promise<{ status: InvestmentsStatus; imported: number; held?: number; error?: string }> {
   try {
     return await run(db, pluggy, userId, item, options.maxMovementReads ?? 6);
   } catch (failure) {
@@ -264,7 +279,7 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   }
 
   const existing = await db.from("investments")
-    .select("id, external_id, contributed_cents, movements_synced_at, closed, value_cents, gross_cents, as_of, quantity, bank_silent_since, name, matures_on")
+    .select("id, external_id, contributed_cents, movements_synced_at, closed, value_cents, gross_cents, as_of, quantity, bank_silent_since, name, matures_on, asset_code, issued_on")
     .eq("user_id", userId).eq("pluggy_item_id", item.id);
   fail(existing.error);
   const known = new Map(((existing.data ?? []) as Existing[]).map((row) => [row.external_id, row]));
@@ -277,6 +292,19 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     // Reported as withdrawn with no balance at all: there is no row to save, so it is decided like the gone ones.
     || list.some((investment) => investment.id === row.external_id && investment.status === "TOTAL_WITHDRAWAL"
       && (investment.balance ?? investment.amount ?? null) === null)));
+  // Open positions of every connection: an id new here may be one of them, after connecting the bank again.
+  type Open = Asset & { id: string; pluggy_item_id: string; institution: string; bank_silent_since: string | null };
+  let open: Open[] = [];
+  if (list.some((investment) => !known.has(investment.id) && (investment.balance ?? investment.amount ?? 0) > 0)) {
+    const found = await db.from("investments")
+      .select("id, pluggy_item_id, institution, name, matures_on, asset_code, issued_on, quantity, value_cents, bank_silent_since")
+      .eq("user_id", userId).eq("source", "pluggy").eq("closed", false);
+    fail(found.error);
+    open = ((found.data ?? []) as Open[]).filter((row) => Number(row.value_cents) > 0);
+  }
+  /** New ids that may end up held are read last: never saved, they would stay first in the queue. */
+  const mayWait = new Set(list.filter((investment) => !known.has(investment.id)
+    && open.some((row) => row.name === investment.name?.trim() && row.matures_on === day(investment.dueDate))).map((investment) => investment.id));
   /** Had money and the bank now says nothing or zero: it needs its movements to know why. */
   const emptied = new Set([
     ...gone.filter(holds).map((row) => row.external_id),
@@ -291,7 +319,8 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
       .map((investment) => investment.id),
     ...emptied,
   ])]
-    .sort((a, b) => urgent(b) - urgent(a) || (known.get(a)?.movements_synced_at ?? "").localeCompare(known.get(b)?.movements_synced_at ?? ""))
+    .sort((a, b) => urgent(b) - urgent(a) || Number(mayWait.has(a)) - Number(mayWait.has(b))
+      || (known.get(a)?.movements_synced_at ?? "").localeCompare(known.get(b)?.movements_synced_at ?? ""))
     .slice(0, maxReads);
   const movements = new Map<string, MappedMovement[]>();
   const read: string[] = [];
@@ -344,33 +373,45 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     contributedCents: appliedFrom(movements.get(investment.id) ?? []) ?? (known.has(investment.id) ? Number(known.get(investment.id)!.contributed_cents) : null),
   })).filter((row) => row !== null);
 
-  // The same asset under a new id (transferred or re-created): the old position leaves, or it would count twice.
+  // The same asset under a new id (transferred, re-created, or the bank connected again): the old
+  // position leaves only when that is clear; in doubt the new one waits, so nothing counts twice.
   const fresh = mapped.filter((row) => !known.has(row.external_id) && !row.closed && row.value_cents > 0);
-  /** Takes (once) the new position that stands for `row`: same name and maturity, about the same value. */
-  const takeTwin = (row: Pick<Existing, "name" | "matures_on" | "value_cents">, institution?: string) => {
-    const twin = fresh.findIndex((other) => other.name === row.name && other.matures_on === row.matures_on
-      && (institution === undefined || other.institution === institution)
-      && Math.abs(other.value_cents - Number(row.value_cents)) <= Number(row.value_cents) * 0.1);
-    if (twin >= 0) fresh.splice(twin, 1);
-    return twin >= 0;
-  };
+  const listed = new Set(list.map((investment) => investment.id));
   // A new id stands for an old one only right after the old one goes quiet, or when the bank stopped
   // informing everything the connection had (connected again). Later, next to positions still informed,
-  // something alike is a new application.
+  // it takes the same quantity of a ticker or the same issue date.
   const informed = new Set(list.filter((investment) => investment.status !== "TOTAL_WITHDRAWAL"
     && (investment.balance ?? investment.amount ?? 0) > 0).map((investment) => investment.id));
   const allReplaced = healthy && ![...known.values()].some((row) => holds(row) && informed.has(row.external_id));
+  /** Had money and this answer says nothing about it (in a partial one, maybe just not yet). */
+  const quiet = [...known.values()].filter((row) => holds(row) && !informed.has(row.external_id));
+  const matured = (row: Existing) => Boolean(row.matures_on && row.matures_on <= today);
+  /** Takes (once) the new position that stands for `old`, unless more old ones claim it than there are to share. */
+  const takeTwin = <T extends Asset>(old: T, stands: (old: Asset, row: Asset) => boolean, claimants: Set<T>) => {
+    const twin = fresh.findIndex((row) => stands(old, row)
+      && [...claimants].filter((other) => twinOf(other, row)).length <= fresh.filter((other) => twinOf(old, other)).length);
+    if (twin >= 0) {
+      fresh.splice(twin, 1);
+      claimants.delete(old);
+    }
+    return twin >= 0;
+  };
+  const unexplained = new Set(quiet.filter((row) => !isRedeemed(row) && !matured(row)));
   const settled = new Map<string, boolean>();
   /** What takes a position that had money out of the portfolio: redemption, maturity or its replacement. */
   const isSettled = (row: Existing) => {
     const decided = settled.get(row.id);
     if (decided !== undefined) return decided;
     const justQuiet = !row.bank_silent_since || row.bank_silent_since >= addDays(today, -3);
-    const out = isRedeemed(row) || Boolean(row.matures_on && row.matures_on <= today)
-      || ((justQuiet || allReplaced) && takeTwin(row));
+    // Only a complete answer says what replaced what.
+    const out = isRedeemed(row) || matured(row) || (healthy && (justQuiet || allReplaced
+      ? takeTwin(row, twinOf, unexplained)
+      : !listed.has(row.external_id) && takeTwin(row, certainTwin, unexplained)));
     settled.set(row.id, out);
     return out;
   };
+  /** External ids of the old positions that leave in this run. */
+  const left = new Set<string>();
   const rows = mapped.map((row) => {
     const before = known.get(row.external_id);
     // A position that already left (a redemption the user confirmed, say) doesn't come back empty.
@@ -380,53 +421,67 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     const sent = list.find((investment) => investment.id === row.external_id)!;
     // Withdrawn in full but still carrying a balance: only the redemption itself takes it out.
     const explained = (sent.balance ?? sent.amount ?? 0) > 0 ? isRedeemed(before) : isSettled(before);
-    if (explained) return { ...row, bank_silent_since: null };
+    if (explained) {
+      left.add(row.external_id);
+      return { ...row, bank_silent_since: null };
+    }
     // Nothing to explain it: the last value stays, marked with the day the bank stopped informing.
     return {
       ...row, value_cents: before.value_cents, gross_cents: before.gross_cents, as_of: before.as_of, quantity: before.quantity,
       closed: false, bank_silent_since: before.bank_silent_since ?? today,
     };
   });
+  // Leaves the portfolio (the history stays) when it held nothing or something explains it; otherwise it is only marked.
+  const leaving = gone.filter((row) => !holds(row) || isSettled(row));
+  for (const row of leaving) left.add(row.external_id);
+
+  // The bank connected again as another connection: what the old one stopped informing moved here.
+  const others = open.filter((row) => row.pluggy_item_id !== item.id);
+  // Only from a connection that informs nothing anymore.
+  const alive = new Set(others.filter((row) => !row.bank_silent_since).map((row) => row.pluggy_item_id));
+  const dead = new Set(others.filter((row) => !alive.has(row.pluggy_item_id)));
+  const moved = [...dead].filter((row) => takeTwin(row, twinOf, dead));
+
+  // What may still be an asset already counted: a quiet position here, or one of a connection that
+  // stopped informing something or asks to be connected again. Its lookalike is not saved yet (Pluggy
+  // sends it again in every sync) and nothing is closed because of it.
+  const doubtful: Asset[] = quiet.filter((row) => !left.has(row.external_id));
+  if (fresh.length && others.length) {
+    const links = await db.from("pluggy_items").select("item_id, status").eq("user_id", userId);
+    fail(links.error);
+    const suspect = new Set([
+      ...((links.data ?? []) as { item_id: string; status: string | null }[])
+        .filter((link) => /error|waiting|login|outdated/i.test(link.status ?? "")).map((link) => link.item_id),
+      ...others.filter((row) => row.bank_silent_since).map((row) => row.pluggy_item_id),
+    ]);
+    doubtful.push(...others.filter((row) => suspect.has(row.pluggy_item_id) && !moved.includes(row)));
+  }
+  const waiting = fresh.filter((row) => doubtful.some((old) => lookalike(old, row)));
+  const held = new Set(waiting.map((row) => row.external_id));
+  const kept = rows.filter((row) => !held.has(row.external_id));
 
   const ids = new Map([...known].map(([externalId, row]) => [externalId, row.id]));
-  for (let i = 0; i < rows.length; i += 200) {
-    const upserted = await db.from("investments").upsert(rows.slice(i, i + 200), { onConflict: "user_id,external_id" }).select("id, external_id");
+  for (let i = 0; i < kept.length; i += 200) {
+    const upserted = await db.from("investments").upsert(kept.slice(i, i + 200), { onConflict: "user_id,external_id" }).select("id, external_id");
     fail(upserted.error);
     for (const { id, external_id } of (upserted.data ?? []) as { id: string; external_id: string }[]) ids.set(external_id, id);
   }
 
-  // Leaves the portfolio (the history stays) when it held nothing or something explains it; otherwise it is only marked.
-  const leaving = gone.filter((row) => !holds(row) || isSettled(row));
-  if (leaving.length) {
+  const closing = [...leaving, ...moved].map((row) => row.id);
+  if (closing.length) {
     const closed = await db.from("investments")
       .update({ closed: true, value_cents: 0, gross_cents: 0, as_of: today, bank_silent_since: null, synced_at: new Date().toISOString() })
-      .eq("user_id", userId).in("id", leaving.map((row) => row.id));
+      .eq("user_id", userId).in("id", closing);
     fail(closed.error);
   }
-  const silent = gone.filter((row) => !leaving.includes(row) && !row.bank_silent_since);
+  // A partial answer that brought the lookalike of a position it left out: that one is marked too, so
+  // it shows even if the connection never completes.
+  const unheard = healthy ? [] : quiet.filter((old) => !listed.has(old.external_id) && waiting.some((row) => lookalike(old, row)));
+  const silent = [...gone.filter((row) => !leaving.includes(row)), ...unheard].filter((row) => !row.bank_silent_since);
   if (silent.length) {
     const marked = await db.from("investments").update({ bank_silent_since: today })
       .eq("user_id", userId).in("id", silent.map((row) => row.id));
     fail(marked.error);
-  }
-
-  // The bank connected again as another connection: what the old one stopped informing moved here.
-  if (fresh.length) {
-    const open = await db.from("investments")
-      .select("id, pluggy_item_id, institution, name, matures_on, value_cents, bank_silent_since")
-      .eq("user_id", userId).eq("source", "pluggy").eq("closed", false);
-    fail(open.error);
-    type Other = Pick<Existing, "id" | "name" | "matures_on" | "value_cents" | "bank_silent_since"> & { pluggy_item_id: string; institution: string };
-    const others = ((open.data ?? []) as Other[]).filter((row) => row.pluggy_item_id !== item.id && Number(row.value_cents) > 0);
-    // Only from a connection that informs nothing anymore.
-    const alive = new Set(others.filter((row) => !row.bank_silent_since).map((row) => row.pluggy_item_id));
-    const moved = others.filter((row) => !alive.has(row.pluggy_item_id) && takeTwin(row, row.institution));
-    if (moved.length) {
-      const closed = await db.from("investments")
-        .update({ closed: true, value_cents: 0, gross_cents: 0, as_of: today, bank_silent_since: null, synced_at: new Date().toISOString() })
-        .eq("user_id", userId).in("id", moved.map((row) => row.id));
-      fail(closed.error);
-    }
   }
 
   const movementRows = [...new Map([...movements].flatMap(([externalId, mapped]) => {
@@ -445,5 +500,9 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     fail(stamped.error);
   }
   // Everything it still lists came without a balance and it doesn't collect investments: connect it again.
-  return { status: await markItem(!informed.size && await lacksInvestments() ? "reconnect" : "synced"), imported: rows.length };
+  return {
+    status: await markItem(!informed.size && await lacksInvestments() ? "reconnect" : "synced"),
+    imported: kept.length,
+    ...(held.size && { held: held.size }),
+  };
 }

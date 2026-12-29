@@ -77,6 +77,13 @@ function memoryDb(seed = {}) {
   };
   const calls = [];
   const rpc = async (name, args) => {
+    // What settle_sync records that the next sync reads.
+    if (name === 'settle_sync') {
+      for (const entry of args.p_balances) {
+        const link = tables.pluggy_accounts.find((row) => row.pluggy_account_id === entry.pluggy_account_id);
+        if (link && entry.synced) link.synced_at = new Date().toISOString();
+      }
+    }
     calls.push({ name, args });
     return { data: null, error: null };
   };
@@ -312,13 +319,13 @@ test('invoices from the bank: a year is read once to place old purchases, only n
   const bank = openFinance({ 'pa-card': [bought('old', 200, 'b-old'), bought('new', 1, 'b-new')] });
   const result = await syncItem(db, bank, user, 'item-1');
   assert.equal(result.inserted, 1, 'the old purchase is only used to link its invoice');
-  const [cycle, match] = db.calls;
-  assert.equal(cycle.name, 'set_card_cycle');
-  assert.deepEqual(cycle.args.p_bills, [
+  const [settle] = db.calls;
+  assert.equal(settle.name, 'settle_sync');
+  assert.equal(db.calls.length, 1, 'balances, card cycles and matches go in one request');
+  assert.deepEqual(settle.args.p_cycles[0].p_bills, [
     { id: 'b-old', due: '2026-06-05', closing: null, purchases: ['old'] },
     { id: 'b-new', due: '2027-01-05', closing: '2026-12-28', purchases: ['new'] },
   ]);
-  assert.deepEqual(match, { name: 'match_bank_data', args: { p_user: user } });
   const item = db.tables().pluggy_items[0];
   assert.deepEqual([item.bank_updated_at, item.execution_status, item.stale_products], ['2026-12-28T10:00:00.000Z', 'PARTIAL_SUCCESS', ['creditCards']]);
 });
@@ -327,8 +334,8 @@ test('without invoices (or when the bank refuses them) the card still gets its c
   const db = memoryDb({ pluggy_items: [{ item_id: 'item-1', user_id: user, last_synced_at: null, history_synced_at: null }] });
   const bank = { ...pluggy({ 'pa-card': [tx('t1', 'LOJA', 30)] }), bills: async () => { throw new Error('400'); } };
   await syncItem(db, bank, user, 'item-1');
-  const cycle = db.calls.find((call) => call.name === 'set_card_cycle');
-  assert.deepEqual([cycle.args.p_bills, cycle.args.p_bank_closing, cycle.args.p_bank_due], [[], 3, 10]);
+  const [cycle] = db.calls[0].args.p_cycles;
+  assert.deepEqual([cycle.p_bills, cycle.p_bank_closing, cycle.p_bank_due], [[], 3, 10]);
   assert.equal(db.tables().cards[0].closing_day_source, 'bank');
 });
 

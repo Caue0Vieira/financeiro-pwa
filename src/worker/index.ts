@@ -42,15 +42,21 @@ export type Env = {
 
 /** VAPID "sub": how a push service reaches whoever sends (Apple requires https: or mailto:). */
 const appUrl = "https://financeiro-pwa.cauevieira056.workers.dev";
+/** External requests one invocation may make: the free plan allows 50, and redirects count too. */
+const invocationLimit = 48;
 /** Supabase subrequests the cron's AI categorisation may use after a Pluggy sync. */
 const categorizeBudget = 20;
 type Context = { waitUntil(promise: Promise<unknown>): void };
-/** `server`: the server's Pluggy application, when PLUGGY_CLIENT_ID and _SECRET are set. */
-type Services = { env: Env; db: SupabaseClient; server: Pluggy | null };
+/**
+ * `server`: the server's Pluggy application, when PLUGGY_CLIENT_ID and _SECRET are set.
+ * `budget`: counts every request this invocation makes through `db` and Pluggy.
+ */
+type Services = { env: Env; db: SupabaseClient; server: Pluggy | null; budget: SubrequestBudget };
 
 /** Workers AI pass over the user's uncategorised expenses; never fails the caller. */
-const autoCategorize = ({ env, db }: Services, userId: string) =>
-  env.AI
+const autoCategorize = ({ env, db, budget }: Services, userId: string) =>
+  // Without room, the cron's pass gets to them.
+  env.AI && budget.left >= 6
     ? categorizePending(db, env.AI, userId).catch((error) => {
       console.error("ai categorize", userId, error);
       return 0;
@@ -91,17 +97,17 @@ const credentialsKey = (env: Env) => {
   return key;
 };
 
-async function ownAppFrom(env: Env, row: CredentialsRow): Promise<OwnApp> {
+async function ownAppFrom(env: Env, row: CredentialsRow, request?: typeof fetch): Promise<OwnApp> {
   const secret = await openSecret(row.client_secret, credentialsKey(env), row.user_id);
-  return { clientId: row.client_id, webhookId: row.webhook_id, pluggy: pluggyClient(row.client_id, secret) };
+  return { clientId: row.client_id, webhookId: row.webhook_id, pluggy: pluggyClient(row.client_id, secret, request) };
 }
 
 /** The user's own Pluggy application (Perfil → Open Finance), or null when they have none. */
-async function ownApp({ env, db }: Services, userId: string) {
+async function ownApp({ env, db, budget }: Services, userId: string) {
   const { data, error } = await db.from("pluggy_credentials")
     .select("user_id, client_id, client_secret, webhook_id").eq("user_id", userId).maybeSingle();
   if (error) throw error;
-  return data ? ownAppFrom(env, data as CredentialsRow) : null;
+  return data ? ownAppFrom(env, data as CredentialsRow, budget.fetch) : null;
 }
 
 function serverApp({ server }: Services) {
@@ -170,9 +176,8 @@ async function registerItem(services: Services, request: Request, context: Conte
     });
     if (saved.error) throw saved.error;
   }
-  const result = await syncItem(services.db, pluggy, userId, item.id);
-  context.waitUntil(autoCategorize(services, userId));
-  context.waitUntil(refreshMarket(services.env));
+  const result = await syncItem(services.db, pluggy, userId, item.id, { budget: services.budget });
+  context.waitUntil(afterSync(services, userId, result.inserted));
   return json(result);
 }
 
@@ -217,7 +222,7 @@ async function saveApp(services: Services, request: Request) {
     throw new HttpError(409, "Desconecte os bancos da aplicação atual antes de trocar de aplicação.");
   }
 
-  const pluggy = pluggyClient(id, secret);
+  const pluggy = pluggyClient(id, secret, services.budget.fetch);
   await pluggy.verify().catch((failure) => {
     if (failure instanceof PluggyError) throw new HttpError(400, "A Pluggy não aceitou esse Client ID e Client Secret.");
     throw failure;
@@ -291,9 +296,8 @@ async function syncOne(services: Services, request: Request, context: Context, i
   const pluggy = await appFor(services, userId, (await ownedItem(services, userId, itemId)).own);
   // Meu Pluggy items refuse PATCH (they follow the original connection's daily sync); ignore.
   await pluggy.refreshItem(itemId).catch(() => undefined);
-  const result = await syncItem(services.db, pluggy, userId, itemId);
-  context.waitUntil(autoCategorize(services, userId));
-  context.waitUntil(refreshMarket(services.env));
+  const result = await syncItem(services.db, pluggy, userId, itemId, { budget: services.budget });
+  context.waitUntil(afterSync(services, userId, result.inserted));
   return json(result);
 }
 
@@ -306,9 +310,8 @@ async function syncStalest(services: Services, request: Request, context: Contex
   const stalest = data?.[0];
   if (!stalest) return json({ inserted: 0 });
   const pluggy = await appFor(services, userId, Boolean(stalest.own_app));
-  const result = await syncItem(services.db, pluggy, userId, stalest.item_id as string);
-  context.waitUntil(autoCategorize(services, userId));
-  context.waitUntil(refreshMarket(services.env));
+  const result = await syncItem(services.db, pluggy, userId, stalest.item_id as string, { budget: services.budget });
+  context.waitUntil(afterSync(services, userId, result.inserted));
   return json(result);
 }
 
@@ -387,9 +390,9 @@ async function handleEvent(services: Services, userId: string, event: WebhookEve
     case "item/updated":
     case "transactions/created":
       // Fewer investment movement reads than a user-started sync: the webhook shares one invocation with the AI pass and the push.
-      await syncItem(db, await app(), userId, event.itemId!, { maxMovementReads: 3 });
-      await autoCategorize(services, userId);
-      await notifyLargeExpenses(services.env, userId);
+      const { inserted } = await syncItem(db, await app(), userId, event.itemId!, { maxMovementReads: 3, budget: services.budget });
+      if (inserted) await autoCategorize(services, userId);
+      await notifyLargeExpenses(services, userId);
       break;
   }
 }
@@ -448,7 +451,7 @@ async function webhook(services: Services, request: Request, context: Context) {
     if (seen.error?.code === "23505") return json({ ok: true, duplicate: true });
     if (seen.error) throw seen.error;
   }
-  const app = async () => (source.own ? (await ownAppFrom(services.env, source.row)).pluggy : serverApp(services));
+  const app = async () => (source.own ? (await ownAppFrom(services.env, source.row, services.budget.fetch)).pluggy : serverApp(services));
 
   // Pluggy expects a 2xx within 10 s: answer now, work after the response. Pluggy won't resend
   // after the 2xx, so a failed update or delete goes to the cron's retry queue.
@@ -506,14 +509,14 @@ async function syncStalestItem(services: Services) {
     const pluggy = await appFor(services, user_id, Boolean(own_app))
       .catch((failure) => console.error("pluggy scheduled sync app", item_id, failure));
     if (!pluggy) continue;
-    await syncItem(services.db, pluggy, user_id, item_id)
+    await syncItem(services.db, pluggy, user_id, item_id, { budget: services.budget })
       .catch((failure) => console.error("pluggy scheduled sync", item_id, failure));
     break;
   }
   // Also covers CSV/OFX imports and anything a previous pass missed. Its own budget, because the
   // sync above already spent part of this invocation's subrequests; users left over wait an hour.
   if (services.env.AI) {
-    const budget = new SubrequestBudget(categorizeBudget);
+    const budget = new SubrequestBudget(Math.min(categorizeBudget, services.budget.left), services.budget.fetch);
     await categorizeEveryone(database(services.env, budget.fetch), services.env.AI, budget)
       .catch((failure) => console.error("ai scheduled categorize", failure));
   }
@@ -532,16 +535,25 @@ const database = (env: Env, fetcher?: typeof fetch) =>
  * and stops there instead of eating into the sync that runs in the same invocation.
  */
 const marketBudget = 14;
-const refreshMarket = (env: Env) => {
-  const budget = new SubrequestBudget(marketBudget);
-  return refreshMarketData(database(env, budget.fetch), budget.fetch);
+const refreshMarket = async (env: Env, invocation: SubrequestBudget) => {
+  const room = Math.min(marketBudget, invocation.left);
+  if (room < 2) return;
+  const budget = new SubrequestBudget(room, invocation.fetch);
+  await refreshMarketData(database(env, budget.fetch), budget.fetch);
 };
 
-function servicesFor(env: Env): Services {
+/** After a sync the app is waiting for: the AI pass over what arrived, then the market data. One at a time, they share the invocation's limit. */
+async function afterSync(services: Services, userId: string, inserted: number) {
+  if (inserted) await autoCategorize(services, userId);
+  await refreshMarket(services.env, services.budget);
+}
+
+function servicesFor(env: Env, budget = new SubrequestBudget(invocationLimit)): Services {
   return {
     env,
-    db: database(env),
-    server: serverConfigured(env) ? pluggyClient(env.PLUGGY_CLIENT_ID!, env.PLUGGY_CLIENT_SECRET!) : null,
+    budget,
+    db: database(env, budget.fetch),
+    server: serverConfigured(env) ? pluggyClient(env.PLUGGY_CLIENT_ID!, env.PLUGGY_CLIENT_SECRET!, budget.fetch) : null,
   };
 }
 
@@ -555,10 +567,10 @@ const pushConfigured = (env: Env) => Boolean(env.SUPABASE_URL && env.SUPABASE_SE
  * Right after a webhook import: tells the user about large purchases at once instead of waiting
  * for the cron. Few subrequests, since the sync already spent most of this invocation's.
  */
-async function notifyLargeExpenses(env: Env, userId: string) {
+async function notifyLargeExpenses({ env, budget: invocation }: Services, userId: string) {
   const keys = vapidKeys(env);
   if (!keys) return;
-  const budget = new SubrequestBudget(8);
+  const budget = new SubrequestBudget(Math.min(8, invocation.left), invocation.fetch);
   await runNotices(database(env, budget.fetch), budget, keys, { userId, kinds: ["large_expense"] })
     .catch((error) => console.error("push after webhook", userId, error));
 }
@@ -573,10 +585,12 @@ async function scheduledWork(env: Env, now: Date) {
   const pluggyReady = configured(env);
   const keys = vapidKeys(env);
   const { hour, date } = saoPauloClock(now);
+  // Everything this run requests counts against the same limit.
+  const invocation = new SubrequestBudget(invocationLimit);
   // Whether this run already spent its subrequests on summaries or notices.
   let busy = false;
   if (env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY && (hour % 2 === 1 || !pluggyReady)) {
-    const budget = new SubrequestBudget(45);
+    const budget = new SubrequestBudget(45, invocation.fetch);
     const db = database(env, budget.fetch);
     // Day 1 (with days 2 and 3 to catch up): last month's summary; only missing ones are created.
     if (Number(date.slice(8, 10)) <= 3 && hour >= 9) {
@@ -598,8 +612,8 @@ async function scheduledWork(env: Env, now: Date) {
     }
   }
   // Market data on odd hours only (even hours go to the bank sync), with or without Pluggy; user-triggered syncs refresh it too.
-  if (marketRefreshDue(hour, env)) await refreshMarket(env);
-  if (pluggyReady && !busy) await syncStalestItem(servicesFor(env));
+  if (marketRefreshDue(hour, env)) await refreshMarket(env, invocation);
+  if (pluggyReady && !busy) await syncStalestItem(servicesFor(env, invocation));
 }
 
 /**

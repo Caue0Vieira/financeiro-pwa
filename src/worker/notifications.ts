@@ -21,17 +21,30 @@ class BudgetExceeded extends Error {}
 /** Counts subrequests (Supabase and push services) and refuses past the limit. */
 export class SubrequestBudget {
   used = 0;
+  /** Kept aside for the last writes of a task; see hold(). */
+  held = 0;
+  /** A request was refused for lack of room. */
+  refused = false;
   readonly limit: number;
-  constructor(limit: number) {
+  private readonly base: typeof fetch;
+  /** `base` lets a smaller budget count against the invocation's too. */
+  constructor(limit: number, base: typeof fetch = (input, init) => fetch(input, init)) {
     this.limit = limit;
+    this.base = base;
   }
   get left() {
-    return this.limit - this.used;
+    return this.limit - this.held - this.used;
+  }
+  hold(count: number) {
+    this.held = count;
   }
   readonly fetch: typeof fetch = (input, init) => {
-    if (this.used >= this.limit) return Promise.reject(new BudgetExceeded("subrequest budget"));
+    if (this.left <= 0) {
+      this.refused = true;
+      return Promise.reject(new BudgetExceeded("subrequest budget"));
+    }
     this.used++;
-    return fetch(input, init);
+    return this.base(input, init);
   };
 }
 

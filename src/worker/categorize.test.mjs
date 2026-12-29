@@ -36,10 +36,13 @@ function fakeDb(pending) {
       neq: () => builder,
       is: () => builder,
       in: (column, value) => (state.filters.push(['in', column, value]), builder),
+      or: () => builder,
       order: () => builder,
       limit: () => builder,
       update: (values) => ((state.update = values), builder),
       then: (resolve) => {
+        // The reservation returns the rows it took.
+        if (state.update?.ai_asked_at) return resolve({ data: pending, error: null });
         if (state.update) {
           updates.push({ values: state.update, ids: state.filters.find(([, c]) => c === 'id')[2] });
           return resolve({ error: null });

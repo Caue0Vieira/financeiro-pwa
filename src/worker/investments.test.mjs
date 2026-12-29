@@ -253,7 +253,7 @@ test('a redemption the bank reports still closes it, read now or saved earlier',
   assert.deepEqual(state(db)['inv-lci'].slice(0, 2), [true, 0]);
 });
 
-test('an old or small withdrawal does not explain it, and a balance above zero is never zeroed', async () => {
+test('an old or small withdrawal does not explain it, not even with a balance above zero', async () => {
   const db = memoryDb({ pluggy_items: seedItem() });
   await syncInvestments(db, pluggyFake({ investments: [cdb, stock, lci] }), user, item);
   await syncInvestments(db, pluggyFake({
@@ -261,7 +261,7 @@ test('an old or small withdrawal does not explain it, and a balance above zero i
     transactions: {
       'inv-cdb': [sell('tx-old', '2026-06-29', 11_000)],
       'inv-petr4': [sell('tx-part', '2026-12-28', 500)],
-      'inv-lci': [sell('tx-all', '2026-12-28', 5_200)],
+      'inv-lci': [sell('tx-lci', '2026-12-28', 1_000)],
     },
   }), user, item);
   assert.deepEqual(Object.values(state(db)).map(([closed, value]) => [closed, value]), [[false, 1_045_033], [false, 350_000], [false, 520_000]]);
@@ -297,6 +297,87 @@ test('withdrawals typed by hand have no bank id and all count', async () => {
   }
   await syncInvestments(db, pluggyFake({ investments: [withdrawn(cdb)], transactions: {} }), user, item);
   assert.equal(state(db)['inv-cdb'][0], true);
+});
+
+test('withdrawn in full while still carrying a balance: the redemption closes it, maturity or a twin do not', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const matured = { ...lci, dueDate: '2026-12-20' };
+  await syncInvestments(db, pluggyFake({ investments: [cdb, matured] }), user, item);
+  await syncInvestments(db, pluggyFake({
+    investments: [{ ...cdb, status: 'TOTAL_WITHDRAWAL' }, { ...matured, status: 'TOTAL_WITHDRAWAL' }],
+    transactions: { 'inv-cdb': [sell('tx-r', '2026-12-20', 10_450.33)] },
+  }), user, item);
+  assert.deepEqual(Object.values(state(db)).map(([closed, value]) => [closed, value]), [[true, 0], [false, 520_000]]);
+});
+
+const dayAgo = (n) => new Date(Date.parse(today) - n * 86_400_000).toISOString().slice(0, 10);
+
+test('the partial redemption stays discounted for a position quiet for more than 90 days', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  const transactions = { 'inv-cdb': [sell('tx-p', dayAgo(102), 5_000)] };
+  await syncInvestments(db, pluggyFake({ investments: [at(1_000, dayAgo(100)), stock] }), user, item);
+  const [{ id }] = db.tables().investments;
+  db.tables().investment_valuations = [[104, 600_000], [100, 100_000]].map(([n, value_cents]) => ({ user_id: user, investment_id: id, snapshot_on: dayAgo(n), value_cents }));
+  await syncInvestments(db, pluggyFake({ investments: [withdrawn(cdb), stock], transactions }), user, item);
+  assert.deepEqual(state(db)['inv-cdb'].slice(0, 2), [false, 100_000]);
+});
+
+test('with the older values cut off a full answer, a withdrawal up to the balance date does not count', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: [at(1_000, '2026-12-22'), stock] }), user, item);
+  const [{ id }] = db.tables().investments;
+  db.tables().investment_valuations = Array.from({ length: 1000 }, () => ({ user_id: user, investment_id: id, snapshot_on: '2026-12-22', value_cents: 100_000 }));
+  const transactions = { 'inv-cdb': [sell('tx-p', '2026-12-20', 5_000)] };
+  await syncInvestments(db, pluggyFake({ investments: [withdrawn(cdb), stock], transactions }), user, item);
+  assert.equal(state(db)['inv-cdb'][0], false);
+});
+
+test('something alike bought later does not close a quiet position while others are still informed', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: [cdb, stock] }), user, item);
+  await syncInvestments(db, pluggyFake({ investments: [withdrawn(cdb), stock] }), user, item);
+  db.tables().investments[0].bank_silent_since = dayAgo(7);
+  await syncInvestments(db, pluggyFake({ investments: [withdrawn(cdb), stock, { ...cdb, id: 'inv-cdb-2' }] }), user, item);
+  assert.equal(state(db)['inv-cdb'][0], false);
+});
+
+test('everything quiet for days and back under new ids (connected again) is not counted twice', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: [cdb, stock] }), user, item);
+  await syncInvestments(db, pluggyFake({ investments: [withdrawn(cdb), withdrawn(stock)] }), user, item);
+  for (const row of db.tables().investments) row.bank_silent_since = dayAgo(7);
+  await syncInvestments(db, pluggyFake({ investments: [{ ...cdb, id: 'inv-cdb-2' }, { ...stock, id: 'inv-petr4-2' }] }), user, item);
+  assert.deepEqual(Object.values(state(db)).map(([closed, value]) => [closed, value]), [[true, 0], [true, 0], [false, 1_045_033], [false, 350_000]]);
+});
+
+test('a new connection takes over what a quiet one stopped informing, and leaves a live one alone', async () => {
+  for (const quiet of [true, false]) {
+    const db = memoryDb({ pluggy_items: [...seedItem(), { item_id: 'item-2', user_id: user }] });
+    await syncInvestments(db, pluggyFake({ investments: [cdb, stock] }), user, item);
+    await syncInvestments(db, pluggyFake({ investments: quiet ? [withdrawn(cdb), withdrawn(stock)] : [withdrawn(cdb), stock] }), user, item);
+    await syncInvestments(db, pluggyFake({ investments: [{ ...cdb, id: 'inv-cdb-2' }] }), user, { ...item, id: 'item-2' });
+    assert.deepEqual(state(db)['inv-cdb'].slice(0, 2), quiet ? [true, 0] : [false, 1_045_033], `quiet=${quiet}`);
+    assert.equal(state(db)['inv-petr4'][0], false);
+  }
+});
+
+test('positions that all come without a balance, on a connection made without investments, ask to connect again', async () => {
+  const without = { ...item, products: ['ACCOUNTS', 'TRANSACTIONS'] };
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, item);
+  assert.equal((await syncInvestments(db, pluggyFake({ investments: [withdrawn(cdb)] }), user, without)).status, 'reconnect');
+  assert.equal(db.tables().pluggy_items[0].investments_status, 'reconnect');
+  assert.equal((await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, without)).status, 'synced');
+});
+
+test('a position the owner confirmed as redeemed does not come back empty', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, item);
+  Object.assign(db.tables().investments[0], { closed: true, value_cents: 0 });
+  await syncInvestments(db, pluggyFake({ investments: [at(0, '2026-12-28')] }), user, item);
+  assert.equal(state(db)['inv-cdb'][0], true);
+  await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, item);
+  assert.deepEqual(state(db)['inv-cdb'].slice(0, 2), [false, 1_045_033], 'the bank informing a balance again reopens it');
 });
 
 test('many positions vanishing at once stay, marked', async () => {

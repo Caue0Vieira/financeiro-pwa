@@ -29,6 +29,8 @@ export function createDemoService(): FinanceService {
   ];
   const investmentMovements: InvestmentMovement[] = [...portfolio.movements];
   let investmentPlan: InvestmentPlan | null = null;
+  /** Confirmed as redeemed, kept for the undo. */
+  const redeemed = new Map<string, Investment>();
   const savedInstallmentProposals = new Set<string>();
   const recurrences: Recurrence[] = [
     { id: 'internet', description: 'Internet residencial', amount: -11990, kind: 'expense', category: 'Moradia', startMonth: month, day: 26 },
@@ -396,6 +398,23 @@ export function createDemoService(): FinanceService {
           for (const movement of investmentMovements.filter(({ investmentId }) => investmentId === action.id))
             remove(investmentMovements, movement.id);
           return;
+        case 'confirmInvestmentRedeemed': {
+          const held = investments.find(({ id }) => id === action.id);
+          if (!held?.bankSilentSince) {
+            if (redeemed.has(action.id)) return;
+            throw new Error('Este investimento não está esperando confirmação de resgate.');
+          }
+          redeemed.set(held.id, held);
+          remove(investments, held.id);
+          return;
+        }
+        case 'undoInvestmentRedeemed': {
+          const held = redeemed.get(action.id);
+          if (!held) throw new Error('Não há resgate recente para desfazer neste investimento.');
+          redeemed.delete(action.id);
+          put(investments, held);
+          return;
+        }
         case 'saveInvestmentMovement':
           if (!investments.some(({ id }) => id === action.movement.investmentId))
             throw new Error('Investimento não encontrado.');

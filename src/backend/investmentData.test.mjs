@@ -118,16 +118,18 @@ test('a held position reaches the screen with no result and no yield, only what 
   }
 });
 
-test('8: fixed income the bank stopped informing, or past maturity, stays at the last value: no curve', () => {
+test('8: fixed income the bank stopped informing stays at the last value; a matured one stops at maturity', () => {
   const market = { rates: ratesFromRows(['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-28'].map((ref_date) => ({ series: 'cdi', ref_date, value: 0.05 }))), treasury: [] };
   const row = { id: 'c', name: 'CDB', contributed_cents: 1000000, bank_cost_cents: 1000000, value_cents: 1045033, as_of: '2026-12-18', asset_class: 'fixed_income',
     source: 'pluggy', indexer: 'cdi', rate_pct: 110, issued_on: '2026-06-01', matures_on: '2028-06-01' };
   const shown = (change) => withAnalysis(investmentFromRow({ ...row, ...change }), market, '2026-12-29');
   assert.ok(shown({}).value > 1045033, 'informed and running: the curve still moves it');
-  for (const change of [{ bank_silent_since: '2026-12-22' }, { matures_on: '2026-12-20' }]) {
-    const held = shown(change);
-    assert.deepEqual([held.value, held.analysis.basis, held.analysis.estimated, held.analysis.curve], [1045033, 'reported', false, undefined]);
-  }
+  const held = shown({ bank_silent_since: '2026-12-22' });
+  assert.deepEqual([held.value, held.analysis.basis, held.analysis.estimated, held.analysis.curve], [1045033, 'reported', false, undefined]);
+  const matured = { matures_on: '2026-12-22' };
+  assert.equal(shown(matured).value, withAnalysis(investmentFromRow({ ...row, ...matured }), market, '2026-12-22').value);
+  assert.ok(shown(matured).value < shown({}).value);
+  assert.equal(shown({ ...matured, bank_silent_since: '2026-12-22' }).value, 1045033);
   const facts = assistantFacts({ month: '2026-12', invested: 1045033, investments: [shown({ bank_silent_since: '2026-12-22' })], accounts: [], recent: [] }, ['portfolio']);
   assert.match(facts, /sem atualização desde 2026-12-18/);
   assert.match(facts, /não calcular ganho/);

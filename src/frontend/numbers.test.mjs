@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { bankMoment, missingText, oldBank, oldBankText, paidBills, paidByItself, questions, questionTitle, toPayNow, whyText } from './numbers.ts';
+import { bankMoment, missingText, quietSince, oldBank, oldBankText, paidBills, paidByItself, questions, questionTitle, toPayNow, whyText } from './numbers.ts';
 
 const now = new Date('2026-12-29T15:00:00Z');
 const bank = (name, bankUpdatedAt, stale = []) => ({ itemId: name, name, accountIds: [], bankUpdatedAt, stale });
@@ -72,4 +72,15 @@ test('a pagar muda de nome quando uma parte falhou e deixa as faturas de fora', 
   // Paid according to the bank: the server already left it out.
   const paidByBank = panel({ toPay: 2000, invoices: [{ total: 3000, paid: 0, bill: { total: 3000, paid: 3000 } }] });
   assert.equal(toPayNow(paidByBank).value, 2000);
+});
+
+test('a connection dated today with no entry for days says the day of the last one instead', () => {
+  const since = (bankUpdatedAt, lastEntryOn) => quietSince({ bankUpdatedAt, lastEntryOn }, now);
+  assert.equal(since('2026-12-29T13:00:00Z', '2026-12-24'), '2026-12-24');
+  // A weekend without buying anything keeps the date of the update.
+  assert.equal(since('2026-12-29T13:00:00Z', '2026-12-27'), null);
+  assert.equal(since('2026-12-25T03:21:00Z', '2026-12-24'), null);
+  assert.equal(since(null, '2026-12-24'), '2026-12-24');
+  assert.equal(since('2026-12-29T13:00:00Z', null), null);
+  assert.equal(quietSince(undefined, now), null);
 });

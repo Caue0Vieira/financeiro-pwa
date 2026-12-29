@@ -17,6 +17,8 @@ export interface PanelBank {
   accountIds: string[];
   /** When the bank last sent data. */
   bankUpdatedAt: string | null;
+  /** Day of the newest entry this connection has from its bank. */
+  lastEntryOn?: string | null;
   /** Products the last bank update did not bring. */
   stale: BankProduct[];
   /** A sync failed after the last one that went through. */

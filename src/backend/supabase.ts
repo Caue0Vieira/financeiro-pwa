@@ -180,6 +180,23 @@ export function createSupabaseService(
   const syncAll = oneAtATime(async (onProgress) => syncBanks(await bankConnections.list(), syncConnection, onProgress));
   let syncOwner: string | undefined;
   const recentFailures = () => db.from("sync_errors").select(errorColumns).order("created_at", { ascending: false }).limit(100);
+  /** The day of the newest entry each connection has from its bank. A read that fails says nothing. */
+  async function lastBankEntries(links: { item_id?: string | null; account_id?: string | null; card_id?: string | null }[]) {
+    const found = new Map<string, string>();
+    await Promise.all([...new Set(links.map((link) => link.item_id))].map(async (item) => {
+      const mine = links.filter((link) => item && link.item_id === item);
+      const parts = (["account_id", "card_id"] as const).flatMap((column) => {
+        const ids = mine.flatMap((link) => link[column] ?? []);
+        return ids.length ? [`${column}.in.(${ids.join(",")})`] : [];
+      });
+      if (!parts.length) return;
+      // Up to today: installments announced for later days are not entries that came.
+      const { data } = await db.from("transactions").select("occurred_on").eq("source", "pluggy").eq("status", "confirmed")
+        .lte("occurred_on", todayInSaoPaulo()).or(parts.join(",")).order("occurred_on", { ascending: false }).limit(1);
+      if (data?.[0]) found.set(item!, String(data[0].occurred_on).slice(0, 10));
+    }));
+    return found;
+  }
   const bankConnections: TrackedBankConnections = {
     app: () => api("app", "GET"),
     saveApp: (clientId, clientSecret) => api<{ own: PluggyApp }>("app", "PUT", { clientId, clientSecret }).then((r) => r.own),
@@ -194,12 +211,15 @@ export function createSupabaseService(
       if (error) ({ data, error } = await db.from("pluggy_items").select(columns).order("created_at"));
       fail(error);
       // Only a warning line: a missing table or a failed read never hides the connections.
-      const failures = ((await recentFailures()).data ?? []) as ErrorRow[];
+      const [failed, links] = await Promise.all([recentFailures(), db.from("pluggy_accounts").select("item_id, account_id, card_id")]);
+      const failures = (failed.data ?? []) as ErrorRow[];
+      const entries = await lastBankEntries(links.data ?? []);
       return ((data ?? []) as any[]).map((x) => {
         const problem = failures.find((row) => row.item_id === x.item_id);
         return {
           itemId: x.item_id, bank: x.connector_name, status: x.status, lastSyncedAt: x.last_synced_at, ownApp: Boolean(x.own_app),
           investments: x.investments_status ?? null, bankUpdatedAt: x.bank_updated_at ?? null,
+          lastEntryOn: entries.get(x.item_id) ?? null,
           lastProblem: problem ? { at: problem.created_at, stage: problem.stage, code: problem.code } : null,
         };
       });
@@ -1105,7 +1125,9 @@ export function createSupabaseService(
       const paid = new Map<string, number>(invoices.map((i: any) => [i.card_id, payments
         .filter((p: any) => p.invoice_id === i.id)
         .reduce((total: number, p: any) => total + Number(p.amount_cents), 0)]));
-      const [{ bills, failed: billsFailed }, projected] = await Promise.all([readBills(db), loadProjected(db, month)]);
+      const [{ bills, failed: billsFailed }, projected, lastEntries] = await Promise.all([
+        readBills(db), loadProjected(db, month), lastBankEntries(bankBalances.data ?? []),
+      ]);
       const built = buildInvoices({ month, cards: cards as any[], charges: invoiceEntries, paid, overrides: dateOverrides, bills, projected });
       const links = invoices.flatMap((i: any) => payments.filter((p: any) => p.invoice_id === i.id)
         .map((p: any) => ({ card_id: i.card_id as string, transaction_id: p.transaction_id as string })));
@@ -1143,7 +1165,7 @@ export function createSupabaseService(
       const failedParts = [...billsFailed, ...gapFailed, ...extras.failed];
       return {
         matches: extras.matches,
-        banks: extras.banks,
+        banks: extras.banks.map((bank) => ({ ...bank, lastEntryOn: lastEntries.get(bank.itemId) ?? null })),
         month,
         profile: { name: profile[0]?.name ?? "", avatarUrl },
         received,

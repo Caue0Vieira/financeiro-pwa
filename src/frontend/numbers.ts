@@ -30,6 +30,21 @@ export function bankMoment(iso: string, now = new Date()) {
   return `em ${shortDay(day)} às ${time}`;
 }
 
+/** Days a bank may go without an entry before the date of its last update stops being said. */
+const quietDays = 2;
+
+/**
+ * Pluggy may date a connection today while the bank has sent nothing new. With no entry for days
+ * before that date, what can be said is when the last one is from: returns that day, or null.
+ */
+export function quietSince(bank: { bankUpdatedAt?: string | null; lastEntryOn?: string | null } | null | undefined, now = new Date()) {
+  const last = bank?.lastEntryOn;
+  if (!last) return null;
+  const said = dayIn(bank.bankUpdatedAt ? new Date(bank.bankUpdatedAt) : now);
+  return (Date.parse(said) - Date.parse(last)) / 86_400_000 > quietDays ? last : null;
+}
+export const lastEntryText = (day: string) => `Último lançamento do banco em ${shortDay(day)}`;
+
 /** The connection that waited longest for its bank, when it is 48 h or more. */
 export function oldBank(banks: PanelBank[] | undefined, now = new Date()) {
   const dated = (banks ?? []).filter((bank) => bank.bankUpdatedAt)

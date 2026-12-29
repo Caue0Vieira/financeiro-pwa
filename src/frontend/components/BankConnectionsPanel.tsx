@@ -3,7 +3,7 @@ import type { BankSyncStep, TrackedBankConnections } from "../../backend/bankSyn
 import type { BankConnection, BankConnections } from "../../contracts";
 import { BankIcon } from "./BankIcon";
 import { failedSince } from "../../backend/panel";
-import { bankMoment, failedSyncText } from "../numbers";
+import { bankMoment, failedSyncText, lastEntryText, quietSince } from "../numbers";
 import { Icon } from "./common";
 import { PanelSkeleton } from "./Skeleton";
 import { PluggyAppForm } from "./PluggyAppForm";
@@ -202,6 +202,7 @@ export function BankConnectionsPanel({
       )}
       {list.map((item) => {
         const step = progress.find(({ itemId }) => itemId === item.itemId);
+        const quiet = quietSince(item);
         return (
         <div className="bank-connection" key={item.itemId}>
           <div className="transaction">
@@ -211,6 +212,7 @@ export function BankConnectionsPanel({
               <span aria-live="polite">{step ? progressLabel(step)
                 : needsAttention(item.status) ? "Precisa reconectar"
                 : item.investments === "reconnect" ? "Esta conexão ainda não traz os seus investimentos"
+                : quiet ? lastEntryText(quiet)
                 : item.bankUpdatedAt ? `Banco atualizou ${bankMoment(item.bankUpdatedAt)}`
                 : syncedLabel(item.lastSyncedAt)}</span>
             </span>

@@ -6,7 +6,7 @@ import { OldDataNotice, PartError } from "../components/BankNumbers";
 import { Icon, PageHeading } from "../components/common";
 import { dateInMonth } from "../../date";
 import { dateLabel, money, monthName } from "../format";
-import { bankMoment, failed, failedSyncText, missingText } from "../numbers";
+import { bankMoment, failed, failedSyncText, lastEntryText, missingText, quietSince } from "../numbers";
 import type { FinanceCommands, OpenEditor, Page } from "../types";
 import { useOnline } from "../useOnline";
 
@@ -188,6 +188,7 @@ export default function Cards({
       {banks.map(({ account, cards: bankCards, connection }) => {
         const partial = connection && connection.stale.length > 0 && !warned.has(connection.itemId) ? connection : undefined;
         if (partial) warned.add(partial.itemId);
+        const quiet = quietSince(connection);
         return (
           <section className="panel screen-list bank-group" key={account.id} aria-label={account.name}>
             <header className="bank-head">
@@ -196,6 +197,7 @@ export default function Cards({
                 <strong>{account.name}</strong>
                 <span>
                   {banksFailed ? "Não carregou agora"
+                    : quiet ? lastEntryText(quiet)
                     : connection?.bankUpdatedAt ? `Banco atualizou ${bankMoment(connection.bankUpdatedAt)}`
                     : account.balanceSyncedAt ? syncedLabel(account.balanceSyncedAt)
                     : account.balance === undefined ? "Saldo disponível com o Open Finance" : "Saldo em conta"}

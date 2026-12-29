@@ -546,6 +546,8 @@ export interface BankConnection {
   ownApp: boolean;
   /** When the bank last sent data; lastSyncedAt is only when the app read it (column bank_updated_at). */
   bankUpdatedAt?: string | null;
+  /** Day of the newest entry this connection has from its bank. */
+  lastEntryOn?: string | null;
   /** Pluggy executionStatus, e.g. SUCCESS or PARTIAL_SUCCESS (column execution_status). */
   executionStatus?: string | null;
   /** Products the last bank update did not bring (column stale_products). */

@@ -233,24 +233,19 @@ type Existing = {
 /**
  * A quantity or a cost that arrives zeroed (or missing) doesn't erase what was known, while what is
  * held can be taken to be the same. Another quantity without a cost drops the old cost; a balance
- * that looks like a partial sale with no quantity drops both: they would give a wrong average and
- * result. A share or ETF price moves either way, so any change counts; other balances only grow on
- * their own, so only a fall does (1% of slack). Outside shares and ETFs, a balance more than 2% up
- * with no cost looks like a new application (the quantity says nothing there), so the old cost goes too.
+ * that moved with no quantity (a partial sale looks like that) drops both: they would give a wrong
+ * average and result. Outside shares and ETFs the quantity doesn't show a new application, so a cost
+ * only holds for the reading that brought it: a lost number is better than a gain that isn't there.
  */
 function keepKnown<Row extends { quantity: number | null; bank_cost_cents: number | null; closed: boolean; value_cents: number; pluggy_type: string }>(
   row: Row, before: Existing | undefined,
 ): Row {
   if (!before || row.closed) return row;
-  const stock = row.pluggy_type === "EQUITY" || row.pluggy_type === "ETF";
-  const moved = stock ? row.value_cents !== Number(before.value_cents) : row.value_cents < Number(before.value_cents) * 0.99;
-  if (!row.quantity && row.value_cents > 0 && moved) return { ...row, quantity: null };
-  if (!stock && row.bank_cost_cents === null && row.value_cents > 0 && row.value_cents > Number(before.value_cents) * 1.02) {
-    return { ...row, quantity: row.quantity || (before.quantity === null ? row.quantity : Number(before.quantity)) };
-  }
+  if (!row.quantity && row.value_cents > 0 && row.value_cents !== Number(before.value_cents)) return { ...row, quantity: null };
   const known = before.quantity === null ? null : Number(before.quantity);
   const same = !row.quantity || known === null || Math.abs(row.quantity - known) <= 1e-6;
-  return { ...row, quantity: row.quantity || (known ?? row.quantity), bank_cost_cents: row.bank_cost_cents ?? (same ? before.bank_cost_cents : null) };
+  const tradable = row.pluggy_type === "EQUITY" || row.pluggy_type === "ETF";
+  return { ...row, quantity: row.quantity || (known ?? row.quantity), bank_cost_cents: row.bank_cost_cents ?? (tradable && same ? before.bank_cost_cents : null) };
 }
 /** Listed with nothing in it: no units, no cost and nothing applied to add to any total. */
 const withNothing = <Row extends object>(row: Row) => ({ ...row, quantity: null, bank_cost_cents: null, contributed_cents: 0 });

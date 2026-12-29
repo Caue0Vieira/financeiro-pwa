@@ -344,6 +344,22 @@ test('invoices from the bank: a year is read once to place old purchases, only n
   assert.deepEqual([item.bank_updated_at, item.execution_status, item.stale_products], ['2026-12-28T10:00:00.000Z', 'PARTIAL_SUCCESS', ['creditCards']]);
 });
 
+test('parts the bank did not send date the connection by their own last data, not by the date Pluggy gives it', async () => {
+  const dated = async (statusDetail, lastUpdatedAt = '2026-12-29T09:00:00.000Z') => {
+    const db = memoryDb({ pluggy_items: [{ item_id: 'item-1', user_id: user, last_synced_at: new Date().toISOString(), history_synced_at: today }] });
+    const bank = openFinance({ 'pa-card': [] });
+    const item = await bank.item();
+    await syncItem(db, { ...bank, item: async () => ({ ...item, lastUpdatedAt, statusDetail }) }, user, 'item-1');
+    return db.tables().pluggy_items[0].bank_updated_at;
+  };
+  const old = (at) => ({ isUpdated: false, lastUpdatedAt: at });
+  assert.equal(await dated({ accounts: old('2026-12-26T10:00:00.000Z'), transactions: old('2026-12-25T03:21:00.000Z') }), '2026-12-25T03:21:00.000Z');
+  // What did come, investments (dated one by one) and a part without a date change nothing.
+  assert.equal(await dated({ accounts: { isUpdated: true, lastUpdatedAt: '2026-12-01T00:00:00.000Z' }, investments: old('2026-12-01T00:00:00.000Z'), creditCards: { isUpdated: false } }), '2026-12-29T09:00:00.000Z');
+  assert.equal(await dated({ accounts: old('2026-12-25T03:21:00.000Z') }, null), '2026-12-25T03:21:00.000Z');
+  assert.equal(await dated(null, null), null);
+});
+
 test('a new bill makes the sync read that cycle again; bank charges already imported are sent to be marked', async () => {
   const db = memoryDb({
     pluggy_items: [{ item_id: 'item-1', user_id: user, last_synced_at: new Date().toISOString(), history_synced_at: today }],

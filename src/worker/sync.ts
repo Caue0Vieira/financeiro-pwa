@@ -177,6 +177,17 @@ const staleProducts = (item: PluggyItem) => ["accounts", "creditCards", "transac
   .filter((product) => item.statusDetail?.[product]?.isUpdated === false);
 
 /**
+ * When the bank last sent data. The connection can be dated today while the bank failed to send its
+ * parts: each one then says the date of the last data it has, and the oldest of them is the answer.
+ * Investments are left out: each position carries its own date.
+ */
+function bankDataAt(item: PluggyItem) {
+  const late = staleProducts(item).filter((product) => product !== "investments")
+    .flatMap((product) => item.statusDetail?.[product]?.lastUpdatedAt ?? []);
+  return [item.lastUpdatedAt ?? [], late].flat().sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+}
+
+/**
  * Recognises paid invoices and recurring bills in what the bank sent (see match_bank_data). Never
  * fails the caller: whatever is left is picked up by the next pass.
  */
@@ -505,7 +516,7 @@ export async function syncItem(
       ...(complete && { last_synced_at: now }),
       ...(complete && !historyDone && !options.dateFrom && { history_synced_at: now }),
       status: item.status ?? null,
-      bank_updated_at: item.lastUpdatedAt ?? null,
+      bank_updated_at: bankDataAt(item),
       execution_status: item.executionStatus ?? null,
       stale_products: staleProducts(item),
       connector_name: bankNameFor(item.connector.name, accounts),

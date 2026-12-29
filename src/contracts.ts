@@ -2,7 +2,7 @@ import type { Analysis, Flow, MonthlyReturn, Valuation as InvestmentValuation } 
 
 export type EntryKind = 'income' | 'expense' | 'transfer' | 'card_payment' | 'investment' | 'saving' | 'refund' | 'uncategorized';
 export type EntryStatus = 'planned' | 'confirmed';
-export type Source = 'manual' | 'statement' | 'invoice' | 'installment' | 'recurrence';
+export type Source = 'manual' | 'statement' | 'invoice' | 'installment' | 'recurrence' | 'pluggy';
 
 export interface Entry {
   id: string;

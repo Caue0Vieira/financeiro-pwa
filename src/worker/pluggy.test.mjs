@@ -197,3 +197,16 @@ test('installments sent all at once on the purchase date go one per month; month
   assert.deepEqual(spreadInstallments([row('Y', 3, 4, '2026-12-30', '2027-02-01'), row('Y', 4, 4, '2026-12-30', '2027-02-01')])
     .map((r) => [r.occurred_on, r.invoice_month]), [['2027-02-28', '2027-04-01'], ['2027-03-30', '2027-05-01']]);
 });
+
+test('installments paid ahead, charged together later, stay in the current invoice', () => {
+  const row = (n, date, description = 'LOJA PARCELADA') => ({ description, installment_number: n, installment_count: 4, occurred_on: date, invoice_month: null });
+  const ahead = [row(2, '2026-12-29'), row(3, '2026-12-29'), row(4, '2026-12-29')];
+  // The first one came in the same read, or was stored by an earlier one.
+  assert.deepEqual(spreadInstallments([row(1, '2026-12-24'), ...ahead]).slice(1), ahead);
+  assert.deepEqual(spreadInstallments(ahead, [row(1, '2026-10-24'), row(2, '2027-01-24')]), ahead);
+  // The same day as the first one is how the bank sends the whole purchase at once: one per month, as before.
+  const moved = ['2027-01-29', '2027-02-28', '2027-03-29'];
+  assert.deepEqual(spreadInstallments([row(1, '2026-12-29'), ...ahead]).slice(1).map((r) => r.occurred_on), moved);
+  assert.deepEqual(spreadInstallments(ahead, [row(1, '2026-12-29')]).map((r) => r.occurred_on), moved);
+  assert.deepEqual(spreadInstallments(ahead, [row(1, '2026-10-24', 'OUTRA LOJA')]).map((r) => r.occurred_on), moved);
+});

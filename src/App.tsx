@@ -3,6 +3,7 @@ import type { Dashboard, FinanceService, Session } from './contracts';
 import { currentMonth } from './date';
 import { configuredBackend, createDemoService } from './backend';
 import { deviceStore, forgetLastPanel, readLastPanel, saveLastPanel } from './backend/lastPanel';
+import { forgetMarketData } from './backend/investmentData';
 import { rememberMonths, rememberedFor } from './backend/monthMemory';
 import { watchWrites } from './backend/writes';
 import FinanceApp, { pageFromLink } from './frontend/FinanceApp';
@@ -102,6 +103,7 @@ export default function App() {
       // one can't be renewed but stays stored on this device. Signing out removes it.
       const user = next ?? keptSession();
       if (!user) forgetLastPanel(deviceStore());
+      if (!user || (sessionOwner.current && sessionOwner.current !== user.id)) forgetMarketData();
       if (sessionOwner.current !== user?.id) {
         request.current++;
         sessionOwner.current = user?.id;
@@ -259,9 +261,12 @@ export default function App() {
     signingOut.current = true;
     request.current++;
     forgetLastPanel(deviceStore());
+    forgetMarketData();
     try {
       await leave(service);
     } finally {
+      // Again: a panel still loading while signing out may have asked for them.
+      forgetMarketData();
       signingOut.current = false;
     }
   }

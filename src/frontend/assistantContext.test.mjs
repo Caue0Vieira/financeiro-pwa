@@ -57,3 +57,15 @@ test("allocation closes to the cent and report separates known cash flows from e
   assert.equal(activity.result, 20000);
   assert.equal(activity.cashIn, 100000);
 });
+
+test("the balance Nix says is dated by the bank's last data, not by when the app read it", () => {
+  const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+  const noon = (n) => day(n) + "T15:00:00.000Z";
+  const account = { id: "a", name: "Inter", balance: 100000, balanceSyncedAt: noon(0) };
+  const bank = (extra) => ({ itemId: "i", name: "Inter", accountIds: ["a"], stale: [], ...extra });
+  const say = (banks, failedParts = []) => assistantFacts({ accounts: [account], banks, failedParts }, ["accounts"]);
+  assert.match(say([bank({ bankUpdatedAt: noon(1), lastEntryOn: day(1) })]), new RegExp("\\(banco atualizou em " + day(1) + "\\)"));
+  assert.match(say([bank({ bankUpdatedAt: noon(0), lastEntryOn: day(9) })]), new RegExp("\\(último lançamento do banco em " + day(9) + "\\)"));
+  assert.match(say([]), /lido pelo app em \d{4}-\d{2}-\d{2}, sem data do banco/);
+  assert.match(say([], ["banks"]), /data do banco não carregou/);
+});

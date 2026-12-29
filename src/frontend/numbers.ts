@@ -45,6 +45,17 @@ export function quietSince(bank: { bankUpdatedAt?: string | null; lastEntryOn?: 
 }
 export const lastEntryText = (day: string) => `Último lançamento do banco em ${shortDay(day)}`;
 
+/**
+ * What dates a bank balance, in the order the Bancos screen uses: the bank's own data, and only
+ * without any, the day the app read it (said as such).
+ */
+export function balanceDated(bank: { bankUpdatedAt?: string | null; lastEntryOn?: string | null } | undefined, readAt?: string, now = new Date()) {
+  const quiet = quietSince(bank, now);
+  if (quiet) return `último lançamento do banco em ${quiet}`;
+  if (bank?.bankUpdatedAt) return `banco atualizou em ${dayIn(new Date(bank.bankUpdatedAt))}`;
+  return readAt ? `lido pelo app em ${dayIn(new Date(readAt))}, sem data do banco` : '';
+}
+
 /** The connection that waited longest for its bank, when it is 48 h or more. */
 export function oldBank(banks: PanelBank[] | undefined, now = new Date()) {
   const dated = (banks ?? []).filter((bank) => bank.bankUpdatedAt)

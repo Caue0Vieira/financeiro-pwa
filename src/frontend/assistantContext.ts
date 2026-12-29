@@ -5,7 +5,8 @@ import { mentionedMonth, parseMoney } from "./assistantActions.ts";
 import { termsLabel } from "../investments/labels.ts";
 import { money } from "./format.ts";
 import { invoiceAmounts } from "./invoiceAmounts.ts";
-import { failed, invoicesNotLoaded } from "./numbers.ts";
+import { balanceDated, failed, invoicesNotLoaded } from "./numbers.ts";
+import type { PanelDashboard } from "../backend/panel.ts";
 
 export type AssistantTopic = "portfolio" | "budget" | "bills" | "goals" | "accounts" | "entries";
 
@@ -257,9 +258,12 @@ export function assistantFacts(data: Dashboard, topics: readonly AssistantTopic[
         (item.assetCode ? ", código " + item.assetCode : "") +
         (item.maturesOn ? ", vence em " + item.maturesOn : "") + importedDetail(item) +
         (item.liquidityDays != null ? ", resgate em " + item.liquidityDays + " dias úteis" : ", liquidez não informada") + ")"),
-    accounts: () => "Contas: " + rows(data.accounts, (item) => item.name + " " +
-      (item.balance === undefined ? "sem saldo sincronizado" : money(item.balance) +
-        (item.balanceSyncedAt ? " em " + item.balanceSyncedAt.slice(0, 10) : ""))),
+    accounts: () => "Contas: " + rows(data.accounts, (item) => {
+      if (item.balance === undefined) return item.name + " sem saldo sincronizado";
+      const bank = (data as PanelDashboard).banks?.find((entry) => entry.accountIds.includes(item.id));
+      const dated = failed(data, "banks") ? "data do banco não carregou" : balanceDated(bank, item.balanceSyncedAt);
+      return item.name + " " + money(item.balance) + (dated ? " (" + dated + ")" : "");
+    }),
     entries: () => "Movimentações recentes de " + data.month + ": " +
       rows(data.recent, (item) => item.date + " " + item.description + " " + money(item.amount)),
   };

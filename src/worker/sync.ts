@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { bankFeeOf, bankNameFor, dayOf, invoiceMonthFor, mapTransaction, officialBills, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount, type PluggyTransaction } from "./mapping.ts";
+import { bankFeeOf, bankNameFor, billsDueDay, dayOf, invoiceMonthFor, mapTransaction, officialBills, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount, type PluggyTransaction } from "./mapping.ts";
 import { inferCategory } from "../frontend/merchants.ts";
 import { descriptionKey, loadRules } from "./categorize.ts";
 import type { Pluggy, PluggyBill, PluggyItem } from "./pluggy.ts";
@@ -9,7 +9,10 @@ import { DatabaseError, errorDetail } from "./connections.ts";
 import type { SubrequestBudget } from "./notifications.ts";
 
 type Link = { pluggy_account_id: string; account_id: string | null; card_id: string | null; synced_at?: string | null };
-type CardDays = { id: string; closing_day: number | null; due_day: number | null; bills_read_at?: string | null; last_bill_due_on?: string | null };
+type CardDays = {
+  id: string; closing_day: number | null; due_day: number | null;
+  closing_day_source?: string | null; due_day_source?: string | null; bills_read_at?: string | null; last_bill_due_on?: string | null;
+};
 
 const fail = (error: { message: string } | null) => {
   if (error) throw new DatabaseError(error.message);
@@ -109,6 +112,7 @@ async function linkAccounts(db: SupabaseClient, userId: string, item: PluggyItem
           closing_day: dayOf(account.creditData?.balanceCloseDate),
           closing_day_source: dayOf(account.creditData?.balanceCloseDate) && "bank",
           due_day: dayOf(account.creditData?.balanceDueDate),
+          due_day_source: dayOf(account.creditData?.balanceDueDate) && "bank",
         }).select("id").single();
         fail(card.error);
         cardId = card.data!.id as string;
@@ -259,7 +263,7 @@ export async function syncItem(
   const cards = await step("ler os cartões", async () => {
     const ids = accounts.map((account) => links.get(account.id)!.card_id).filter((id): id is string => Boolean(id));
     if (!ids.length) return new Map<string, CardDays>();
-    const { data, error } = await db.from("cards").select("id, closing_day, due_day, bills_read_at, last_bill_due_on").eq("user_id", userId).in("id", ids);
+    const { data, error } = await db.from("cards").select("id, closing_day, due_day, closing_day_source, due_day_source, bills_read_at, last_bill_due_on").eq("user_id", userId).in("id", ids);
     fail(error);
     return new Map(((data ?? []) as CardDays[]).map((card) => [card.id, card]));
   });
@@ -298,8 +302,6 @@ export async function syncItem(
     try {
       const target = link.card_id ? { column: "card_id" as const, id: link.card_id } : { column: "account_id" as const, id: link.account_id! };
       const card = link.card_id ? cards.get(link.card_id) : undefined;
-      const closingDay = card?.closing_day ?? null;
-      const dueDay = card?.due_day ?? null;
       const dateFrom = dateFromOf(account);
       // Only Open Finance connections have invoices; without them the closing day is worked out.
       const bills = link.card_id
@@ -309,6 +311,14 @@ export async function syncItem(
           return [] as PluggyBill[];
         })
         : [];
+      // A day the owner didn't type follows the official bills, before this run places the purchases.
+      const billsDay = card && (card.due_day_source === "bank" || card.due_day_source === "bills") ? billsDueDay(bills, card.due_day) : null;
+      if (billsDay !== null) {
+        card!.due_day = billsDay;
+        if (card!.closing_day_source === "estimate") card!.closing_day = billsDay > 7 ? billsDay - 7 : billsDay + 23;
+      }
+      const closingDay = card?.closing_day ?? null;
+      const dueDay = card?.due_day ?? null;
       const widerFrom = billsFrom(bills, card, dateFrom);
       const fetched = await pluggy.transactions(account.id, { dateFrom: widerFrom ?? dateFrom });
       if (link.card_id && whole && fetched.length) {
@@ -328,6 +338,7 @@ export async function syncItem(
           p_bank_closing: dayOf(account.creditData?.balanceCloseDate),
           p_bank_due: dayOf(account.creditData?.balanceDueDate),
           p_bills: billList(bills, fetched),
+          ...(billsDay !== null && { p_due_day: billsDay }),
         });
       }
       // The wider read only links invoices: the window that gets imported stays the same.

@@ -278,6 +278,21 @@ function chargeKind(charge: { type?: string; additionalInfo?: string | null }): 
 
 const daysAfter = (date: string, days: number) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
 
+/**
+ * The due day the last three official bills agree on, when it is one day off the card's. A bank
+ * postpones a date that falls on a day off and never brings it forward, so a later day only counts
+ * when at least two of those bills could have been due the day before (Monday to Friday).
+ * Null: keep the card's day.
+ */
+export function billsDueDay(bills: readonly PluggyBill[], current: number | null) {
+  const dues = [...new Set(bills.map((bill) => calendarDay(bill.dueDate)))].sort().slice(-3);
+  if (current === null || dues.length < 3) return null;
+  const day = Number(dues[0].slice(8));
+  if (Math.abs(day - current) !== 1 || dues.some((due) => Number(due.slice(8)) !== day)) return null;
+  const workday = (date: string) => new Date(date).getUTCDay() % 6 !== 0;
+  return day < current || dues.filter((due) => workday(daysAfter(due, -1))).length >= 2 ? day : null;
+}
+
 /** A longer gap than this between two due dates means a bill is missing from the list. */
 const maxBillGapDays = 45;
 

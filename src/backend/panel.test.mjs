@@ -58,3 +58,14 @@ test('sem cena a demonstração fica como estava', () => {
   assert.equal(withScene(service, null), service);
   assert.equal(withScene(service, 'outra'), service);
 });
+
+test("o banco só fica marcado quando a falha é mais nova que a última sincronização boa", () => {
+  const items = read([{ ...item, last_synced_at: "2026-12-28T12:00:00+00:00" }]);
+  const failure = (created_at) => ({ item_id: "i1", stage: "bills", code: "pluggy_500", created_at });
+  const marked = (errors) => panelExtras({ matches: read([]), items, links: read([]), cards: [], errors }).banks[0].failed;
+  assert.equal(marked(read([failure("2026-12-28T12:00:05Z"), failure("2026-12-27T12:00:00Z")])), true);
+  assert.equal(marked(read([failure("2026-12-28T11:59:59Z")])), undefined);
+  assert.equal(marked(read([{ ...failure("2026-12-29T00:00:00Z"), item_id: "outro" }])), undefined);
+  assert.equal(marked({ data: null, error: { code: "PGRST205" } }), undefined);
+  assert.equal(marked(undefined), undefined);
+});

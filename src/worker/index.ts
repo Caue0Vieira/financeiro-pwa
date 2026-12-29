@@ -547,11 +547,14 @@ async function syncStalestItem(services: Services) {
   }
 }
 
-/** Service-role client; `fetcher` lets a caller count its subrequests. */
+/**
+ * Service-role client; `fetcher` lets a caller count its subrequests. A counted client doesn't
+ * retry: a read refused for lack of room would only wait seconds to be refused again.
+ */
 const database = (env: Env, fetcher?: typeof fetch) =>
   createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
-    ...(fetcher && { global: { fetch: fetcher } }),
+    ...(fetcher && { global: { fetch: fetcher }, db: { retry: false } }),
   });
 
 /**

@@ -75,6 +75,26 @@ export const partialBanks = (banks: PanelBank[] | undefined) => (banks ?? []).fi
 
 export const failed = (data: Pick<PanelDashboard, 'failedParts'>, part: DashboardPart) => Boolean(data.failedParts?.includes(part));
 
+/** What stands in for the invoices when they did not load: never an empty or a partial list. */
+export const invoicesNotLoaded = 'não carregaram agora; não dá para saber quanto falta nem o que foi pago';
+
+/** What is still missing (or unconfirmed) on the invoice a match pays; undefined when it is not at hand. */
+export function matchLeft(data: PanelDashboard, match: PanelMatch) {
+  if (match.kind !== 'invoice_payment' || match.month !== data.month) return undefined;
+  const invoice = data.invoices.find((item) => item.cardId === match.cardId && item.month === match.month);
+  if (!invoice) return undefined;
+  const { left, unconfirmed } = invoiceAmounts(invoice);
+  return left + unconfirmed;
+}
+
+/** Title of the receipt: an invoice is only called paid when nothing is missing. */
+export function receiptTitle(data: PanelDashboard, match: PanelMatch) {
+  const name = matchName(data, match);
+  if (match.kind !== 'invoice_payment') return `${name}: ${isIncomeMatch(data, match) ? 'recebido' : 'pago'}`;
+  const left = matchLeft(data, match);
+  return left === undefined ? `Pagamento da ${name}` : left ? `${name}: paga em parte` : `${name} está paga`;
+}
+
 /** Why the app linked this entry, in one line. */
 export function whyText(match: PanelMatch) {
   if (match.confirmedAt) {
@@ -144,6 +164,8 @@ export interface PaidBill {
   match?: PanelMatch;
   rule?: Recurrence;
   invoice?: Invoice;
+  /** An invoice with something still missing: it is not said to be paid. */
+  partial?: boolean;
 }
 
 /** Fixed bills, subscriptions and card invoices already paid in the month on screen. */
@@ -172,6 +194,7 @@ export function paidBills(data: PanelDashboard): PaidBill[] {
       date: match?.entry.date,
       match,
       invoice,
+      partial: invoiceAmounts(invoice).left + invoiceAmounts(invoice).unconfirmed > 0,
     };
   });
   return [...rules, ...invoices].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
@@ -179,7 +202,8 @@ export function paidBills(data: PanelDashboard): PaidBill[] {
 
 /** How many bills of the month the app found paid in the bank's entries, without being asked. */
 export const paidByItself = (data: PanelDashboard) =>
-  (data.matches ?? []).filter((match) => match.status === 'applied' && match.month === data.month && !isIncomeMatch(data, match)).length;
+  (data.matches ?? []).filter((match) => match.status === 'applied' && match.month === data.month && !isIncomeMatch(data, match)
+    && !matchLeft(data, match)).length;
 
 /** "A pagar" never looks complete while a part of it could not be read. */
 export function toPayNow(data: PanelDashboard) {

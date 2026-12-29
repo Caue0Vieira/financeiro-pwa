@@ -9,6 +9,8 @@ function fakeDb(tables) {
   const calls = [];
   return {
     calls,
+    // The server function of the newest migration is not there: the app falls back to the purchases.
+    rpc: async () => ({ data: null, error: { code: 'PGRST202' } }),
     from(table) {
       const queue = tables[table];
       const result = Array.isArray(queue?.[0]) ? queue.shift() : queue;

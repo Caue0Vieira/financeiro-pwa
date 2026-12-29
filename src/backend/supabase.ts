@@ -8,7 +8,7 @@ import { spendingWindow, summarizeSpending } from "./spending";
 import { autoRecordDate, chargeDate, chargeInvoiceMonth } from "../recurring";
 import { normalizePreferences } from "../notices";
 import { summaryFrom } from "../summary";
-import { buildInvoices, cardDaysOf, invoicesToPay, loadBills, loadInvoices, loadProjected, pendingCardCharges, readBills, type DateOverride } from "./invoices";
+import { buildInvoices, cardDaysOf, invoicesToPay, loadBills, loadInvoices, loadProjected, pendingCardCharges, readBills, withBankGap, type DateOverride } from "./invoices";
 import { investmentFromRow, keptRatesSince, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { endSession } from "../frontend/signOut";
@@ -1094,7 +1094,17 @@ export function createSupabaseService(
         .filter((p: any) => p.invoice_id === i.id)
         .reduce((total: number, p: any) => total + Number(p.amount_cents), 0)]));
       const [{ bills, failed: billsFailed }, projected] = await Promise.all([readBills(db), loadProjected(db, month)]);
-      const invoiceList = buildInvoices({ month, cards: cards as any[], charges: invoiceEntries, paid, overrides: dateOverrides, bills, projected });
+      const built = buildInvoices({ month, cards: cards as any[], charges: invoiceEntries, paid, overrides: dateOverrides, bills, projected });
+      const links = invoices.flatMap((i: any) => payments.filter((p: any) => p.invoice_id === i.id)
+        .map((p: any) => ({ card_id: i.card_id as string, transaction_id: p.transaction_id as string })));
+      const { list, failed: gapFailed } = billsFailed.length
+        ? { list: built, failed: [] }
+        : await withBankGap(db, built, links).then(
+          (list) => ({ list, failed: [] }),
+          () => ({ list: built, failed: ["invoices"] as const }),
+        );
+      // Invoices that could not be read are not data: none is listed, summed or said to be open.
+      const invoiceList = billsFailed.length || gapFailed.length ? [] : list;
       const received = sum(income.filter((e) => e.status === "confirmed")),
         expectedIncome = sum(income),
         expenseTotal = -sum(expenses),
@@ -1118,7 +1128,7 @@ export function createSupabaseService(
         errors: { data: (bankFailures.data ?? []) as ErrorRow[], error: bankFailures.error },
       });
       // Both the bills and the bank reads can leave parts out: one list, or one would erase the other.
-      const failedParts = [...billsFailed, ...extras.failed];
+      const failedParts = [...billsFailed, ...gapFailed, ...extras.failed];
       return {
         matches: extras.matches,
         banks: extras.banks,

@@ -1,6 +1,7 @@
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { LazyMotion, MotionConfig } from "motion/react";
-import type { Action } from "../contracts";
+import type { Action, Invoice } from "../contracts";
+import { spareLinks } from "./invoiceAmounts";
 import type { PanelDashboard as DashboardData } from "../backend/panel";
 import { useMatchActions, undoMs } from "./useMatchActions";
 import InvoiceAlerts, { useInvoiceAlerts } from "./components/InvoiceAlerts";
@@ -319,6 +320,25 @@ export default function FinanceApp({
     }
   }
 
+  /** "Já paguei": the difference the bank charged comes out of what the linked payment has free. */
+  async function confirmPaid(invoice: Invoice) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      for (const link of spareLinks(invoice)) await commands.mutate(link);
+      showNotice("Pagamento anotado.");
+    } catch {
+      showNotice("Não foi possível anotar o pagamento. Tente de novo.", "error");
+    }
+    try {
+      await commands.refresh();
+    } catch {
+      // The app shell exposes the refresh failure and retry.
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const add = () => openEditor({ type: "entry" });
   const activeCards = data.cards.filter((card) => !card.archived);
   const monthControl = <MonthControl month={selectedMonth} onMonth={onMonth} />;
@@ -444,6 +464,7 @@ export default function FinanceApp({
         month={billRef.month}
         commands={commands}
         openEditor={openEditor}
+        confirmPaid={(invoice) => void confirmPaid(invoice)}
         matchActions={matchActions}
         unavailable={monthProblem && selectedMonth === billRef.month ? (
           <MonthPending
@@ -473,6 +494,7 @@ export default function FinanceApp({
         matchActions={matchActions}
         refresh={commands.refresh}
         openBill={openBill}
+        confirmPaid={(invoice) => void confirmPaid(invoice)}
         openView={(view) => {
           setCommitmentView(view);
           navigate("commitment-detail");
@@ -480,7 +502,7 @@ export default function FinanceApp({
       />
     ),
     "commitment-detail": (
-      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} refresh={commands.refresh} />
+      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} refresh={commands.refresh} confirmPaid={(invoice) => void confirmPaid(invoice)} />
     ),
     investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} />,
     networth: <NetWorth data={data} navigate={navigate} />,

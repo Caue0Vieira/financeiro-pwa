@@ -144,6 +144,10 @@ export interface Invoice {
    * Left to pay = (bill?.total ?? total) - paid; paid, open or overdue follows from that and the due date.
    */
   bill?: CardBill | null;
+  /** Only when the bank charges more than the purchases: the most the server accepts to link to this invoice. */
+  linkLimit?: number;
+  /** Same case: what the payments already linked to this invoice still have free. */
+  spare?: { paymentId: string; amount: number }[];
   /** Installments of this month not sent yet (cents): show beside the invoice as expected, never add to total or what is to pay. */
   projected?: number;
 }

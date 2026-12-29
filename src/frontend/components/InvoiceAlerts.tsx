@@ -21,7 +21,8 @@ export function useInvoiceAlerts(data: Dashboard, loadInvoices: FinanceService["
   }, []);
 
   useEffect(() => {
-    if (!data.cards.some(({ dueDay }) => dueDay !== null) && !data.invoices.some(({ dueDate }) => dueDate)) return;
+    // A card without a usual day can still get its due date from the bank, in a month not on screen.
+    if (!data.cards.length) return;
     const months = invoiceAlertMonths(today).filter((month) => month !== data.month);
     if (!months.length) return;
     let active = true;
@@ -34,6 +35,8 @@ export function useInvoiceAlerts(data: Dashboard, loadInvoices: FinanceService["
   }, [data, loadInvoices, today]);
 
   const extras = extra?.data === data && extra.today === today ? extra.invoices : [];
+  // Invoices that did not load: no reminder, rather than one that may be already paid.
+  if (data.failedParts?.includes("invoices")) return [];
   return selectInvoiceAlerts([...data.invoices, ...extras], today);
 }
 
@@ -53,10 +56,11 @@ export default function InvoiceAlerts({
   return (
     <section className="panel invoice-alerts" aria-label="Alertas de fatura">
       <header className="panel-head"><h2>Faturas a pagar</h2></header>
-      {alerts.map(({ cardId, month, dueDate, remaining, total, paid }) => {
+      {alerts.map(({ cardId, month, dueDate, remaining, total, paid, unsure }) => {
         const card = data.cards.find(({ id }) => id === cardId);
         const bank = data.accounts.find(({ id }) => id === card?.accountId)?.name;
-        const when = dueDate < today ? `Venceu em ${dateLabel(dueDate)}`
+        const when = unsure ? "Sem confirmação"
+          : dueDate < today ? `Venceu em ${dateLabel(dueDate)}`
           : dueDate === today ? "Vence hoje"
           : dueDate === tomorrow ? "Vence amanhã"
           : `Vence em ${dateLabel(dueDate)}`;

@@ -4,6 +4,7 @@ import { currentMonth } from './date';
 import { configuredBackend, createDemoService } from './backend';
 import { deviceStore, forgetLastPanel, readLastPanel, saveLastPanel } from './backend/lastPanel';
 import { rememberMonths, rememberedFor } from './backend/monthMemory';
+import { watchWrites } from './backend/writes';
 import FinanceApp, { pageFromLink } from './frontend/FinanceApp';
 import { Brand } from './frontend/components/common';
 import { AppSkeleton } from './frontend/components/Skeleton';
@@ -70,8 +71,13 @@ export default function App() {
   const sessionOwner = useRef<string | undefined>(undefined);
   const source = demo ?? (session ? backend : null);
   const accountScope = demo ? 'demo' : session?.id ?? 'signed-out';
-  // The months seen belong to one account: another session starts with an empty memory.
-  const memory = useMemo(() => source && rememberMonths(source), [source, accountScope]);
+  // Anything saved makes the panel kept on this device old, whatever month is on screen. The months
+  // seen belong to one account: another session starts with an empty memory.
+  const written = useRef(0);
+  const memory = useMemo(() => source && rememberMonths(watchWrites(source, () => {
+    written.current++;
+    forgetLastPanel(deviceStore());
+  })), [source, accountScope]);
   const service = memory?.service ?? null;
 
   useEffect(() => {
@@ -153,6 +159,7 @@ export default function App() {
       setShown({ at: seen.at, fromDevice: false });
       if (Date.now() - seen.at < rememberedFor) return;
     }
+    const writtenBefore = written.current;
     try {
       const result = await service.dashboard(month);
       await settle;
@@ -161,8 +168,10 @@ export default function App() {
       setShown({ at: Date.now(), fromDevice: false });
       setRetry((state) => retryAfter(state, true));
       // The app opens on the current month, so only that one is kept (whole, never with a part that
-      // failed to load), and only while this account is still the one signed in on this device.
+      // failed to load), only while this account is still the one signed in on this device, and only
+      // if nothing was saved while it was being read.
       if (!demo && !signingOut.current && !result.failedParts?.length && result.month === currentMonth()
+        && written.current === writtenBefore
         && backend?.storedSession?.()?.id === accountScope) {
         saveLastPanel(deviceStore(), accountScope, result);
       }
@@ -395,15 +404,22 @@ export default function App() {
         <div role="status" className="connection-notice">Sem internet. Painel atualizado {updatedAtLabel(shown.at)}.</div>
       ) : error && (
         <div role="alert" className="connection-notice">
-          {shown.fromDevice ? <>Não foi possível atualizar. Este é o painel atualizado {updatedAtLabel(shown.at)}. </> : error}
-          {shown.fromDevice && <button type="button" className="text-button" onClick={() => void refresh().catch(() => {})}>Tentar de novo</button>}
+          {shown.fromDevice && data.month === month
+            ? <>Não foi possível atualizar. Este é o painel atualizado {updatedAtLabel(shown.at)}. </> : error}
+          {shown.fromDevice && data.month === month && <button type="button" className="text-button" onClick={() => void refresh().catch(() => {})}>Tentar de novo</button>}
         </div>
       )}
       <FinanceApp
         key={commands.assistantHistoryScope}
         data={data}
         selectedMonth={month}
-        onMonth={(next) => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(next)) setMonth(next); }}
+        onMonth={(next) => {
+          if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(next)) return;
+          // A failure of the month left behind says nothing about this one.
+          setError('');
+          setMonth(next);
+        }}
+        monthProblem={!online && offlineMatters ? 'offline' : error ? 'failed' : undefined}
         commands={commands}
         onScreenReady={() => setScreenUp(true)}
         updating={shown.fromDevice && online && !error ? `Atualizado ${updatedAtLabel(shown.at)} · atualizando…` : undefined}

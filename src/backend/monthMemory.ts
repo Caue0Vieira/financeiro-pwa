@@ -4,6 +4,7 @@
  * explicit refresh, because one change can move several months.
  */
 import type { Dashboard, FinanceService, Invoice } from "../contracts";
+import { watchWrites } from "./writes.ts";
 
 /** Past this age a remembered month still shows at once, but is read again behind it. */
 export const rememberedFor = 60_000;
@@ -20,19 +21,8 @@ export function rememberMonths(service: FinanceService, now = Date.now) {
     months.clear();
     invoices.clear();
   };
-  /** Forgets before (what is on screen stops being trusted) and after, even when the write fails halfway. */
-  const writes = <A extends unknown[], R>(write: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
-    forget();
-    try {
-      return await write(...args);
-    } finally {
-      forget();
-    }
-  };
-  const banks = service.bankConnections;
-  const summaries = service.summaries;
 
-  const remembering: FinanceService = {
+  const reading: FinanceService = {
     ...service,
     async dashboard(month) {
       const started = generation;
@@ -51,16 +41,7 @@ export function rememberMonths(service: FinanceService, now = Date.now) {
       });
       return result;
     },
-    mutate: writes(service.mutate),
-    confirmImport: writes(service.confirmImport),
-    saveProfile: writes(service.saveProfile),
-    ...(banks && {
-      bankConnections: { ...banks, sync: writes(banks.sync), register: writes(banks.register), remove: writes(banks.remove) },
-    }),
-    ...(summaries && {
-      summaries: { ...summaries, dismiss: writes(summaries.dismiss), generate: writes(summaries.generate) },
-    }),
   };
 
-  return { service: remembering, forget, month: (month: string) => months.get(month) };
+  return { service: watchWrites(reading, forget), forget, month: (month: string) => months.get(month) };
 }

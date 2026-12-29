@@ -2,6 +2,7 @@ import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { LazyMotion, MotionConfig } from "motion/react";
 import type { Action, Dashboard as DashboardData } from "../contracts";
 import InvoiceAlerts, { useInvoiceAlerts } from "./components/InvoiceAlerts";
+import { MonthPending, type MonthProblem } from "./components/MonthPending";
 import { Avatar, BackNavigation, Icon, MonthControl, PageHeading } from "./components/common";
 import { MobileNav, Sidebar } from "./components/Navigation";
 import { AssistantBubble } from "./components/AssistantBubble";
@@ -59,6 +60,8 @@ type Props = {
   onScreenReady?: () => void;
   /** Set while the panel on screen is the one kept on the device and the new one is on its way. */
   updating?: string;
+  /** Why the selected month is not arriving, when it is not data.month. */
+  monthProblem?: MonthProblem;
 };
 
 type Notice = { message: string; kind: "success" | "error" | "warning"; exiting?: boolean };
@@ -90,6 +93,7 @@ export default function FinanceApp({
   onSignOut,
   onScreenReady,
   updating,
+  monthProblem,
 }: Props) {
   const [page, setPage] = useState<Page>(() => pageFromLink(window.location.href) ?? "home");
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
@@ -295,6 +299,16 @@ export default function FinanceApp({
   const add = () => openEditor({ type: "entry" });
   const activeCards = data.cards.filter((card) => !card.archived);
   const monthControl = <MonthControl month={selectedMonth} onMonth={onMonth} />;
+  // Until the month chosen is here, the screens of the month show this instead of another's numbers.
+  const monthPending = selectedMonth === month ? undefined : (
+    <MonthPending
+      month={selectedMonth}
+      last={month}
+      problem={monthProblem}
+      onBack={() => onMonth(month)}
+      onRetry={() => void commands.refresh().catch(() => {})}
+    />
+  );
   const invoiceReminders = (
     <InvoiceAlerts
       alerts={invoiceAlerts}
@@ -309,6 +323,7 @@ export default function FinanceApp({
     home: (
       <Dashboard
         data={data}
+        placeholder={monthPending}
         monthControl={monthControl}
         invoiceReminders={invoiceReminders}
         openEditor={openEditor}
@@ -349,6 +364,7 @@ export default function FinanceApp({
       <Planning
         key={planningTab}
         initialTab={planningTab}
+        placeholder={monthPending}
         summaries={commands.summaries}
         data={data}
         monthControl={monthControl}
@@ -371,6 +387,7 @@ export default function FinanceApp({
     commitments: (
       <Commitments
         data={data}
+        placeholder={monthPending}
         monthControl={monthControl}
         setModal={openEditor}
         openView={(view) => {
@@ -380,7 +397,7 @@ export default function FinanceApp({
       />
     ),
     "commitment-detail": (
-      <CommitmentDetail view={commitmentView} data={data} monthControl={monthControl} setModal={openEditor} />
+      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} />
     ),
     investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} />,
     networth: <NetWorth data={data} navigate={navigate} />,

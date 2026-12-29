@@ -10,6 +10,7 @@ import type { OpenEditor, Page } from "../types";
 
 export default function Dashboard({
   data,
+  placeholder,
   monthControl,
   invoiceReminders,
   openEditor,
@@ -20,6 +21,8 @@ export default function Dashboard({
   onSummaryHistory,
 }: {
   data: DashboardData;
+  /** Set while `data` is not the month chosen: shown in place of its numbers. */
+  placeholder?: ReactNode;
   monthControl: ReactNode;
   invoiceReminders: ReactNode;
   openEditor: OpenEditor;
@@ -51,24 +54,29 @@ export default function Dashboard({
   const today = todayInSaoPaulo();
   const yesterday = addDays(today, -1);
 
+  const heading = (
+    <header className="home-heading">
+      <div>
+        <p>{greeting}</p>
+        <h1 tabIndex={-1}>{name || "Visão geral"}</h1>
+      </div>
+      <div className="home-heading-actions">
+        <div className="home-period">{monthControl}</div>
+        <button
+          className="profile-action home-avatar"
+          onClick={() => navigate("profile")}
+          aria-label="Abrir perfil"
+        >
+          <Avatar profile={data.profile} />
+        </button>
+      </div>
+    </header>
+  );
+  if (placeholder) return <>{heading}{placeholder}</>;
+
   return (
     <>
-      <header className="home-heading">
-        <div>
-          <p>{greeting}</p>
-          <h1 tabIndex={-1}>{name || "Visão geral"}</h1>
-        </div>
-        <div className="home-heading-actions">
-          <div className="home-period">{monthControl}</div>
-          <button
-            className="profile-action home-avatar"
-            onClick={() => navigate("profile")}
-            aria-label="Abrir perfil"
-          >
-            <Avatar profile={data.profile} />
-          </button>
-        </div>
-      </header>
+      {heading}
       <div className="home-layout">
         <div className="home-hero-stack">
           <section className="home-balance" aria-label="Saldo do mês">

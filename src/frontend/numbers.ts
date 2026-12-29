@@ -234,7 +234,8 @@ export const paidByItself = (data: PanelDashboard) =>
 /** "A pagar" never looks complete while a part of it could not be read. */
 export function toPayNow(data: PanelDashboard) {
   const invoicesMissing = failed(data, 'invoices');
-  const billsMissing = failed(data, 'recurrences');
+  // Either way some bill of the month may not be counted.
+  const billsMissing = failed(data, 'recurrences') || failed(data, 'detected');
   // The server's toPay already counts what is left of each invoice, the bank's payment included.
   const left = data.invoices.reduce((sum, invoice) => sum + invoiceAmounts(invoice).left, 0);
   const missing = [invoicesMissing && 'as faturas', billsMissing && 'as contas fixas'].filter(Boolean).join(' e ');

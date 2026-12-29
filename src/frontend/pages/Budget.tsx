@@ -1,6 +1,6 @@
 import type { Dashboard } from "../../contracts";
 import { Spending } from "../components/charts";
-import { money } from "../format";
+import { money, monthName } from "../format";
 import { Icon } from "../components/common";
 import { fold } from "../../search";
 import type { OpenEditor } from "../types";
@@ -15,6 +15,11 @@ export default function Budget({
   const spent = Math.max(0, data.expenses);
   const remaining = data.budget - spent;
   const used = data.budget > 0 ? (spent / data.budget) * 100 : 0;
+  const source = data.budgetSource;
+  // Said when the user did not set it for this month.
+  const origin = source?.kind === "estimate" ? `Calculado pelo app: gasto típico dos últimos ${source.months} meses completos.`
+    : source?.kind === "carried" ? `Repetido de ${monthName(source.month)}, o último que você definiu.`
+      : !data.budget ? "Aparece quando houver três meses completos de gastos no banco." : null;
 
   return (
     <div className="screen-stack budget-layout">
@@ -22,7 +27,8 @@ export default function Budget({
         <div className="panel-head">
           <div>
             <span>Planejamento e limite do mês</span>
-            <strong>{data.budget ? money(data.budget) : "Sem limite definido"}</strong>
+            <strong>{data.budget ? money(data.budget) : "Sem histórico suficiente"}</strong>
+            {origin && <small>{origin}</small>}
           </div>
           <button className="feature-button" onClick={() => openEditor({ type: "budget" })}>
             {data.budget ? "Editar" : "Definir"}

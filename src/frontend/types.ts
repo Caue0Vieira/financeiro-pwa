@@ -25,6 +25,7 @@ export type EditModal =
   | { type: "investment-movement"; item?: never }
   | { type: "investment-plan"; item?: InvestmentPlan }
   | { type: "recurrence"; item?: Recurrence }
+  | { type: "detected"; item: Recurrence }
   | { type: "settle"; item: Invoice }
   | { type: "invoice-dates"; item: Invoice }
   | { type: "target"; item?: SavingsTarget; name?: string }

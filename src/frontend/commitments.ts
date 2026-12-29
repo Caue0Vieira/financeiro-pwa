@@ -2,6 +2,12 @@ import type { Dashboard, Entry, Recurrence } from "../contracts.ts";
 import { shiftMonth } from "../date.ts";
 import { invoicesSummary } from "./invoiceAmounts.ts";
 
+/**
+ * With a bank connected the app finds the bills by itself: typing one stays possible, out of the way.
+ */
+export const bankConnected = (data: Pick<Dashboard, "accounts" | "cards"> & { banks?: unknown[] }) =>
+  Boolean(data.banks?.length) || data.accounts.some((account) => account.balance !== undefined) || data.cards.some((card) => card.connected);
+
 /** Subscriptions are recurring expenses in the "Assinaturas" category, the same one merchants and imports use. */
 export const SUBSCRIPTION_CATEGORY = "Assinaturas";
 export const isSubscription = (category: string) =>

@@ -6,6 +6,7 @@ import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
 import { Avatar, Entries, EntryBadge, EntryRow, Icon, type IconName } from "../components/common";
 import { HomeCardArt } from "../components/HomeCardArt";
+import { bankConnected } from "../commitments";
 import { SummaryCard } from "../components/SummaryCard";
 import { addDays, todayInSaoPaulo } from "../../date";
 import { dateLabel, money } from "../format";
@@ -227,7 +228,8 @@ export default function Dashboard({
                   />
                 ))
             ) : (
-              <Entries entries={[]} onEdit={editEntry} />
+              <Entries entries={[]} onEdit={editEntry}
+                empty={bankConnected(data) ? "Os lançamentos aparecem sozinhos quando o banco manda." : undefined} />
             )}
           </section>
         </div>

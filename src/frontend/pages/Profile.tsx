@@ -92,15 +92,15 @@ export default function Profile({
               <span>Planejamento do mês</span>
               <strong>
                 {used === undefined
-                  ? "Defina seu orçamento"
+                  ? "Orçamento do mês"
                   : used > 100
                     ? "Limite ultrapassado"
                     : "Dentro do orçamento"}
               </strong>
               <small>
                 {used === undefined
-                  ? "Acompanhe quanto você ainda pode gastar."
-                  : "Veja os gastos por categoria."}
+                  ? "A referência aparece quando houver três meses de gastos."
+                  : data.budgetSource?.kind === "estimate" ? "Sobre a referência calculada pelo app." : "Veja os gastos por categoria."}
               </small>
             </span>
             {used === undefined ? (

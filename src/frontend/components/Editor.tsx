@@ -76,7 +76,7 @@ export default function Editor({
   const cardRecurrences =
     type === "card" && item
       ? data.recurrences
-          .filter(({ cardId, endMonth }) => cardId === item.id && (!endMonth || endMonth >= month))
+          .filter(({ cardId, endMonth, detected }) => !detected && cardId === item.id && (!endMonth || endMonth >= month))
           .map(({ description }) => description)
       : [];
   const movedToAccount = cardRecurrences.length

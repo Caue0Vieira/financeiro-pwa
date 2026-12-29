@@ -363,6 +363,26 @@ test('positions that all come without a balance, on a connection made without in
   assert.equal((await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, without)).status, 'synced');
 });
 
+test('recovered positions sent again as fully withdrawn, with no redemption in the movements, keep the value and ask to connect again', async () => {
+  const without = { ...item, products: ['ACCOUNTS', 'TRANSACTIONS'] };
+  const all = [{ ...lci, dueDate: '2031-09-01' }, reit, stock, { ...stock, id: 'inv-buys', name: 'Ação Fictícia', code: 'FICT3' }];
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: all }), user, item);
+  // As the recovery leaves them: open, with the last value and its date, marked days ago.
+  for (const row of db.tables().investments) Object.assign(row, { bank_silent_since: dayAgo(4), quantity: null });
+  const before = state(db);
+  // No movement at all for three of them; the last one only has recent buys.
+  const zeroed = pluggyFake({ investments: all.map(withdrawn), transactions: { 'inv-buys': [buy('tx-b1', dayAgo(20), 100), buy('tx-b2', dayAgo(10), 100)] } });
+  for (let run = 0; run < 2; run++) {
+    assert.equal((await syncInvestments(db, zeroed, user, without)).status, 'reconnect');
+    assert.deepEqual(state(db), before);
+  }
+  // Past maturity the money is back: it leaves.
+  db.tables().investments[0].matures_on = today;
+  await syncInvestments(db, zeroed, user, without);
+  assert.deepEqual(state(db)['inv-lci'].slice(0, 2), [true, 0]);
+});
+
 test('a position the owner confirmed as redeemed does not come back empty', async () => {
   const db = memoryDb({ pluggy_items: seedItem() });
   await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, item);

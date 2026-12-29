@@ -5,6 +5,7 @@ import { signedPercent, termsLabel } from "../../investments/labels";
 import { addDays, shiftMonth, todayInSaoPaulo } from "../../date";
 import { Icon, PageHeading } from "../components/common";
 import { HistoryChart } from "../components/HistoryChart";
+import { staleLabel } from "../../investments/totals";
 import { dateLabel, money, monthName } from "../format";
 import type { FinanceCommands, OpenEditor } from "../types";
 import { movementLabel, portfolioAllocation } from "../assistantContext";
@@ -21,8 +22,10 @@ const percent = (value: number) => value.toLocaleString("pt-BR", { style: "perce
 
 type View = "portfolio" | "returns" | "movements";
 
-export default function Investments({ data, setModal, commands, onConnections }: {
+export default function Investments({ data, setModal, commands, onConnections, onChanged }: {
   data: Dashboard; setModal: OpenEditor; onConnections?: () => void;
+  /** Reloads the dashboard after a position is confirmed as redeemed, or brought back. */
+  onChanged: () => Promise<unknown>;
   commands: Pick<FinanceCommands, "investmentMovements" | "investmentPlan" | "investmentPerformance" | "investmentHistory" | "bankConnections" | "mutate">;
 }) {
   const [range, setRange] = useState<(typeof ranges)[number][0]>(1);
@@ -31,6 +34,11 @@ export default function Investments({ data, setModal, commands, onConnections }:
   const [allMonths, setAllMonths] = useState(false);
   const [allMovements, setAllMovements] = useState(false);
   const contributed = data.investments.reduce((sum, item) => sum + item.contributed, 0);
+  const stale = staleLabel(data.investments, money, dateLabel);
+  const silent = data.investments.filter(({ bankSilentSince }) => bankSilentSince).length;
+  const [saving, setSaving] = useState("");
+  const [redeemError, setRedeemError] = useState("");
+  const [justRedeemed, setJustRedeemed] = useState("");
   const allocation = portfolioAllocation(data);
   const today = todayInSaoPaulo();
   const from = range ? shiftMonth(today.slice(0, 7), 1 - range) + "-01" : "";
@@ -96,6 +104,22 @@ export default function Investments({ data, setModal, commands, onConnections }:
     return () => { active = false; };
   }, [commands.investmentPlan, data]);
 
+  async function redeem(type: "confirmInvestmentRedeemed" | "undoInvestmentRedeemed", id: string) {
+    if (saving) return;
+    setSaving(id);
+    setRedeemError("");
+    try {
+      await commands.mutate({ type, id });
+      setJustRedeemed(type === "confirmInvestmentRedeemed" ? id : "");
+    } catch (error) {
+      setRedeemError(error instanceof Error ? error.message : "Não consegui salvar. Tente de novo.");
+    }
+    // Also after a failure: the bank may have informed the position again in the meantime.
+    await onChanged().catch(() => setRedeemError((current) => current || "Não consegui atualizar a tela. Recarregue o app."));
+    setRevision((value) => value + 1);
+    setSaving("");
+  }
+
   async function deleteMovement(id: string) {
     if (deleting) return;
     setDeleting(true);
@@ -138,12 +162,13 @@ export default function Investments({ data, setModal, commands, onConnections }:
               de rendimento
             </p>
           ) : (
-            contributed > 0 && (
+            !stale && contributed > 0 && (
               <p className={data.invested >= contributed ? "income" : "expense-change"}>
                 {money(data.invested - contributed)} sobre o valor aplicado
               </p>
             )
           )}
+          {stale && <p className="stale-total">{stale}</p>}
         </header>
         <HistoryChart series={series} name="Patrimônio" empty="Registre avaliações em datas diferentes para ver a evolução." />
       </section>
@@ -177,11 +202,22 @@ export default function Investments({ data, setModal, commands, onConnections }:
           ).join(" · ")}</p>
         )}
         {reconnect.length > 0 && (
-          <p className="portfolio-note" role="status">
-            Para trazer seus investimentos sozinho, atualize {reconnect.map(({ bank }) => bank).join(", ")} no Pluggy Passport e toque em Sincronizar.{" "}
-            {onConnections && <button className="text-button" onClick={onConnections}>Abrir Open Finance</button>}
-          </p>
+          <>
+            <p className="portfolio-note" role="status">
+              A conexão com {reconnect.map(({ bank }) => bank).join(", ")} não está trazendo seus investimentos. Atualize no Pluggy Passport e toque em Sincronizar.
+            </p>
+            {onConnections && <button className="button secondary portfolio-connect" onClick={onConnections}><Icon name="bank" size={16} /> Abrir Open Finance</button>}
+          </>
         )}
+        {silent > 1 && <p className="portfolio-note">O banco parou de informar algumas posições. O valor de cada uma é o último que veio.</p>}
+        {data.redeemedInvestments?.map((item) => (
+          <div className="silent-action redeemed" key={item.id}>
+            <span role="status">{item.name}: marcado como resgatado.</span>
+            <button className="button secondary" autoFocus={item.id === justRedeemed} aria-label={`Desfazer o resgate de ${item.name}`}
+              disabled={saving !== ""} onClick={() => void redeem("undoInvestmentRedeemed", item.id)}>Desfazer</button>
+          </div>
+        ))}
+        {redeemError && <p className="portfolio-note" role="alert">{redeemError}</p>}
         {data.investments.length === 0 ? (
           <p className="portfolio-note">
             Seus investimentos aparecem aqui sozinhos assim que um banco ou corretora conectado trouxer as posições.
@@ -205,7 +241,7 @@ export default function Investments({ data, setModal, commands, onConnections }:
                 </span>
                 <span className="portfolio-value">
                   <strong className="transaction-amount">{money(item.value)}</strong>
-                  {item.contributed > 0 && (
+                  {item.contributed > 0 && !item.bankSilentSince && (
                     <small className={item.value >= item.contributed ? "income" : "expense-change"}>
                       {percent((item.value - item.contributed) / item.contributed)}
                     </small>
@@ -222,6 +258,14 @@ export default function Investments({ data, setModal, commands, onConnections }:
                 ) : (
                   <button className="transaction portfolio-row" onClick={() => setModal({ type: "investment", item })}
                     aria-label={`Editar ${item.name}`}>{body}</button>
+                )}
+                {item.bankSilentSince && (
+                  <div className="silent-action">
+                    <span>{silent > 1 ? `Sem informação desde ${dateLabel(item.bankSilentSince)}`
+                      : `O banco parou de informar desde ${dateLabel(item.bankSilentSince)}. Este é o último valor.`}</span>
+                    <button className="button secondary" aria-label={`Já resgatei ${item.name}`} disabled={saving !== ""}
+                      onClick={() => void redeem("confirmInvestmentRedeemed", item.id)}>Já resgatei</button>
+                  </div>
                 )}
                 {expanded && analysis && (
                   <div className="portfolio-detail">

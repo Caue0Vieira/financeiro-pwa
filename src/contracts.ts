@@ -181,6 +181,8 @@ export interface Dashboard {
   accounts: Account[];
   cards: Card[];
   investments: Investment[];
+  /** Positions confirmed as redeemed that can still be undone (7 days). */
+  redeemedInvestments?: { id: string; name: string; redeemedOn: string }[];
   recurrences: Recurrence[];
   invoices: Invoice[];
   coverage: Coverage[];

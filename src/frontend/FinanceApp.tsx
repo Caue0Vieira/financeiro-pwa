@@ -379,7 +379,7 @@ export default function FinanceApp({
     "commitment-detail": (
       <CommitmentDetail view={commitmentView} data={data} monthControl={monthControl} setModal={openEditor} />
     ),
-    investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} />,
+    investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} onChanged={commands.refresh} />,
     networth: <NetWorth data={data} navigate={navigate} />,
     goals: <Goals data={data} openEditor={openEditor} />,
     subscriptions: <Subscriptions detector={commands.subscriptions} showNotice={showNotice} />,

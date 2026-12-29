@@ -5,11 +5,11 @@ import { billsDiagnostic, chunks } from './billsDiagnostic.ts';
 const secret = ['PADARIA DO JOAO', '1234.56', '123456', 'Fulano', 'dono@example.com'];
 
 /** `fails(rows)` makes that insert fail, as the database would. */
-function fakeDb(written, fails = () => false) {
+function fakeDb(written, fails = () => false, items = ['item']) {
   const query = (table) => {
     const q = {
       select: () => q, eq: () => q, order: () => q,
-      limit: async () => ({ data: [{ item_id: 'item', own_app: true }], error: null }),
+      limit: async () => ({ data: items.map((id) => ({ item_id: id, own_app: true })), error: null }),
       insert: async (rows) => {
         const list = [rows].flat();
         if (fails(list)) return { error: { message: 'falha' } };
@@ -63,6 +63,22 @@ test('a failed final write still counts as run: it never takes the cron again', 
   let calls = 0;
   assert.equal(await billsDiagnostic(db, 'dono@example.com', async () => { calls++; return pluggy; }), false);
   assert.equal(calls, 0);
+});
+
+test('saves each connection as it goes: a later cut keeps what was read', async () => {
+  const written = [];
+  // Every write after the first connection fails, as when the invocation hits its limit.
+  let saves = 0;
+  const db = fakeDb(written, () => ++saves > 2, ['a', 'b', 'c']);
+  assert.equal(await billsDiagnostic(db, 'dono@example.com', async () => pluggy), true);
+  const refs = written.map((row) => row.ref);
+  assert.match(refs.join('\n'), /diagnostico conexoes=3/);
+  assert.match(refs.join('\n'), /banco1 cartao1 faturas=2/);
+  assert.ok(!refs.some((ref) => ref.includes('banco2')));
+  const all = [];
+  await billsDiagnostic(fakeDb(all, () => false, ['a', 'b']), 'dono@example.com', async () => pluggy);
+  const numbers = all.map((row) => Number(row.ref.slice(0, 3)));
+  assert.deepEqual(numbers, numbers.map((_, index) => index), 'numbered in one sequence');
 });
 
 test('without the start row it does not run, so the cron follows its normal schedule', async () => {

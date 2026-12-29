@@ -25,11 +25,15 @@ const filled = (value: unknown) => (value === null || value === undefined || val
 /** How many purchases with a known bill land in that bill's month, for the best single closing day. */
 function bestAgreement(purchases: PluggyTransaction[], bills: PluggyBill[], dueDay: number | null) {
   const month = new Map(bills.map((bill) => [bill.id, saoPauloDate(bill.dueDate).slice(0, 7)]));
-  const linked = purchases.filter((tx) => month.has(tx.creditCardMetadata?.billId ?? ""));
+  // Each date is converted once: the free plan gives the cron little CPU time.
+  const linked = purchases.flatMap((tx) => {
+    const target = month.get(tx.creditCardMetadata?.billId ?? "");
+    return target ? [{ date: saoPauloDate(tx.date), target }] : [];
+  });
   if (!linked.length || !dueDay) return `0/${linked.length}`;
   let best = 0;
   for (let closing = 1; closing <= 31; closing++) {
-    const hits = linked.filter((tx) => invoiceMonthOf(saoPauloDate(tx.date), closing, dueDay) === month.get(tx.creditCardMetadata!.billId!)).length;
+    const hits = linked.filter((tx) => invoiceMonthOf(tx.date, closing, dueDay) === tx.target).length;
     if (hits > best) best = hits;
   }
   return `${best}/${linked.length}`;
@@ -97,11 +101,11 @@ async function inspect(pluggy: Pluggy, bank: number, itemId: string, today: stri
 }
 
 /** notification_log.ref holds up to 200 characters: longer lines are split and numbered in order. */
-export function chunks(lines: string[]) {
+export function chunks(lines: string[], after = 0) {
   const rows: string[] = [];
   for (const line of lines) {
     for (let at = 0; at < line.length || at === 0; at += 180) {
-      rows.push(`${String(rows.length + 1).padStart(3, "0")} ${line.slice(at, at + 180)}`);
+      rows.push(`${String(after + rows.length + 1).padStart(3, "0")} ${line.slice(at, at + 180)}`);
     }
   }
   return rows;
@@ -133,6 +137,14 @@ export async function billsDiagnostic(
     return false;
   }
   const today = saoPauloDate(new Date().toISOString());
+  // Saved after each connection: if the invocation is cut (CPU or subrequest limit), what was read stays.
+  let written = 0;
+  const save = async (lines: string[]) => {
+    const rows = chunks(lines, written);
+    written += rows.length;
+    const saved = await db.from("notification_log").insert(rows.map(row));
+    if (saved.error) console.error("bills diagnostic", saved.error.message);
+  };
   const lines = [`diagnostico conexoes=${items.data.length}`];
   for (const [index, item] of items.data.entries()) {
     try {
@@ -141,8 +153,8 @@ export async function billsDiagnostic(
     } catch (failure) {
       lines.push(`banco${index + 1} erro=${problem(failure)}`);
     }
+    await save(lines.splice(0));
   }
-  const saved = await db.from("notification_log").insert(chunks(lines).map(row));
-  if (saved.error) console.error("bills diagnostic", saved.error.message);
+  if (lines.length) await save(lines);
   return true;
 }

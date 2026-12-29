@@ -387,7 +387,7 @@ export default function FinanceApp({
           <section className="panel screen-list evo-top">
             <button
               type="button"
-              className="transaction card-row"
+              className="transaction card-row"
               onClick={() => {
                 // Coming back lands on the same tab.
                 setPlanningTab("analytics");

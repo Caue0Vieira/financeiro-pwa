@@ -8,7 +8,7 @@ import { autoRecordDate, chargeDate, chargeInvoiceMonth } from "../recurring";
 import { normalizePreferences } from "../notices";
 import { summaryFrom } from "../summary";
 import { buildInvoices, cardDaysOf, loadInvoices, pendingCardCharges, type DateOverride } from "./invoices";
-import { investmentFromRow, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
+import { investmentFromRow, keptRatesSince, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { endSession } from "../frontend/signOut";
 import { deviceStore } from "./lastPanel";
@@ -877,6 +877,11 @@ export function createSupabaseService(
     },
     invoices: (month) => loadInvoices(db, month),
     async dashboard(month): Promise<Dashboard> {
+      // Asked for together with the panel instead of after it: the movements of the imported
+      // investments and, when this device already knows since when, the rates.
+      const lotsAhead = loadLots(db);
+      const keptSince = keptRatesSince();
+      const ratesAhead = keptSince ? loadMarketData(db, keptSince) : undefined;
       const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances, worth] = await Promise.all([
         db.rpc("monthly_dashboard", { p_month: first(month) }),
         db.rpc("nitido_planning", { p_month: first(month) }),
@@ -981,7 +986,8 @@ export function createSupabaseService(
         ["expense", "refund"].includes(e.kind),
       );
       let avatarUrl: string | undefined;
-      if (profile[0]?.avatar_path) {
+      const signAvatar = async () => {
+        if (!profile[0]?.avatar_path) return;
         const path = profile[0].avatar_path as string;
         if (avatarCache?.path === path && avatarCache.expires > Date.now()) {
           avatarUrl = avatarCache.url;
@@ -1002,7 +1008,17 @@ export function createSupabaseService(
             /* A missing avatar must not block financial data. */
           }
         }
-      }
+      };
+      // Imported investments move to today along the curve or to the Treasury's price (no typing).
+      const held = investments.filter((x) => !x.closed).map(investmentFromRow);
+      const imported = held.some((x) => x.source === "pluggy");
+      const readMarket = async () => {
+        if (!imported) return noMarketData();
+        await ratesAhead;
+        return loadMarketData(db, ratesNeededSince(held, today));
+      };
+      const [market, movements] = await Promise.all([readMarket(), lotsAhead, signAvatar()]);
+      const lots = imported ? movements : new Map();
       const categoryMap = new Map<string, number>();
       for (const e of expenses)
         categoryMap.set(
@@ -1035,10 +1051,6 @@ export function createSupabaseService(
         projectedExpenses = -sum(
           entries.filter((e) => ["expense", "refund"].includes(e.kind)),
         );
-      // Imported investments move to today along the curve or to the Treasury's price (no typing).
-      const held = investments.filter((x) => !x.closed).map(investmentFromRow);
-      const market = held.some((x) => x.source === "pluggy") ? await loadMarketData(db, ratesNeededSince(held, today)) : noMarketData();
-      const lots = held.some((x) => x.source === "pluggy") ? await loadLots(db) : new Map();
       const portfolio = held.map((x) => withAnalysis(x, market, today, lots.get(x.id)));
       return {
         month,

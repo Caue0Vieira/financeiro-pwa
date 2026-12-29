@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Dashboard, FinanceService, Session } from './contracts';
 import { currentMonth } from './date';
 import { configuredBackend, createDemoService } from './backend';
 import { deviceStore, forgetLastPanel, readLastPanel, saveLastPanel } from './backend/lastPanel';
+import { rememberMonths, rememberedFor } from './backend/monthMemory';
 import FinanceApp, { pageFromLink } from './frontend/FinanceApp';
 import { Brand } from './frontend/components/common';
 import { AppSkeleton } from './frontend/components/Skeleton';
@@ -67,8 +68,11 @@ export default function App() {
   const [welcomeSeen, setWelcomeSeen] = useState(() => localStorage.getItem('finance-welcome-seen') === 'yes');
   const request = useRef(0);
   const sessionOwner = useRef<string | undefined>(undefined);
-  const service = demo ?? (session ? backend : null);
+  const source = demo ?? (session ? backend : null);
   const accountScope = demo ? 'demo' : session?.id ?? 'signed-out';
+  // The months seen belong to one account: another session starts with an empty memory.
+  const memory = useMemo(() => source && rememberMonths(source), [source, accountScope]);
+  const service = memory?.service ?? null;
 
   useEffect(() => {
     if (sim?.gate === undefined) return;
@@ -138,10 +142,17 @@ export default function App() {
 
   // `settle` (retry only) holds the result until the arrow has turned for a moment, so the
   // dashboard and the success cover appear together.
-  const refresh = useCallback(async (settle?: Promise<unknown>) => {
-    if (!service) return;
+  const load = useCallback(async (settle?: Promise<unknown>) => {
+    if (!service || !memory) return;
     const id = ++request.current;
     setError('');
+    // A month already seen shows at once; if it was read a while ago, it is read again behind.
+    const seen = memory.month(month);
+    if (seen) {
+      setData(seen.data);
+      setShown({ at: seen.at, fromDevice: false });
+      if (Date.now() - seen.at < rememberedFor) return;
+    }
     try {
       const result = await service.dashboard(month);
       await settle;
@@ -163,12 +174,18 @@ export default function App() {
       }
       throw failure;
     }
-  }, [service, month, accountScope]);
+  }, [memory, month]);
+
+  /** Something changed (or the person asked): what was remembered may be old. */
+  const refresh = useCallback((settle?: Promise<unknown>) => {
+    memory?.forget();
+    return load(settle);
+  }, [memory, load]);
 
   useEffect(() => {
-    void refresh().catch(() => {});
+    void load().catch(() => {});
     return () => { request.current++; };
-  }, [refresh]);
+  }, [load]);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);

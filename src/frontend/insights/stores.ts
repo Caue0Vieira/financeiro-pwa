@@ -4,7 +4,6 @@
  * Design. Feed it `FinanceService.entries` from `storesFrom(month)` to the end of `month`.
  */
 import { dateInMonth, shiftMonth } from "../../date.ts";
-import { merchantKey } from "../../subscriptions.ts";
 import { descriptionKey } from "../../worker/categorize.ts";
 import { spentUntil, type SpentEntry } from "./spent.ts";
 
@@ -31,13 +30,34 @@ const chains: [string, RegExp][] = [
 /** Words a bank puts in front of the name when the payment was not on a card. */
 const paymentWords = /^((pix|ted|doc|qr|code|enviado|enviada|transferencia|boleto|pagamento|pagto|compra|no|debito|credito|de|para)( |$))+/;
 
+/** Companies that only carry the payment: whoever sold comes after them. */
+const carriers = /^(mercado ?pago|pag ?seguro|pag ?bank|paypal|pic ?pay|ebanx|recarga ?pay|infinite ?pay|pagar ?me)( |$)/;
+/** Also words of real names, so they only count as a carrier when the bank marks them with "*". */
+const markedCarriers = /^\s*(stone|ton|hotmart|htm)\s*\*/i;
+/** Card descriptor words that name no one; the ones in `suffixes` only at the end of a name. */
+const fillers = new Set([
+  "cp", "pg", "pag", "pagto", "pagamento", "compra", "compras", "ec", "mp", "pp", "paypal", "ebanx", "dm", "iz", "pix",
+  "debito", "credito", "www", "parc", "parcela", "assinatura", "mensalidade", "plano", "pagseguro", "stripe", "cielo",
+  "getnet", "sumup",
+]);
+const suffixes = new Set(["com", "br", "net", "ltda", "sa", "me", "eireli", "int", "internacional"]);
+/** They don't tell two stores apart, but stay in the name shown. */
+const joiners = new Set(["da", "de", "do", "das", "dos"]);
+
 /** The store of a description, or null when nothing in it names one. */
 export function storeOf(description: string): { key: string; name: string } | null {
   // "99" is a name made of digits, which the normalisation drops.
   const chain = chains.find(([, match]) => match.test(descriptionKey(description)) || match.test(description.trim().toLowerCase()));
   if (chain) return { key: chain[0].toLowerCase(), name: chain[0] };
-  const key = merchantKey(descriptionKey(description).replace(paymentWords, ""));
-  return key ? { key, name: key.replace(/(^| )\w/g, (letter) => letter.toUpperCase()) } : null;
+  // Every word counts: two stores kept apart are better than two different ones added together.
+  const words = descriptionKey(description.replace(markedCarriers, ""))
+    .replace(paymentWords, "").replace(carriers, "").replace(paymentWords, "")
+    .split(" ").filter((word) => word && !fillers.has(word));
+  while (words.length && (suffixes.has(words.at(-1)!) || joiners.has(words.at(-1)!))) words.pop();
+  while (words.length && joiners.has(words[0])) words.shift();
+  const key = words.filter((word) => !joiners.has(word)).join(" ");
+  const name = words.map((word) => joiners.has(word) ? word : word[0].toUpperCase() + word.slice(1)).join(" ");
+  return key ? { key, name } : null;
 }
 
 /** Changes smaller than this share of the earlier amount are "the same". */

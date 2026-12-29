@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { registerBank, syncBanks } from "./bankSync.ts";
+import { oneAtATime, registerBank, syncBanks } from "./bankSync.ts";
 
 const banks = [
   { itemId: "a", bank: "Banco A" },
@@ -120,4 +120,50 @@ test("na primeira conexão, o teto volta como partial e um erro no meio vira avi
     warning: "A importação parou no meio (Sem resposta). Toque em Sincronizar para continuar.",
   });
   await assert.rejects(registerBank(answers(new Error("Item ID inválido")), sync), { message: "Item ID inválido" });
+});
+
+/** A run that reports one step and waits to be finished by the test. */
+function held() {
+  const runs = [];
+  const flight = oneAtATime((onProgress) => new Promise((resolve, reject) => {
+    runs.push({ resolve, reject, onProgress });
+    onProgress([{ itemId: "a", bank: "Banco Fictício", status: "syncing" }]);
+  }));
+  return { runs, flight };
+}
+
+test("pedir de novo enquanto sincroniza entra na mesma rodada, com o andamento", async () => {
+  const { runs, flight } = held();
+  assert.equal(flight.running(), false);
+  const first = [], second = [];
+  const one = flight.start((steps) => first.push(steps[0].status));
+  // Saiu da tela e voltou: outro ouvinte, a mesma rodada.
+  const two = flight.start((steps) => second.push(steps[0].status));
+  assert.equal(flight.running(), true);
+  assert.equal(runs.length, 1);
+  runs[0].onProgress([{ itemId: "a", bank: "Banco Fictício", status: "done" }]);
+  runs[0].resolve({ inserted: 2 });
+  assert.deepEqual([await one, await two], [{ inserted: 2 }, { inserted: 2 }]);
+  assert.deepEqual(first, ["syncing", "done"]);
+  assert.deepEqual(second, ["syncing", "done"]);
+  assert.equal(flight.running(), false);
+});
+
+test("depois de terminar, de falhar ou de trocar de conta, começa outra rodada", async () => {
+  const { runs, flight } = held();
+  const failed = flight.start();
+  runs[0].reject(new Error("rede"));
+  await assert.rejects(failed, /rede/);
+  assert.equal(flight.running(), false);
+  const old = flight.start();
+  flight.reset();
+  assert.equal(flight.running(), false);
+  const next = flight.start();
+  assert.equal(runs.length, 3);
+  // A rodada da conta anterior terminando não derruba a nova.
+  runs[1].resolve("antiga");
+  await old;
+  assert.equal(flight.running(), true);
+  runs[2].resolve("nova");
+  assert.equal(await next, "nova");
 });

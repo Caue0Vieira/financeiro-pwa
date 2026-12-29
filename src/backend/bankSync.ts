@@ -18,6 +18,8 @@ export type OnBankSync = (steps: BankSyncStep[]) => void;
 export type TrackedBankConnections = Omit<BankConnections, "register" | "sync"> & {
   register(itemId: string): Promise<SyncResult>;
   sync(onProgress?: OnBankSync): Promise<SyncResult>;
+  /** A sync is going on; calling `sync` joins it. */
+  running?(): boolean;
 };
 
 /** `partial`: the connection did not fit in one Worker run, and another call continues it. */
@@ -64,6 +66,39 @@ export async function registerBank(
     : "";
   const warned = [warning, stopped].filter(Boolean).join(" ");
   return { inserted, ...(warned && { warning: warned }), ...(partial && !error && { partial }) };
+}
+
+/**
+ * One run at a time: asking again while it goes joins it, with its progress, so leaving the screen
+ * and coming back can't start a second one.
+ */
+export function oneAtATime<R>(run: (onProgress: OnBankSync) => Promise<R>) {
+  type Flight = { result: Promise<R>; listeners: Set<OnBankSync>; last?: BankSyncStep[] };
+  let current: Flight | undefined;
+  return {
+    start(onProgress?: OnBankSync): Promise<R> {
+      if (!current) {
+        const flight = { listeners: new Set<OnBankSync>() } as Flight;
+        current = flight;
+        flight.result = run((steps) => {
+          flight.last = steps;
+          flight.listeners.forEach((listener) => listener(steps));
+        }).finally(() => {
+          if (current === flight) current = undefined;
+        });
+      }
+      if (onProgress) {
+        current.listeners.add(onProgress);
+        if (current.last) onProgress(current.last);
+      }
+      return current.result;
+    },
+    running: () => Boolean(current),
+    /** Another account: what was going on is not joined. */
+    reset() {
+      current = undefined;
+    },
+  };
 }
 
 /** Banks synced at once. Each one is a request of its own, so each has its own Worker limits. */

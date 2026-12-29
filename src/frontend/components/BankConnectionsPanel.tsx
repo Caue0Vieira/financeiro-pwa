@@ -90,6 +90,21 @@ export function BankConnectionsPanel({
     }
   }
 
+  const syncAll = () => run("sync", async () => {
+    setProgress([]);
+    try {
+      const { inserted, warning, partial } = await (connections as TrackedBankConnections).sync(setProgress);
+      return outcome(warning ? (partial ? restLater : "") : summary(inserted, partial), warning);
+    } finally {
+      setProgress((steps) => steps.filter((step) => step.status === "failed"));
+    }
+  });
+  // Back on the screen while a sync goes on: show it going, instead of offering another.
+  useEffect(() => {
+    if ((connections as TrackedBankConnections | undefined)?.running?.()) void syncAll();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connections]);
+
   if (!connections) {
     return (
       <section className="panel bank-connections">
@@ -159,15 +174,7 @@ export function BankConnectionsPanel({
           <button
             className="text-button"
             disabled={busy !== null}
-            onClick={() => void run("sync", async () => {
-              setProgress([]);
-              try {
-                const { inserted, warning, partial } = await (connections as TrackedBankConnections).sync(setProgress);
-                return outcome(warning ? (partial ? restLater : "") : summary(inserted, partial), warning);
-              } finally {
-                setProgress((steps) => steps.filter((step) => step.status === "failed"));
-              }
-            })}
+            onClick={() => void syncAll()}
           >
             <Icon name="repeat" size={15} /> {busy !== "sync" ? "Sincronizar"
               : progress.length > 1 ? `Sincronizando ${progress.filter(({ status }) => status === "done" || status === "failed").length} de ${progress.length}`

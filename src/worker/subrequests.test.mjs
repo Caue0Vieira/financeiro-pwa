@@ -74,7 +74,8 @@ async function environment({ perAccount = 600, ai = true, ...shape } = {}) {
   const realTimeout = globalThis.setTimeout;
   const waits = [];
   globalThis.setTimeout = (run, ms, ...rest) => {
-    if (ms >= 1000) waits.push(ms);
+    // O banco de teste (PGlite) arma relógios próprios do Postgres, de 10 s numa máquina carregada: não são espera do app.
+    if (ms >= 1000 && !new Error().stack.split('\n')[2]?.includes('pglite')) waits.push(ms);
     return realTimeout(run, ms, ...rest);
   };
   globalThis.fetch = async (input, init) => {

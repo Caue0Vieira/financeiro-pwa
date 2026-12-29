@@ -25,11 +25,11 @@ const key = 'ab'.repeat(32);
 const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
 const base64url = (bytes) => Buffer.from(bytes).toString('base64url');
 
-/** Duas contas e três cartões com `perAccount` lançamentos em 12 meses e 10 aplicações. */
-function fakePluggy(perAccount) {
+/** Contas e cartões com `perAccount` lançamentos em 12 meses, 10 aplicações e, se pedido, faturas oficiais. */
+function fakePluggy(perAccount, { banks = 2, cards = 3, bills = 0 } = {}) {
   const accounts = [
-    ...[0, 1].map((i) => ({ id: `conta${i}`, type: 'BANK', name: `Conta ${i}`, balance: 1500 })),
-    ...[0, 1, 2].map((i) => ({ id: `cartao${i}`, type: 'CREDIT', name: `Cartao ${i}`, balance: 900,
+    ...Array.from({ length: banks }, (_, i) => i).map((i) => ({ id: `conta${i}`, type: 'BANK', name: `Conta ${i}`, balance: 1500 })),
+    ...Array.from({ length: cards }, (_, i) => i).map((i) => ({ id: `cartao${i}`, type: 'CREDIT', name: `Cartao ${i}`, balance: 900,
       creditData: { balanceDueDate: '2027-01-05', creditLimit: 8000, availableCreditLimit: 7000 } })),
   ];
   const added = new Map();
@@ -44,7 +44,10 @@ function fakePluggy(perAccount) {
       if (path === '/auth') return { apiKey: 'ficticia' };
       if (path.startsWith('/items/')) return { id: path.split('/')[2], status: 'UPDATED', executionStatus: 'SUCCESS', products: ['ACCOUNTS', 'TRANSACTIONS', 'INVESTMENTS'], connector: { id: 1, name: 'Banco Inter' } };
       if (path === '/accounts') return { results: url.searchParams.get('itemId') === items[0] ? accounts : [] };
-      if (path === '/bills') return { totalPages: 1, results: [] };
+      if (path === '/bills') {
+        return { totalPages: 1, results: Array.from({ length: bills }, (_, i) => ({
+          id: `fatura-${url.searchParams.get('accountId')}-${i}`, dueDate: `${day(i * 30).slice(0, 7)}-05T00:00:00.000Z`, totalAmount: 900 })) };
+      }
       if (path === '/v2/transactions') {
         const id = url.searchParams.get('accountId');
         const from = url.searchParams.get('dateFrom') ?? '';
@@ -59,9 +62,9 @@ function fakePluggy(perAccount) {
   };
 }
 
-async function environment({ perAccount = 900, ai = true } = {}) {
+async function environment({ perAccount = 900, ai = true, ...shape } = {}) {
   const supabase = await mockSupabase();
-  const pluggy = fakePluggy(perAccount);
+  const pluggy = fakePluggy(perAccount, shape);
   await supabase.db.query(`insert into public.pluggy_credentials(user_id,client_id,client_secret,webhook_token_hash) values ($1,$2,$3,$4)`,
     [owner, '55555555-5555-4555-8555-555555555555', await seal('segredo-ficticio-123', key, owner), await hashToken(webhookToken)]);
 
@@ -173,6 +176,20 @@ test('primeira conexão, Sincronizar, categorização e agendamentos ficam dentr
   env.within('agendamento par com IA', even);
   t.diagnostic(`agendamento par: ${even.calls} chamadas`);
 });
+
+for (const [banks, cards, perAccount] of [[1, 3, 1200], [2, 2, 2500]]) {
+  test(`primeira leitura com faturas, ${banks} conta(s) e ${cards} cartões com ${perAccount} lançamentos, fica dentro de 50 chamadas`, async (t) => {
+    const env = await environment({ banks, cards, perAccount, bills: 6 });
+    t.after(env.close);
+    const first = await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } });
+    env.within('primeira conexão', first);
+    await drain(env, first);
+    const again = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+    env.within('sincronizar de novo', again);
+    assert.equal(await env.count('select count(*) as n from public.transactions'), env.pluggy.total);
+    assert.equal(await env.count('select count(*) as n from public.cards where bills_read_at is not null'), cards);
+  });
+}
 
 test('um histórico grande demais para uma execução continua na seguinte, sem perder nem repetir nada', async (t) => {
   const env = await environment({ perAccount: 6000 });

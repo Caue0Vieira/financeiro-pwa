@@ -28,6 +28,10 @@ export type PluggyTransaction = {
   date: string;
   description: string;
   amount: number;
+  /** Currency of `amount`. */
+  currencyCode?: string | null;
+  /** Value in the account's currency; only sent when the purchase was in another one. */
+  amountInAccountCurrency?: number | null;
   type?: "DEBIT" | "CREDIT";
   status?: "PENDING" | "POSTED";
   category?: string | null;
@@ -203,7 +207,8 @@ export function mapTransaction(
     ahead = saoPauloDate(tx.date) > (context.today ?? saoPauloDate(new Date().toISOString()));
     if (ahead && (tx.creditCardMetadata?.totalInstallments ?? 1) < 2) return null;
   }
-  const cents = Math.round(Math.abs(tx.amount) * 100);
+  // In another currency, `amount` is in that currency: what left the account is the converted value.
+  const cents = Math.round(Math.abs(tx.amountInAccountCurrency || tx.amount) * 100);
   if (!cents) return null;
   const occurredOn = saoPauloDate(tx.date);
   const base = {

@@ -304,6 +304,8 @@ export async function syncItem(
   const arrived: Record<string, unknown>[] = [];
   /** Entries the bank classifies as its own charge, also the ones imported before. */
   const fees: { external_id: string; kind: string }[] = [];
+  /** Purchases charged in another currency, for "Cobrança estranha". */
+  const foreign: { user_id: string; external_id: string; occurred_on: string; currency: string; amount_cents: number }[] = [];
   // Only a complete answer says an announced installment is gone.
   const whole = item.status === "UPDATED" && (!item.executionStatus || item.executionStatus === "SUCCESS")
     && !staleProducts(item).some((product) => product === "creditCards" || product === "transactions");
@@ -343,6 +345,12 @@ export async function syncItem(
         const sent = sentByCard.get(link.card_id) ?? new Set<string>();
         for (const tx of fetched) sent.add(tx.id);
         sentByCard.set(link.card_id, sent);
+      }
+      for (const tx of fetched) {
+        const currency = tx.currencyCode?.toUpperCase() ?? "";
+        const amount = Math.round(Math.abs(tx.amount) * 100);
+        if (!tx.amountInAccountCurrency || !/^[A-Z]{3}$/.test(currency) || !amount) continue;
+        foreign.push({ user_id: userId, external_id: tx.id, occurred_on: saoPauloDate(tx.date), currency, amount_cents: amount });
       }
       const charged = fetched.filter((tx) => bankFeeOf(tx));
       if (charged.length) {
@@ -495,6 +503,14 @@ export async function syncItem(
   for (const problem of (settled.data as { errors?: unknown[] } | null)?.errors ?? []) {
     console.error("sync settle", itemId, problem);
     report?.("settle", { name: "PostgrestError" });
+  }
+  if (foreign.length) {
+    const saved = await db.from("foreign_charges").upsert(foreign, { onConflict: "user_id,external_id" });
+    // Before the migration there is no table: the entries are in all the same.
+    if (saved.error && !["42P01", "PGRST205"].includes(saved.error.code ?? "")) {
+      console.error("sync foreign", itemId, saved.error.message);
+      report?.("settle", saved.error);
+    }
   }
 
   // The connection counts as synced once every account was read since the last time it did.

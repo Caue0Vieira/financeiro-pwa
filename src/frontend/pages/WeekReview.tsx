@@ -16,6 +16,7 @@ import type { InvoiceAlert } from "../invoiceAlerts";
 import { failed, isIncomeMatch, matchName, questions } from "../numbers";
 import type { OpenEditor, Page } from "../types";
 import { useEntries } from "../useEntries";
+import { useInsights, type InsightSources } from "../useInsights";
 
 /** "Revisão da semana": what went out, how the month is going and what asks for attention. */
 export default function WeekReview({
@@ -27,7 +28,10 @@ export default function WeekReview({
   openBill,
   navigate,
   refresh,
+  sources,
 }: {
+  /** What "Cobrança estranha" reads. */
+  sources?: InsightSources;
   data: PanelDashboard;
   entries: FinanceService["entries"];
   alerts: InvoiceAlert[];
@@ -45,6 +49,7 @@ export default function WeekReview({
   const week = useEntries(entries, weekHistoryFrom(end), end, data);
   const history = useEntries(entries, paceFrom(end), end, data);
   const review = week.entries ? weekReview(week.entries, end) : undefined;
+  const { cases } = useInsights(sources, data);
   const start = addDays(end, -6);
 
   useEffect(() => markReviewSeen(latest), [latest]);
@@ -52,6 +57,7 @@ export default function WeekReview({
   const items = end === latest ? attention({
     question: questions(data, hidden)[0],
     invoices: alerts,
+    charges: cases?.length,
     // The limits are those of the month on screen.
     budgets: data.month === currentMonth() ? data.categoryBudgets : [],
     categories: data.categories,
@@ -87,6 +93,15 @@ export default function WeekReview({
               <BankIcon bank={data.accounts.find(({ id }) => id === card?.accountId)?.name} />
               <span className="transaction-info"><strong>{card?.name ?? "Cartão"}</strong><span>{when}</span></span>
               <span className="transaction-amount">{money(remaining)}</span>
+              <Icon name="chevronRight" size={16} />
+            </button>
+          );
+        }
+        if (item.kind === "charges") {
+          return (
+            <button type="button" className="transaction card-row" key="charges" onClick={() => navigate("charges")}>
+              <span className="transaction-icon" data-tone="peach"><Icon name="search" size={18} /></span>
+              <span className="transaction-info"><strong>Cobrança estranha</strong><span>{item.count} para conferir</span></span>
               <Icon name="chevronRight" size={16} />
             </button>
           );

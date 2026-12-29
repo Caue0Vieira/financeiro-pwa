@@ -1,0 +1,136 @@
+import type { ChargeAnswer, ForeignCharge, Card, Entry } from "../../contracts.ts";
+import { addDays } from "../../date.ts";
+import { merchantKey } from "../../subscriptions.ts";
+import { descriptionKey } from "../../worker/categorize.ts";
+import { isPurchase } from "./purchases.ts";
+import { storeOf } from "./stores.ts";
+
+/**
+ * "Cobrança estranha": a question, never an accusation. The cuts lean to letting a doubtful one pass
+ * rather than asking every day.
+ */
+export const cuts = {
+  /** Only charges this recent are asked about. */
+  days: 30,
+  /** Under this, two equal charges on a day are everyday life (cents). */
+  repeatedFrom: 2000,
+  /** A first purchase in a shop is high from this value (cents)… */
+  newStoreFrom: 30000,
+  /** …and from this many times the usual purchase of the 90 days before it. */
+  newStoreTimes: 5,
+  /** Those 90 days need this many purchases, and the card must be older than them. */
+  historyDays: 90,
+  historyPurchases: 20,
+  /** A refund of the same value this soon after answers the question. */
+  refundDays: 30,
+  /** Never more cards than this at once. */
+  most: 5,
+};
+
+export type ChargeCase = {
+  /** This occurrence: where "Não reconheço" is kept. */
+  id: string;
+  /** What "Está certo" teaches, so the same kind of charge is not asked again. */
+  teach: string;
+  kind: "repeated" | "newStore" | "foreign";
+  entries: Entry[];
+  foreign?: ForeignCharge;
+  /** The person said they don't recognise it. */
+  unknown: boolean;
+};
+
+/** The shop of a description; the whole text when nothing in it names one. */
+const shop = (description: string) => storeOf(description)?.key ?? (descriptionKey(description) || description.toLowerCase());
+
+const middle = (values: number[]) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const half = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
+};
+
+export function strangeCharges({ entries, foreign = [], known = new Set<string>(), answers = new Map<string, ChargeAnswer>(), cards = [], today }: {
+  /** Everything the app has of the last year. */
+  entries: Entry[];
+  foreign?: ForeignCharge[];
+  /** Merchant keys of subscriptions and fixed bills the app already knows. */
+  known?: ReadonlySet<string>;
+  answers?: ReadonlyMap<string, ChargeAnswer>;
+  cards?: Card[];
+  today: string;
+}): { cases: ChargeCase[]; shortHistory: boolean } {
+  const since = addDays(today, -(cuts.days - 1));
+  const rows = [...entries].filter((entry) => entry.status === "confirmed" && !entry.projected)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+  const sourceOf = (entry: Entry) => entry.cardId ?? entry.accountId ?? "";
+  const refunds = rows.filter((entry) => entry.kind === "refund" || (entry.kind === "income" && /estorno|reembolso/i.test(entry.description)));
+  const refunded = (entry: Entry) => refunds.some((refund) => sourceOf(refund) === sourceOf(entry) && refund.amount === -entry.amount
+    && refund.date >= entry.date && refund.date <= addDays(entry.date, cuts.refundDays));
+  // A single charge of a purchase the bank sent, of something the app doesn't already expect.
+  const askable = (entry: Entry) => entry.source === "pluggy" && entry.kind === "expense" && entry.amount < 0 && !entry.recurrenceId
+    && (entry.installmentCount ?? 1) <= 1 && isPurchase(entry) && entry.category !== "Transferências"
+    && !known.has(merchantKey(entry.description));
+  const candidates = rows.filter((entry) => entry.date >= since && entry.date <= today && askable(entry) && !refunded(entry));
+
+  const found: ChargeCase[] = [];
+  const taken = new Set<string>();
+  const add = (kind: ChargeCase["kind"], teach: string, list: Entry[], extra?: ForeignCharge) => {
+    if (list.some((entry) => taken.has(entry.id))) return;
+    for (const entry of list) taken.add(entry.id);
+    if (answers.get(teach) === "ok") return;
+    const id = `${kind}:${list[0].id}`;
+    found.push({ id, teach, kind, entries: list, unknown: answers.get(id) === "unknown", ...(extra && { foreign: extra }) });
+  };
+
+  // Same shop, same value, same day, on the same card or account.
+  const equal = new Map<string, Entry[]>();
+  for (const entry of rows) {
+    if (entry.source !== "pluggy" || entry.kind !== "expense" || (entry.installmentCount ?? 1) > 1) continue;
+    const key = `${sourceOf(entry)}|${shop(entry.description)}|${entry.amount}|${entry.date}`;
+    equal.set(key, [...(equal.get(key) ?? []), entry]);
+  }
+  const groups = [...equal.values()].filter((list) => list.length > 1);
+  for (const list of groups) {
+    const [first] = list;
+    const store = shop(first.description);
+    if (!list.every((entry) => candidates.includes(entry))) continue;
+    // Fares, parking and rides come in equal pairs all the time.
+    if (-first.amount < cuts.repeatedFrom || first.category === "Transporte") continue;
+    // It already happened before: that is this shop's habit.
+    if (groups.some((other) => other[0].date < first.date && other[0].amount === first.amount && shop(other[0].description) === store)) continue;
+    add("repeated", `repeated:${store}:${-first.amount}`, list);
+  }
+
+  const seenBefore = (entry: Entry) => {
+    const store = shop(entry.description);
+    const merchant = merchantKey(entry.description);
+    // "New" only when neither the whole name nor its first words ever showed up.
+    return rows.some((other) => other.date < entry.date
+      && (shop(other.description) === store || (merchant !== "" && merchantKey(other.description) === merchant)));
+  };
+
+  // First purchase ever in a shop, in another currency.
+  const abroad = new Map(foreign.map((item) => [item.entryId, item]));
+  for (const entry of candidates) {
+    const extra = abroad.get(entry.id);
+    if (extra && !seenBefore(entry)) add("foreign", `foreign:${shop(entry.description)}`, [entry], extra);
+  }
+
+  // First purchase in a shop, far above the usual.
+  let shortHistory = false;
+  for (const entry of candidates) {
+    if (!entry.cardId || -entry.amount < cuts.newStoreFrom || entry.category === "Moradia" || seenBefore(entry)) continue;
+    const from = addDays(entry.date, -cuts.historyDays);
+    const usual = rows.filter((other) => other.date >= from && other.date < entry.date && other.kind === "expense" && other.amount < 0 && isPurchase(other));
+    const old = !cards.find((card) => card.id === entry.cardId)?.historyIncomplete
+      && rows.some((other) => other.cardId === entry.cardId && other.date <= from);
+    if (!old || usual.length < cuts.historyPurchases) {
+      shortHistory = true;
+      continue;
+    }
+    if (-entry.amount < cuts.newStoreTimes * middle(usual.map((other) => -other.amount))) continue;
+    add("newStore", `store:${shop(entry.description)}`, [entry]);
+  }
+
+  const cases = found.sort((a, b) => b.entries[0].date.localeCompare(a.entries[0].date) || a.id.localeCompare(b.id)).slice(0, cuts.most);
+  return { cases, shortHistory };
+}

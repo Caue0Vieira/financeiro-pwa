@@ -64,6 +64,11 @@ test('card purchases become expenses; refunds stay positive; bill payments are s
   assert.equal(mapTransaction({ id: 'g', date: '2026-11-10', description: 'PIX', amount: -10, status: 'PENDING' }, bank, context), null);
 });
 
+test('a purchase in another currency is recorded with the amount of the account currency', () => {
+  const abroad = mapTransaction({ id: 'f', date: '2026-11-05T12:00:00Z', description: 'STORE NEBULA', amount: 10, currencyCode: 'USD', amountInAccountCurrency: 55.4 }, card, context);
+  assert.deepEqual([abroad.kind, abroad.amount_cents], ['expense', -5540]);
+});
+
 test('savings pots, own transfers and yields are not counted as spending or income', () => {
   const owned = { type: 'BANK', owner: 'CAUE TESTE SILVA' };
   const kindOf = (tx) => {

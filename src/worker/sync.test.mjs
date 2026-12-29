@@ -46,6 +46,13 @@ function memoryDb(seed = {}) {
         }
         rows.push(...added);
         result = added;
+      } else if (q.action === 'upsert') {
+        if (tables.failUpsert) return { data: null, error: tables.failUpsert };
+        for (const row of q.payload) {
+          const same = rows.find((other) => q.on.every((column) => other[column] === row[column]));
+          if (same) Object.assign(same, row);
+          else rows.push({ ...row });
+        }
       } else {
         const hit = rows.filter((row) => matches(row, q.filters));
         if (q.action === 'update') hit.forEach((row) => Object.assign(row, q.payload));
@@ -62,6 +69,7 @@ function memoryDb(seed = {}) {
       insert(payload) { q.action = 'insert'; q.payload = payload; return chain; },
       update(payload) { q.action = 'update'; q.payload = payload; return chain; },
       delete() { q.action = 'delete'; return chain; },
+      upsert(payload, { onConflict }) { q.action = 'upsert'; q.payload = payload; q.on = onConflict.split(','); return chain; },
       eq(column, value) { q.filters.push(['eq', column, value]); return chain; },
       in(column, value) { q.filters.push(['in', column, value]); return chain; },
       gte(column, value) { q.filters.push(['gte', column, value]); return chain; },
@@ -153,6 +161,24 @@ test('a deleted transaction already allocated to an invoice is kept, the others 
   });
   assert.deepEqual(await deleteTransactions(db, user, ['p1', 'p2', 'p3']), { deleted: 1, kept: 1 });
   assert.deepEqual(db.tables().transactions.map((row) => row.id), ['pay', 'manual']);
+});
+
+test('purchases in another currency are noted once, and a database without the table still imports them', async () => {
+  const purchases = { 'pa-card': [
+    { id: 'f1', date: today, description: 'STORE NEBULA', amount: 10, currencyCode: 'USD', amountInAccountCurrency: 55.4 },
+    { id: 'f2', date: today, description: 'LOJA', amount: 30, currencyCode: 'BRL' },
+  ] };
+  const db = memoryDb({ pluggy_items: [{ item_id: 'item-1', user_id: user, last_synced_at: null, history_synced_at: null }] });
+  await syncItem(db, pluggy(purchases), user, 'item-1');
+  await syncItem(db, pluggy(purchases), user, 'item-1');
+  assert.deepEqual(db.tables().foreign_charges, [{ user_id: user, external_id: 'f1', occurred_on: today, currency: 'USD', amount_cents: 1000 }]);
+  assert.equal(db.tables().transactions.find((row) => row.external_id === 'f1').amount_cents, -5540);
+
+  const before = memoryDb({
+    pluggy_items: [{ item_id: 'item-1', user_id: user, last_synced_at: null, history_synced_at: null }],
+    failUpsert: { code: 'PGRST205', message: 'no table' },
+  });
+  assert.equal((await syncItem(before, pluggy(purchases), user, 'item-1')).inserted, 2);
 });
 
 /** The same bank seen through another Pluggy item: new item, new account ids, new transaction ids. */

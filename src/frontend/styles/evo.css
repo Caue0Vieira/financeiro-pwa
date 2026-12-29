@@ -115,3 +115,21 @@ details.evo-more[open] > summary svg { transform: rotate(90deg); }
 .evo-detail .panel-head { margin-bottom: 10px; }
 @media (min-width: 1100px) { .evo-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; } .evo-cols > div { gap: 16px; } }
 @media (prefers-reduced-motion: reduce) { details.evo-more > summary svg { transition: none; } }
+
+/* Análise: the three rows on top, shops and charges */
+.evo-top-wait { min-height: 190px; }
+.evo-catseg { display: grid; grid-template-columns: 1fr 1fr; margin: 0 0 6px; }
+.evo-catseg > button { min-height: 44px; }
+.transaction-info .evo-delta { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+.transaction-info .evo-delta svg { width: 13px; height: 13px; }
+.transaction-info .evo-delta[data-dir="up"] { color: var(--warning); font-weight: 700; }
+.transaction-info .evo-delta[data-dir="down"] { color: var(--accent); font-weight: 700; }
+.evo-cards { display: grid; gap: 13px; align-items: start; }
+@media (min-width: 1100px) { .evo-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; } .evo-cards .evo-actions { grid-template-columns: 1fr; } }
+.evo-warnline { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--warning); font-size: .84rem; font-weight: 700; }
+.evo-steps { display: grid; gap: 8px; margin: 0 0 12px; padding-left: 20px; font-size: .9rem; line-height: 1.45; }
+.evo-steps + .subtle { margin-bottom: 12px; }
+.evo-week.evo-six { grid-template-columns: repeat(6, minmax(0, 1fr)); margin-bottom: 10px; }
+.evo-big small { font: 640 .95rem/1 var(--font-body); color: var(--muted); letter-spacing: 0; }
+.evo-part + .evo-week { margin-top: 12px; }
+span.evo-label + .evo-big + .evo-part { margin: 8px 0; }

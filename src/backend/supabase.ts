@@ -27,6 +27,9 @@ import type {
   Summaries,
   MonthlySummary,
   SubscriptionDetector,
+  ChargeStore,
+  ChargeAnswer,
+  ForeignCharge,
   Receipts,
   Recurrence,
   PasswordSetup,
@@ -348,6 +351,46 @@ export function createSupabaseService(
       fail(error);
     },
   };
+  // Before the migration there is no table: the screen opens with nothing kept.
+  const absent = (error: { code?: string } | null) => ["42P01", "PGRST205"].includes(error?.code ?? "");
+  const charges: ChargeStore = {
+    async load() {
+      const [answers, abroad] = await Promise.all([
+        db.from("charge_answers").select("key, answer").limit(1000),
+        db.from("foreign_charges").select("external_id, currency, amount_cents")
+          .gte("occurred_on", addDays(todayInSaoPaulo(), -60)).order("external_id").limit(200),
+      ]);
+      if (!absent(answers.error)) fail(answers.error);
+      if (!absent(abroad.error)) fail(abroad.error);
+      const rows = (abroad.data ?? []) as { external_id: string; currency: string; amount_cents: number | string }[];
+      let foreign: ForeignCharge[] = [];
+      if (rows.length) {
+        const found = await db.from("transactions").select("id, external_id").in("external_id", rows.map((row) => row.external_id));
+        fail(found.error);
+        const byId = new Map(rows.map((row) => [row.external_id, row]));
+        foreign = ((found.data ?? []) as { id: string; external_id: string }[]).map((row) => {
+          const item = byId.get(row.external_id)!;
+          return { entryId: row.id, currency: item.currency, amount: Number(item.amount_cents) };
+        });
+      }
+      return {
+        answers: ((answers.data ?? []) as { key: string; answer: ChargeAnswer }[]).map((row): [string, ChargeAnswer] => [row.key, row.answer]),
+        foreign,
+        saves: !answers.error,
+      };
+    },
+    async answer(key, answer) {
+      if (!answer) {
+        fail((await db.from("charge_answers").delete().eq("key", key)).error);
+        return;
+      }
+      const u = await user();
+      fail((await db.from("charge_answers").upsert(
+        { user_id: u.id, key, answer, updated_at: new Date().toISOString() },
+        { onConflict: "user_id,key" },
+      )).error);
+    },
+  };
   /** Files in the private "receipts" bucket under the user's id; links last an hour. */
   type ReceiptRow = { id: string; path: string; thumb_path: string | null; name: string; content_type: string; size_bytes: number; created_at: string };
   const receiptColumns = "id, path, thumb_path, name, content_type, size_bytes, created_at";
@@ -414,6 +457,7 @@ export function createSupabaseService(
     push,
     summaries,
     subscriptions,
+    charges,
     receipts,
     onSessionChange(listener) {
       const { data } = db.auth.onAuthStateChange((event, s) => {

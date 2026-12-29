@@ -11,8 +11,6 @@ import { MobileNav, Sidebar } from "./components/Navigation";
 import { AssistantBubble } from "./components/AssistantBubble";
 import { PartError } from "./components/BankNumbers";
 import { ReviewCard } from "./components/ReviewCard";
-import { reviewWeek, weekLabel } from "./insights/week";
-import { todayInSaoPaulo } from "../date";
 import { observeGoals } from "./nix/goals";
 import { PageSkeleton } from "./components/Skeleton";
 import type { ActivityFilter } from "./pages/Activity";
@@ -47,6 +45,10 @@ const CommitmentDetail = lazyScreen(() => import("./pages/Commitments").then((mo
 const Cards = lazyScreen(() => import("./pages/Cards").then((module) => module.default));
 const BillView = lazyScreen(() => import("./pages/BillView").then((module) => module.default));
 const WeekReview = lazyScreen(() => import("./pages/WeekReview").then((module) => module.default));
+const AnalysisTop = lazyScreen(() => import("./components/AnalysisTop").then((module) => module.AnalysisTop));
+const Stores = lazyScreen(() => import("./pages/Stores").then((module) => module.default));
+const StrangeCharges = lazyScreen(() => import("./pages/StrangeCharges").then((module) => module.default));
+const Installments = lazyScreen(() => import("./pages/Installments").then((module) => module.default));
 const Investments = lazyScreen(() => import("./pages/Investments").then((module) => module.default));
 const NetWorth = lazyScreen(() => import("./pages/NetWorth").then((module) => module.default));
 const Assistant = lazyScreen(() => import("./pages/Assistant").then((module) => module.default));
@@ -82,7 +84,7 @@ const toastExitMs = 180;
 /** Where a screen was opened from, to shrink back into it on leaving. */
 type Origin = { from: Page; opener?: number; scroll: number };
 /** Screens a link can open (`/?abrir=commitments`): push notifications and the manifest shortcuts. */
-const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "networth", "connections", "assistant", "profile", "subscriptions", "review"];
+const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "networth", "connections", "assistant", "profile", "subscriptions", "review", "stores", "charges", "installments"];
 export function pageFromLink(href: string): Page | undefined {
   try {
     const page = new URL(href, window.location.origin).searchParams.get("abrir") as Page | null;
@@ -415,31 +417,38 @@ export default function FinanceApp({
         placeholder={monthPending}
         summaries={commands.summaries}
         analyticsTop={(
-          <section className="panel screen-list evo-top">
-            <button
-              type="button"
-              className="transaction card-row"
-              data-opens="review"
-              onClick={() => {
-                // Coming back lands on the same tab.
-                setPlanningTab("analytics");
-                navigate("review");
-              }}
-            >
-              <span className="transaction-icon tone-mint" data-tone="mint"><Icon name="calendar" size={18} /></span>
-              <span className="transaction-info">
-                <strong>Revisão da semana</strong>
-                <span>{weekLabel(reviewWeek(todayInSaoPaulo()).start, reviewWeek(todayInSaoPaulo()).end)}</span>
-              </span>
-              <Icon name="chevronRight" size={16} />
-            </button>
-          </section>
+          // Its own boundary: the rest of "Análise" shows while the three rows download.
+          <ScreenBoundary>
+            <Suspense fallback={<section className="panel evo-top evo-top-wait" aria-hidden="true" />}>
+              <AnalysisTop
+                data={data}
+                sources={commands}
+                onReview={() => {
+                  setPlanningTab("analytics");
+                  navigate("review");
+                }}
+                onCharges={() => {
+                  setPlanningTab("analytics");
+                  navigate("charges");
+                }}
+                onInstallments={() => {
+                  setPlanningTab("analytics");
+                  navigate("installments");
+                }}
+              />
+            </Suspense>
+          </ScreenBoundary>
         )}
         data={data}
         monthControl={monthControl}
         analyze={commands.analysis}
         openEditor={openEditor}
-        onViewTransactions={() => navigate("activity", "expense")}
+        sources={commands}
+        onAllStores={() => {
+          // Coming back lands on the same tab.
+          setPlanningTab("analytics");
+          navigate("stores");
+        }}
       />
     ),
     cards: (
@@ -455,8 +464,16 @@ export default function FinanceApp({
         openBill={openBill}
         navigate={navigate}
         refresh={commands.refresh}
+        sources={commands}
       />
     ),
+    stores: (
+      <Stores data={data} sources={commands} placeholder={monthPending} openEditor={(entry) => openEditor({ type: "entry", item: entry })} />
+    ),
+    charges: (
+      <StrangeCharges data={data} sources={commands} notify={showNotice} openEditor={(entry) => openEditor({ type: "entry", item: entry })} />
+    ),
+    installments: <Installments data={data} sources={commands} />,
     bill: billRef ? (
       <BillView
         key={`${billRef.cardId}:${billRef.month}`}

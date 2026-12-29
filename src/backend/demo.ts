@@ -1,4 +1,4 @@
-import type { Account, Assistant, Card, Coverage, Dashboard, Entry, FinanceService, Investment, InvestmentMovement, InvestmentPlan, Invoice, MonthlySummary, Profile, Receipt, PushNotifications, PushPreferences, Recurrence, SavingsTarget, SubscriptionStatus, Valuation } from '../contracts';
+import type { Account, Assistant, Card, Coverage, Dashboard, Entry, FinanceService, Investment, InvestmentMovement, InvestmentPlan, Invoice, MonthlySummary, Profile, Receipt, PushNotifications, PushPreferences, Recurrence, SavingsTarget, SubscriptionStatus, Valuation, ChargeAnswer, ChargeStore } from '../contracts';
 import { normalizePreferences } from '../notices.ts';
 import { buildSummary, fallbackText } from '../summary.ts';
 import { detectSubscriptions } from '../subscriptions.ts';
@@ -557,6 +557,7 @@ export function createDemoService(): FinanceService {
     async changePassword() { throw new Error('A senha fica disponível na sua conta autenticada.'); },
     assistant: demoAssistant,
     push: demoPush(),
+    charges: demoCharges(),
     subscriptions: {
       async list() {
         const groups = new Map<string, [string, number][]>();
@@ -615,6 +616,18 @@ export function createDemoService(): FinanceService {
  * The demo has no server to send pushes: it remembers the choices while the page is open and the
  * test notification is shown by the device itself.
  */
+/** Answers kept in memory; the demo has no purchase in another currency. */
+function demoCharges(): ChargeStore {
+  const answers = new Map<string, ChargeAnswer>();
+  return {
+    async load() { return { answers: [...answers], foreign: [], saves: true }; },
+    async answer(key, answer) {
+      if (answer) answers.set(key, answer);
+      else answers.delete(key);
+    },
+  };
+}
+
 function demoPush(): PushNotifications {
   const devices = new Map<string, PushPreferences>();
   return {

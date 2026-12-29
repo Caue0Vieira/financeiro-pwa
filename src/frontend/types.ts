@@ -10,6 +10,9 @@ export type Page =
   | "commitment-detail"
   | "bill"
   | "review"
+  | "stores"
+  | "charges"
+  | "installments"
   | "investments"
   | "networth"
   | "goals"
@@ -45,5 +48,5 @@ export type OpenEditor = (modal: EditModal) => void;
 
 export type FinanceCommands = Pick<
   FinanceService,
-  "history" | "entries" | "search" | "tags" | "expenseRecurrences" | "investmentMovements" | "investmentPlan" | "investmentPerformance" | "investmentHistory" | "mutate" | "confirmImport" | "saveProfile" | "changePassword" | "dashboard" | "invoices" | "analysis" | "bankConnections" | "assistant" | "push" | "summaries" | "subscriptions" | "receipts" | "account"
+  "history" | "entries" | "search" | "tags" | "expenseRecurrences" | "investmentMovements" | "investmentPlan" | "investmentPerformance" | "investmentHistory" | "mutate" | "confirmImport" | "saveProfile" | "changePassword" | "dashboard" | "invoices" | "analysis" | "bankConnections" | "assistant" | "push" | "summaries" | "subscriptions" | "charges" | "receipts" | "account"
 > & Pick<PanelService, "bankNumbers"> & { refresh: () => Promise<void>; assistantHistoryScope: string };

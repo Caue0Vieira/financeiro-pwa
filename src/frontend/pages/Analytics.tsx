@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
-import type { AnalysisPeriod, Dashboard, FinanceService, SpendingAnalysis, Summaries } from "../../contracts";
+import type { AnalysisPeriod, Dashboard, Entry, FinanceService, SpendingAnalysis, Summaries } from "../../contracts";
 import { currentMonth, dateInMonth, shiftMonth, todayInSaoPaulo } from "../../date";
-import { Icon, categoryAppearance } from "../components/common";
+import { Icon } from "../components/common";
 import { AnalyticsSkeleton } from "../components/Skeleton";
 import { SummaryHistory } from "../components/SummaryCard";
+import { WhereItGoes } from "../components/WhereItGoes";
+import type { InsightSources } from "../useInsights";
 import { dateLabel, money, monthName } from "../format";
 
 const periods = [
@@ -18,14 +20,18 @@ export default function Analytics({
   month,
   analyze,
   revision,
-  onViewTransactions,
   summaries,
+  sources,
+  openEditor,
+  onAllStores,
 }: {
   summaries?: Summaries;
   month: string;
   analyze: FinanceService["analysis"];
   revision: Dashboard;
-  onViewTransactions: () => void;
+  sources: InsightSources;
+  openEditor: (entry: Entry) => void;
+  onAllStores: () => void;
 }) {
   const [period, setPeriod] = useState<AnalysisPeriod>("month");
   const [analysis, setAnalysis] = useState<SpendingAnalysis>();
@@ -73,7 +79,6 @@ export default function Analytics({
       ? ((analysis.total - analysis.previous) / analysis.previous) * 100
       : undefined;
   const spending = analysis?.categories.filter(({ amount }) => amount > 0) ?? [];
-  const categoryTotal = spending.reduce((sum, { amount }) => sum + amount, 0);
 
   return (
     <>
@@ -151,30 +156,15 @@ export default function Analytics({
               </div>
             </div>
           </section>
-          <section className="panel screen-list">
-            <header className="panel-head">
-              <h2>Categorias no período</h2>
-              <button className="text-button" onClick={onViewTransactions}>
-                Ver todas <Icon name="arrowRight" size={14} />
-              </button>
-            </header>
-            {spending.length === 0 && <p className="empty">Nenhuma despesa por categoria neste período.</p>}
-            {spending.map(({ name, amount }) => {
-              const appearance = categoryAppearance(name);
-              return (
-                <div className="transaction" key={name}>
-                  <span className="transaction-icon" data-category={appearance.tone}>
-                    <Icon name={appearance.icon} />
-                  </span>
-                  <div className="transaction-info">
-                    <strong>{name}</strong>
-                  </div>
-                  <span className="category-percent">{Math.round((amount / categoryTotal) * 100)}%</span>
-                  <strong className="transaction-amount">{money(amount)}</strong>
-                </div>
-              );
-            })}
-          </section>
+          <WhereItGoes
+            data={revision}
+            period={period}
+            categories={spending}
+            sources={sources}
+            openEditor={openEditor}
+            onAllStores={onAllStores}
+            onMonthView={() => setPeriod("month")}
+          />
         </div>
       )}
       {analysis && analysis.tags.length > 0 && (

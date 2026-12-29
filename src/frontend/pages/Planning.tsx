@@ -4,6 +4,7 @@ import type { Dashboard, FinanceService, Summaries } from "../../contracts";
 import { HeaderMenu, PageHeading } from "../components/common";
 import { iosSpring } from "../motion/liquid";
 import type { OpenEditor } from "../types";
+import type { InsightSources } from "../useInsights";
 import Analytics from "./Analytics";
 import Budget from "./Budget";
 
@@ -37,7 +38,8 @@ export default function Planning({
   monthControl,
   analyze,
   openEditor,
-  onViewTransactions,
+  sources,
+  onAllStores,
   initialTab = "budget",
   summaries,
   analyticsTop,
@@ -52,7 +54,8 @@ export default function Planning({
   monthControl: ReactNode;
   analyze: FinanceService["analysis"];
   openEditor: OpenEditor;
-  onViewTransactions: () => void;
+  sources: InsightSources;
+  onAllStores: () => void;
 }) {
   const id = useId();
   const reduceMotion = useReducedMotion();
@@ -301,7 +304,9 @@ export default function Planning({
                       revision={data}
                       analyze={analyze}
                       summaries={summaries}
-                      onViewTransactions={onViewTransactions}
+                      sources={sources}
+                      openEditor={(entry) => openEditor({ type: "entry", item: entry })}
+                      onAllStores={onAllStores}
                     />
                   </>
                 )}

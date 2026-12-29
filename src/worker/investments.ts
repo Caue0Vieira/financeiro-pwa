@@ -377,6 +377,7 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
       || (known.get(a)?.movements_synced_at ?? "").localeCompare(known.get(b)?.movements_synced_at ?? ""))
     .slice(0, maxReads);
   const movements = new Map<string, MappedMovement[]>();
+  const listed = new Set(list.map((investment) => investment.id));
   /** Operations with units that this read can't save, by investment. */
   const unsaved = new Map<string, string[]>();
   const read: string[] = [];
@@ -385,8 +386,8 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
       const transactions = await pluggy.investmentTransactions(id);
       movements.set(id, transactions.map(mapMovement).filter((movement) => movement !== null));
       const holes = transactions.filter(leavesGap).map((transaction) => transaction.id);
-      // Already holed stays holed: nothing left to check, and one request less on every sync.
-      if (holes.length && !known.get(id)?.history_gap) unsaved.set(id, holes);
+      // Only a position still listed and not holed yet has something to check: one request less on every sync.
+      if (holes.length && listed.has(id) && !known.get(id)?.history_gap) unsaved.set(id, holes);
       read.push(id);
     } catch (failure) {
       if (failure instanceof PluggyError && failure.status >= 400 && failure.status < 500 && failure.status !== 401 && failure.status !== 429) {
@@ -445,7 +446,6 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   // The same asset under a new id (transferred, re-created, or the bank connected again): the old
   // position leaves only when that is clear; in doubt the new one waits, so nothing counts twice.
   const fresh = mapped.filter((row) => isNew(row.external_id) && !row.closed && row.value_cents > 0);
-  const listed = new Set(list.map((investment) => investment.id));
   // A new id stands for an old one only right after the old one goes quiet, or when the bank stopped
   // informing everything the connection had (connected again). Later, next to positions still informed,
   // it takes the same quantity of a ticker or the same issue date.

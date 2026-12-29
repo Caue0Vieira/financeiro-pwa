@@ -151,3 +151,32 @@ test("only a charge of the same value as a line of the bill is left out, one lin
   // The entry the bank linked to the bill takes its line first.
   assert.equal(total([entry("loose", -3800), entry("linked", -3800, { billId: "b" })]), 7600);
 });
+
+test("entries that together make a line of the bill are that line, not another cost", () => {
+  const cards = [{ id: "c", accountId: "a" }];
+  const listed = (...charges) => ({ ...bill(133510), financeCharges: charges.map(([kind, amount]) => ({ kind, amount })) });
+  const entry = (id, amount, extra) => ({ id, cardId: "c", invoiceMonth: "2026-12", date: "2026-11-30", amount, kind: "expense", bankFee: "fee", ...extra });
+  const total = (charged, entries) => costsByBank([charged], entries, cards)[0]?.amount ?? 0;
+  const iof = listed(["iof", 710]);
+  // The bank calls them a fee and the bill calls the line IOF.
+  assert.equal(total(iof, [entry("one", -500), entry("two", -210)]), 710);
+  assert.equal(total(iof, [entry("one", -500, { bankFee: "iof" }), entry("two", -210, { bankFee: "iof" })]), 710);
+  assert.equal(total(iof, [entry("one", -500, { billId: "b" }), entry("two", -210)]), 710);
+  // One cent of difference per line is rounding; two are not.
+  assert.equal(total(iof, [entry("one", -500), entry("two", -211)]), 710);
+  assert.equal(total(iof, [entry("one", -709)]), 710);
+  assert.equal(total(iof, [entry("one", -500), entry("two", -212)]), 1422);
+  assert.equal(total(listed(["iof", 300], ["fee", 410]), [entry("one", -501), entry("two", -211)]), 710);
+  // Interest listed and an IOF that is not: a cost of its own, with or without the interest entry.
+  const interest = listed(["interest", 3800]);
+  const outside = entry("iof", -612, { bankFee: "iof" });
+  assert.equal(total(interest, [outside]), 4412);
+  assert.equal(total(interest, [entry("interest", -3800, { bankFee: "interest" }), outside]), 4412);
+  // A split line beside another line nobody marked.
+  assert.equal(total(listed(["interest", 3800], ["iof", 710]), [entry("one", -500, { bankFee: "iof" }), entry("two", -210, { bankFee: "iof" })]), 4510);
+  // A charge given back still comes out of the total.
+  assert.equal(total(iof, [entry("one", -500), entry("two", -210), entry("back", 710)]), 0);
+  // Entries of another invoice or of the account never make up this one's line.
+  assert.equal(total(iof, [entry("one", -500), entry("two", -210, { invoiceMonth: "2026-11" })]), 1420);
+  assert.equal(total(iof, [entry("one", -500), entry("two", -210, { cardId: undefined, accountId: "a" })]), 1420);
+});

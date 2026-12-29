@@ -47,8 +47,9 @@ export function billCosts(bill: CardBill | null | undefined) {
 
 /**
  * What each bank charged, from the bills and from the entries the bank marks as charges. A charge is
- * never counted twice: a marked entry is left out only when a charge its bill lists has the same
- * value, one line for one entry. Anything of another value is a cost of its own.
+ * never counted twice. First one line for one entry of the same value. Then what is left of one
+ * invoice: the bank may split a line into several entries, so entries of one kind whose sum is the sum
+ * of the lines still unmatched (1 cent per line) are those lines. Anything else is a cost of its own.
  */
 export function costsByBank(bills: CardBill[], entries: Entry[], cards: { id: string; accountId?: string }[]) {
   const totals = new Map<string, number>();
@@ -60,13 +61,14 @@ export function costsByBank(bills: CardBill[], entries: Entry[], cards: { id: st
   // IOF and late fee are named differently by each side, so they count as one family; a line the
   // bank does not name ("other") may be anything.
   const family = (kind: string) => kind === "fee" || kind === "other" ? kind : "debt";
-  const lines: { bill: string; own: string; family: string; amount: number; taken?: boolean }[] = [];
-  const informed = new Set<string>();
+  const lines: { bill: string; own: string; kind: string; family: string; amount: number; taken?: boolean }[] = [];
+  const informed = new Map<string, string>(); // bill that lists its charges -> its card and month
   for (const bill of bills) {
     if (!bill.financeCharges) continue;
-    informed.add(bill.id);
+    const own = `${bill.cardId}:${bill.month}`;
+    informed.set(bill.id, own);
     for (const line of bill.financeCharges) {
-      if (line.amount !== 0) lines.push({ bill: bill.id, own: `${bill.cardId}:${bill.month}`, family: family(line.kind), amount: line.amount });
+      if (line.amount !== 0) lines.push({ bill: bill.id, own, kind: line.kind, family: family(line.kind), amount: line.amount });
     }
     add(bankOf(bill.cardId), bill.financeCharges.reduce((sum, line) => sum + line.amount, 0));
   }
@@ -78,18 +80,38 @@ export function costsByBank(bills: CardBill[], entries: Entry[], cards: { id: st
   const linked = (entry: Entry) => Boolean(entry.billId && informed.has(entry.billId));
   // The entries the bank linked to a bill go first: they know which line is theirs.
   const marked = entries.filter((entry) => entry.bankFee).sort((a, b) => Number(linked(b)) - Number(linked(a)));
+  const ownOf = (entry: Entry) => linked(entry) ? informed.get(entry.billId!)
+    : entry.cardId ? `${entry.cardId}:${entry.invoiceMonth ?? entry.date.slice(0, 7)}` : undefined;
+  // Charges that found no line of their own, by invoice and kind.
+  const loose = new Map<string, { own: string; kind: BankFeeKind; list: Entry[] }>();
   for (const entry of marked) {
     // A charge is money out (negative); the bill writes it as a positive line.
     const value = -entry.amount;
+    const own = ownOf(entry);
     if (linked(entry)) {
       if (take((line) => line.bill === entry.billId && line.amount === value)) continue;
-    } else if (entry.cardId) {
-      const own = `${entry.cardId}:${entry.invoiceMonth ?? entry.date.slice(0, 7)}`;
+    } else if (own) {
       const names = entry.bankFee === "other" ? ["debt", "fee", "other"] : [family(entry.bankFee!), "other"];
       if (take((line) => line.own === own && line.amount === value && names.includes(line.family))) continue;
     }
-    // A refunded charge comes back and lowers the total.
-    add(bankOf(entry.cardId, entry.accountId), value);
+    // A refunded charge comes back and always lowers the total.
+    if (!own || value <= 0) {
+      add(bankOf(entry.cardId, entry.accountId), value);
+      continue;
+    }
+    const key = `${own}:${entry.bankFee}`;
+    const group = loose.get(key) ?? { own, kind: entry.bankFee!, list: [] };
+    group.list.push(entry);
+    loose.set(key, group);
+  }
+  for (const { own, kind, list } of loose.values()) {
+    const sum = list.reduce((total, entry) => total - entry.amount, 0);
+    const open = lines.filter((line) => !line.taken && line.own === own && line.amount > 0);
+    // Lines of the same kind first, then of the same family, then all that are left.
+    const found = [open.filter((line) => line.kind === kind), open.filter((line) => line.family === family(kind)), open]
+      .find((set) => set.length && Math.abs(set.reduce((total, line) => total + line.amount, 0) - sum) <= set.length);
+    if (found) for (const line of found) line.taken = true;
+    else for (const entry of list) add(bankOf(entry.cardId, entry.accountId), -entry.amount);
   }
   return [...totals].map(([accountId, amount]) => ({ accountId, amount }))
     .filter((item) => item.amount > 0)

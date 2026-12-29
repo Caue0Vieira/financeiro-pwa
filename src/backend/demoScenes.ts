@@ -2,20 +2,22 @@
  * Preview only (dev and demo builds): `?cena=` puts the demo in the states of the numbers recognised
  * from the bank, all with made-up data. Scenes: numeros, quieto, parte, antigo, vazio and, for the
  * invoice screen, encargos (the bank charged interest), semoficial (no official bill yet), semfatura
- * (the bank never sends bills) and semnumero (overdue without a number from the bank).
+ * (the bank never sends bills) and semnumero (overdue without a number from the bank); for the weekly
+ * review, maisgasto (a week above the usual) and semhistorico (two weeks of history only).
  */
 import type { BankProduct, Card, CardBill, Entry, Invoice, Recurrence } from '../contracts';
 import { addDays, currentMonth, dateInMonth, todayInSaoPaulo } from '../date.ts';
+import { reviewWeek } from '../frontend/insights/week.ts';
 import type { PanelDashboard, PanelMatch, PanelService } from './panel';
 
-const scenes = ['numeros', 'quieto', 'parte', 'antigo', 'vazio', 'encargos', 'semoficial', 'semfatura', 'semnumero'] as const;
+const scenes = ['numeros', 'quieto', 'parte', 'antigo', 'vazio', 'encargos', 'semoficial', 'semfatura', 'semnumero', 'maisgasto', 'semhistorico'] as const;
 
 export function withScene(service: PanelService, name: string | null): PanelService {
   const asked = scenes.find((item) => item === name);
   if (!asked) return service;
   // The invoice scenes are the "numeros" one with another official bill.
   const noBill = asked === 'semoficial' || asked === 'semfatura' || asked === 'semnumero';
-  const scene = asked === 'encargos' || noBill ? 'numeros' : asked;
+  const scene = asked === 'encargos' || asked === 'maisgasto' || asked === 'semhistorico' || noBill ? 'numeros' : asked;
   const month = currentMonth();
   const today = todayInSaoPaulo();
   const past = (day: number) => (dateInMonth(month, day) <= today ? dateInMonth(month, day) : today);
@@ -128,6 +130,34 @@ export function withScene(service: PanelService, name: string | null): PanelServ
     } as PanelDashboard;
   }
 
+  /** Made-up spending by date, for the weekly review: eight usual weeks and more, then the reviewed one. */
+  function history(): Entry[] {
+    const { start, end } = reviewWeek(today);
+    const rows: Entry[] = [];
+    const spent = (date: string, description: string, category: string, amount: number) => rows.push({
+      id: `h${rows.length}`, date, description, amount: -amount, kind: 'expense', category, status: 'confirmed', source: 'statement', accountId: 'conta',
+    });
+    for (let week = 18; week >= 1; week--) {
+      const from = addDays(start, -7 * week);
+      // The monthly bill falls on day 5; the rest of that week is smaller, so every week adds up the same.
+      const due = Array.from({ length: 7 }, (_, i) => addDays(from, i)).find((date) => date.slice(8) === '05');
+      if (due) spent(due, 'Condomínio Exemplo', 'Moradia', 42000);
+      const rest = due ? 34000 : 76000;
+      spent(addDays(from, 1), 'Posto Avenida', 'Transporte', rest * 0.2);
+      spent(addDays(from, 3), 'Mercado Exemplo', 'Mercado', rest * 0.45);
+      spent(addDays(from, 5), 'Restaurante da Praça', 'Alimentação', rest * 0.35);
+    }
+    spent(start, 'Padaria Exemplo', 'Alimentação', 8490);
+    spent(addDays(start, 1), 'Banca Exemplo', 'Compras', 4250);
+    spent(addDays(start, 3), 'Mercado Exemplo', 'Mercado', 15630);
+    spent(addDays(start, 4), 'Posto Avenida', 'Transporte', 9860);
+    if (asked === 'maisgasto') spent(addDays(start, 4), 'Loja Exemplo', 'Compras', 40000);
+    spent(addDays(start, 5), 'Restaurante da Praça', 'Alimentação', 13200);
+    spent(addDays(start, 5), 'Farmácia Exemplo', 'Saúde', 5540);
+    spent(end, 'Cinema Exemplo', 'Lazer', 7260);
+    return asked === 'semhistorico' ? rows.filter((row) => row.date >= addDays(start, -7)) : rows;
+  }
+
   const set = (id: string, change: Partial<PanelMatch>) => {
     const index = matches.findIndex((match) => match.id === id);
     if (index < 0) throw new Error('Sugestão não encontrada.');
@@ -138,6 +168,11 @@ export function withScene(service: PanelService, name: string | null): PanelServ
     ...service,
     dashboard,
     async invoices(period) { return (await dashboard(period)).invoices; },
+    async entries(from, to) {
+      // On "parte" the read of earlier months fails: it is the one that starts on a day 1.
+      if (scene === 'parte' && from.endsWith('-01')) throw new Error('Falha fictícia.');
+      return scene === 'vazio' ? [] : history().filter((entry) => entry.date >= from && entry.date <= to);
+    },
     async search(filters, limit) {
       if (filters.source !== 'card:nubank') return service.search(filters, limit);
       return scene === 'vazio' ? [] : purchases.map((entry) => ({ ...entry }));

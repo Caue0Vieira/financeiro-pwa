@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { createDemoService } from './demo.ts';
 import { withScene } from './demoScenes.ts';
 import { panelExtras, serverDidNotAnswer } from './panel.ts';
+import { todayInSaoPaulo } from '../date.ts';
+import { reviewWeek, weekHistoryFrom, weekReview } from '../frontend/insights/week.ts';
 
 const read = (data, error = null) => ({ data, error });
 const row = (extra) => ({
@@ -68,4 +70,16 @@ test("o banco só fica marcado quando a falha é mais nova que a última sincron
   assert.equal(marked(read([{ ...failure("2026-12-29T00:00:00Z"), item_id: "outro" }])), undefined);
   assert.equal(marked({ data: null, error: { code: "PGRST205" } }), undefined);
   assert.equal(marked(undefined), undefined);
+});
+
+test("a cena da revisão tem uma semana abaixo do normal de 760 e outra acima", async () => {
+  const today = todayInSaoPaulo();
+  const { end } = reviewWeek(today);
+  const review = async (scene) => weekReview(await withScene(createDemoService(), scene).entries(weekHistoryFrom(end), end), end);
+  const usual = await review("numeros");
+  assert.deepEqual([usual.total, usual.normal, usual.difference], [64230, 76000, -11770]);
+  assert.deepEqual(usual.biggest.map((entry) => entry.amount), [-15630, -13200, -9860]);
+  assert.equal((await review("maisgasto")).difference, 28230);
+  assert.equal((await review("semhistorico")).normal, null);
+  assert.equal((await review("vazio")).spentAnything, false);
 });

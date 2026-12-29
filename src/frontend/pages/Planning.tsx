@@ -294,13 +294,16 @@ export default function Planning({
                 {placeholder ? null : tab === "budget" ? (
                   <Budget data={data} openEditor={openEditor} />
                 ) : openedAnalytics && (
-                  <Analytics
-                    month={data.month}
-                    revision={data}
-                    analyze={analyze}
-                    summaries={summaries}
-                    onViewTransactions={onViewTransactions}
-                  />
+                  <>
+                    {analyticsTop}
+                    <Analytics
+                      month={data.month}
+                      revision={data}
+                      analyze={analyze}
+                      summaries={summaries}
+                      onViewTransactions={onViewTransactions}
+                    />
+                  </>
                 )}
               </div>
             ))}

@@ -712,4 +712,4 @@
 .position-trades small { color: var(--muted); font-size: .75rem; }
 .position-more { width: 100%; margin-top: 8px; }
 .portfolio-plan { justify-content: space-between; }
-.portfolio-note .text-button { display: inline; min-height: 0; padding: 0 4px; font-weight: 700; }
+.portfolio-connect { margin-bottom: 10px; }

@@ -145,14 +145,33 @@ export function appliedFrom(movements: readonly MappedMovement[]) {
   return applied > 0 ? Math.max(0, applied - withdrawn) : null;
 }
 
+type Valuation = { snapshot_on: string; value_cents: number };
+
 /**
  * Whether the withdrawals around the last balance account for it: from a few days before its date
- * (settlement), at least 80% of the value (taxes and fees come off what is paid out).
+ * (settlement), at least 80% of the value (taxes and fees come off what is paid out). A withdrawal up
+ * to the balance date may already be inside that balance: what the value had dropped by then, seen
+ * in the saved valuations, is not counted again.
  */
-export function redeemed(last: { value_cents: number; as_of: string }, movements: readonly MappedMovement[]) {
+export function redeemed(
+  last: { value_cents: number; as_of: string },
+  movements: readonly Pick<MappedMovement, "kind" | "occurred_on" | "amount_cents">[],
+  history: readonly Valuation[] = [],
+) {
   const from = addDays(last.as_of, -5);
-  const paid = movements.reduce((sum, { kind, occurred_on, amount_cents }) => (kind === "withdrawal" && occurred_on >= from ? sum + amount_cents : sum), 0);
-  return paid >= Number(last.value_cents) * 0.8;
+  const value = Number(last.value_cents);
+  let paid = 0;
+  let upToBalance = 0;
+  for (const { kind, occurred_on, amount_cents } of movements) {
+    if (kind !== "withdrawal" || occurred_on < from) continue;
+    paid += amount_cents;
+    if (occurred_on <= last.as_of) upToBalance += amount_cents;
+  }
+  // The value going into the window: the last one saved before it, or any higher one inside it.
+  const before = history.filter((entry) => entry.snapshot_on < from).sort((a, b) => b.snapshot_on.localeCompare(a.snapshot_on))[0];
+  const peak = Math.max(Number(before?.value_cents ?? 0),
+    ...history.filter((entry) => entry.snapshot_on >= from && entry.snapshot_on <= last.as_of).map((entry) => Number(entry.value_cents)));
+  return paid - Math.min(upToBalance, Math.max(0, peak - value)) >= value * 0.8;
 }
 
 /** The `investments` row for a Pluggy investment; null when it has no usable balance. */
@@ -203,7 +222,7 @@ export function mapInvestment(
 type Existing = {
   id: string; external_id: string; contributed_cents: number; movements_synced_at: string | null; closed: boolean;
   value_cents: number; gross_cents: number | null; as_of: string; quantity: number | null; bank_silent_since: string | null;
-  bank_cost_cents: number | null;
+  name: string; matures_on: string | null; bank_cost_cents: number | null;
 };
 /** A position with money in it: only a redemption the bank also reports takes it to zero. */
 const holds = (row: Existing | undefined): row is Existing => Boolean(row && !row.closed && Number(row.value_cents) > 0);
@@ -265,7 +284,7 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   }
 
   const existing = await db.from("investments")
-    .select("id, external_id, contributed_cents, movements_synced_at, closed, value_cents, gross_cents, as_of, quantity, bank_silent_since, bank_cost_cents")
+    .select("id, external_id, contributed_cents, movements_synced_at, closed, value_cents, gross_cents, as_of, quantity, bank_silent_since, name, matures_on, bank_cost_cents")
     .eq("user_id", userId).eq("pluggy_item_id", item.id);
   fail(existing.error);
   const known = new Map(((existing.data ?? []) as Existing[]).map((row) => [row.external_id, row]));
@@ -309,28 +328,60 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     }
   }));
   // Withdrawals saved by earlier syncs count too: the bank may stop sending them along with the balance.
-  const saved = new Map<string, MappedMovement[]>();
+  type Saved = MappedMovement & { id: string; investment_id: string };
+  const saved: Saved[] = [];
+  const history: (Valuation & { investment_id: string })[] = [];
   if (emptied.size) {
-    const rows = await db.from("investment_movements").select("investment_id, external_id, occurred_on, kind, amount_cents")
-      .eq("user_id", userId).eq("kind", "withdrawal").in("investment_id", [...emptied].map((id) => known.get(id)!.id));
-    fail(rows.error);
-    for (const row of (rows.data ?? []) as (MappedMovement & { investment_id: string })[]) {
-      saved.set(row.investment_id, [...(saved.get(row.investment_id) ?? []), { ...row, amount_cents: Number(row.amount_cents) }]);
-    }
+    const emptiedIds = [...emptied].map((id) => known.get(id)!.id);
+    const [withdrawals, valuations] = await Promise.all([
+      db.from("investment_movements").select("id, investment_id, external_id, occurred_on, kind, amount_cents")
+        .eq("user_id", userId).eq("kind", "withdrawal").in("investment_id", emptiedIds),
+      db.from("investment_valuations").select("investment_id, snapshot_on, value_cents")
+        .eq("user_id", userId).in("investment_id", emptiedIds).gte("snapshot_on", addDays(today, -90))
+        .order("snapshot_on", { ascending: false }).limit(1000),
+    ]);
+    fail(withdrawals.error);
+    fail(valuations.error);
+    saved.push(...((withdrawals.data ?? []) as Saved[]).map((row) => ({ ...row, amount_cents: Number(row.amount_cents) })));
+    history.push(...(valuations.data ?? []) as typeof history);
   }
-  const isRedeemed = (row: Existing) => redeemed(row, [...new Map(
-    [...(saved.get(row.id) ?? []), ...(movements.get(row.external_id) ?? [])].map((movement) => [movement.external_id, movement]),
-  ).values()]);
+  const isRedeemed = (row: Existing) => {
+    const all = [...saved.filter((movement) => movement.investment_id === row.id), ...(movements.get(row.external_id) ?? [])];
+    // One per bank id; the ones typed by hand have none and all count.
+    const unique = new Map(all.map((movement, at) => [movement.external_id ?? at, movement]));
+    return redeemed(row, [...unique.values()], history.filter((entry) => entry.investment_id === row.id));
+  };
 
-  const rows = list.map((investment) => mapInvestment(investment, {
+  const mapped = list.map((investment) => mapInvestment(investment, {
     userId, itemId: item.id, bankName: item.connector.name, today,
     contributedCents: appliedFrom(movements.get(investment.id) ?? []) ?? (known.has(investment.id) ? Number(known.get(investment.id)!.contributed_cents) : null),
-  })).filter((row) => row !== null).map((row) => {
+  })).filter((row) => row !== null);
+
+  // The same asset under a new id (transferred or re-created): the old position leaves, or it would count twice.
+  const fresh = mapped.filter((row) => !known.has(row.external_id) && !row.closed && row.value_cents > 0);
+  const settled = new Map<string, boolean>();
+  /** What takes a position that had money out of the portfolio: redemption, maturity or its replacement. */
+  const isSettled = (row: Existing) => {
+    const decided = settled.get(row.id);
+    if (decided !== undefined) return decided;
+    let out = isRedeemed(row) || Boolean(row.matures_on && row.matures_on <= today);
+    if (!out) {
+      const twin = fresh.findIndex((other) => other.name === row.name && other.matures_on === row.matures_on
+        && Math.abs(other.value_cents - Number(row.value_cents)) <= Number(row.value_cents) * 0.1);
+      if (twin >= 0) {
+        fresh.splice(twin, 1);
+        out = true;
+      }
+    }
+    settled.set(row.id, out);
+    return out;
+  };
+  const rows = mapped.map((row) => {
     const before = known.get(row.external_id);
     if (!holds(before) || row.value_cents > 0) return { ...row, bank_silent_since: null };
     const sent = list.find((investment) => investment.id === row.external_id)!;
-    if (!((sent.balance ?? sent.amount ?? 0) > 0) && isRedeemed(before)) return { ...row, bank_silent_since: null };
-    // No redemption to explain it: the last value stays, marked with the day the bank stopped informing.
+    if (!((sent.balance ?? sent.amount ?? 0) > 0) && isSettled(before)) return { ...row, bank_silent_since: null };
+    // Nothing to explain it: the last value stays, marked with the day the bank stopped informing.
     return {
       ...row, value_cents: before.value_cents, gross_cents: before.gross_cents, as_of: before.as_of, quantity: before.quantity,
       bank_cost_cents: row.bank_cost_cents ?? before.bank_cost_cents,
@@ -345,8 +396,8 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     for (const { id, external_id } of (upserted.data ?? []) as { id: string; external_id: string }[]) ids.set(external_id, id);
   }
 
-  // Leaves the portfolio (the history stays) when it held nothing or the redemption shows it; otherwise it is only marked.
-  const leaving = gone.filter((row) => !holds(row) || isRedeemed(row));
+  // Leaves the portfolio (the history stays) when it held nothing or something explains it; otherwise it is only marked.
+  const leaving = gone.filter((row) => !holds(row) || isSettled(row));
   if (leaving.length) {
     const closed = await db.from("investments")
       .update({ closed: true, value_cents: 0, gross_cents: 0, as_of: today, bank_silent_since: null, synced_at: new Date().toISOString() })

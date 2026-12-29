@@ -10,7 +10,7 @@ import { PluggyError } from './pluggy.ts';
  * upsert on a unique key. Every table's unique keys are the ones of the real schema.
  */
 function memoryDb(seed = {}) {
-  const tables = { investments: [], investment_movements: [], pluggy_items: [], market_rates: [], treasury_prices: [], market_refresh_log: [], ...seed };
+  const tables = { investments: [], investment_movements: [], investment_valuations: [], pluggy_items: [], market_rates: [], treasury_prices: [], market_refresh_log: [], ...seed };
   let clock = 0;
   const keys = {
     investments: ['user_id', 'external_id'],
@@ -20,7 +20,14 @@ function memoryDb(seed = {}) {
     market_refresh_log: ['source'],
   };
   const matches = (row, filters) => filters.every(([op, column, value]) =>
-    op === 'eq' ? row[column] === value : op === 'in' ? value.includes(row[column]) : op === 'lt' ? row[column] < value : true);
+    op === 'eq' ? row[column] === value : op === 'in' ? value.includes(row[column]) : op === 'lt' ? row[column] < value : op === 'gte' ? row[column] >= value : true);
+  // The database trigger that keeps each balance as a valuation.
+  const valued = (row) => {
+    const rows = tables.investment_valuations;
+    const found = rows.find((entry) => entry.investment_id === row.id && entry.snapshot_on === row.as_of);
+    if (found) found.value_cents = row.value_cents;
+    else rows.push({ user_id: row.user_id, investment_id: row.id, snapshot_on: row.as_of, value_cents: row.value_cents });
+  };
   const from = (table) => {
     const q = { action: 'select', filters: [], returning: false, order: null, limit: null };
     const run = async () => {
@@ -37,10 +44,11 @@ function memoryDb(seed = {}) {
             rows.push(added);
             result.push(added);
           }
+          if (table === 'investments') valued(result.at(-1));
         }
       } else {
         const hit = rows.filter((row) => matches(row, q.filters));
-        if (q.action === 'update') hit.forEach((row) => Object.assign(row, q.payload));
+        if (q.action === 'update') hit.forEach((row) => { Object.assign(row, q.payload); if (table === 'investments' && 'value_cents' in q.payload) valued(row); });
         if (q.action === 'delete') tables[table] = rows.filter((row) => !hit.includes(row));
         result = hit;
       }
@@ -57,6 +65,7 @@ function memoryDb(seed = {}) {
       eq(column, value) { q.filters.push(['eq', column, value]); return chain; },
       in(column, value) { q.filters.push(['in', column, value]); return chain; },
       lt(column, value) { q.filters.push(['lt', column, value]); return chain; },
+      gte(column, value) { q.filters.push(['gte', column, value]); return chain; },
       order(column) { q.order = column; return chain; },
       limit(count) { q.limit = count; return chain; },
       then(resolve, reject) { return run().then(resolve, reject); },
@@ -256,6 +265,38 @@ test('an old or small withdrawal does not explain it, and a balance above zero i
     },
   }), user, item);
   assert.deepEqual(Object.values(state(db)).map(([closed, value]) => [closed, value]), [[false, 1_045_033], [false, 350_000], [false, 520_000]]);
+});
+
+const at = (balance, date) => ({ ...cdb, balance, amount: balance, date });
+
+test('a partial redemption already inside the balance does not explain a later zero', async () => {
+  for (const gone of [false, true]) {
+    const db = memoryDb({ pluggy_items: seedItem() });
+    await syncInvestments(db, pluggyFake({ investments: [at(6_000, '2026-12-18'), stock] }), user, item);
+    const transactions = { 'inv-cdb': [sell('tx-part', '2026-12-20', 5_000)] };
+    await syncInvestments(db, pluggyFake({ investments: [at(1_000, '2026-12-22'), stock], transactions }), user, item);
+    await syncInvestments(db, pluggyFake({ investments: gone ? [stock] : [withdrawn(cdb), stock], transactions }), user, item);
+    assert.deepEqual(state(db)['inv-cdb'].slice(0, 2), [false, 100_000], `gone=${gone}`);
+  }
+});
+
+test('the same asset under a new id, or one past maturity, is not counted twice or kept forever', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: [cdb, { ...lci, dueDate: '2026-12-20' }] }), user, item);
+  await syncInvestments(db, pluggyFake({ investments: [{ ...cdb, id: 'inv-cdb-novo' }] }), user, item);
+  assert.deepEqual(Object.entries(state(db)).map(([id, [closed, value]]) => [id, closed, value]),
+    [['inv-cdb', true, 0], ['inv-lci', true, 0], ['inv-cdb-novo', false, 1_045_033]]);
+});
+
+test('withdrawals typed by hand have no bank id and all count', async () => {
+  const db = memoryDb({ pluggy_items: seedItem() });
+  await syncInvestments(db, pluggyFake({ investments: [cdb] }), user, item);
+  const [{ id }] = db.tables().investments;
+  for (const occurred_on of ['2026-12-19', '2026-12-20']) {
+    db.tables().investment_movements.push({ user_id: user, investment_id: id, external_id: null, occurred_on, kind: 'withdrawal', amount_cents: 520_000 });
+  }
+  await syncInvestments(db, pluggyFake({ investments: [withdrawn(cdb)], transactions: {} }), user, item);
+  assert.equal(state(db)['inv-cdb'][0], true);
 });
 
 test('many positions vanishing at once stay, marked', async () => {

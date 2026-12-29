@@ -45,9 +45,9 @@ test('an imported asset with no cost from the bank and no history to prove it sh
     source: 'pluggy', issued_on: '2025-01-10' });
   const result = withAnalysis(imported, noMarketData(), '2026-12-21');
   assert.equal(result.value, 1045033);
-  assert.equal(result.position.status, 'incomplete');
-  assert.equal(result.position.cost, null);
-  assert.equal(result.position.gain, null);
+  assert.equal(result.position.basis, 'incomplete');
+  assert.equal(result.position.cost, undefined);
+  assert.equal(result.position.gain, undefined);
   assert.equal(result.analysis.profit, result.value);
 });
 

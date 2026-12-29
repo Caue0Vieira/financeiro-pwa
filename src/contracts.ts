@@ -427,6 +427,8 @@ export interface FinanceService {
   receipts?: Receipts;
   /** The list behind the home screen's bell; works without notices turned on in the device. */
   notices?: Notices;
+  /** "Dia de aporte", the monthly reminder to invest. */
+  contribution?: ContributionReminders;
   /** Invites and account deletion; only with a real account. */
   account?: AccountAdmin;
   /** Sends a password reset e-mail (needs SMTP set up in Supabase). */
@@ -549,6 +551,20 @@ export interface Notices {
   unread(): Promise<number>;
   markRead(id: string): Promise<void>;
   markAllRead(): Promise<void>;
+}
+
+/** "Dia de aporte": one notice a month to invest, chosen by each account. */
+export interface ContributionReminder {
+  enabled: boolean;
+  /** Fixed day of the month (a shorter month uses its last one); null = first Monday. */
+  day: number | null;
+  /** The person's own plan, up to 140 characters; shown only inside the app. */
+  note: string;
+}
+export interface ContributionReminders {
+  /** null while the server has no table for it. */
+  load(): Promise<ContributionReminder | null>;
+  save(reminder: ContributionReminder): Promise<void>;
 }
 
 export interface AssistantTurn { role: 'user' | 'assistant'; content: string }

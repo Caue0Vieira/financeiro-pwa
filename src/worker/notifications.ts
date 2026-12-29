@@ -3,7 +3,7 @@ import type { PushPreferences } from "../contracts.ts";
 import { addDays, shiftMonth } from "../date.ts";
 import { chargeDate } from "../recurring.ts";
 import {
-  billsDueTomorrow, budgetAlerts, composeNotices, dueKinds, invoicesClosing, knownPushService, largeExpenses,
+  billsDueTomorrow, budgetAlerts, composeNotices, contributionItem, dueKinds, invoicesClosing, knownPushService, largeExpenses,
   listChoices, listedNotices, normalizePreferences, preferenceOf, stoppedBanks, subscriptionItems, wants, type Notice, type NoticeItem, type NoticeKind,
 } from "../notices.ts";
 import { sendPush, type PushResult, type VapidKeys } from "./webpush.ts";
@@ -124,8 +124,19 @@ async function loadItems(db: SupabaseClient, devices: Recipient[], kinds: Notice
     for (const row of rows ?? []) groups.set(row.user_id, [...(groups.get(row.user_id) ?? []), row]);
     return groups;
   };
-  const usersWanting = (kind: NoticeKind) =>
+  const usersWanting = (kind: keyof typeof preferenceOf) =>
     [...new Set(devices.filter(({ prefs }) => prefs[preferenceOf[kind]]).map(({ user_id }) => user_id))];
+
+  if (kinds.includes("contribution_day") && devices.length) {
+    const { data, error } = await db.from("contribution_reminders").select("user_id, day_of_month, note, since")
+      .eq("enabled", true).in("user_id", [...new Set(devices.map(({ user_id }) => user_id))]).limit(500);
+    // Never in the way of the other notices (nor before its migration).
+    if (error) console.error("contribution notices", error.message);
+    for (const row of data ?? []) {
+      const item = contributionItem(today, { day: row.day_of_month, note: row.note, since: row.since });
+      if (item) add(row.user_id, [item]);
+    }
+  }
 
   const maturityUsers = kinds.includes("investment_maturity") ? usersWanting("investment_maturity") : [];
   if (maturityUsers.length) {

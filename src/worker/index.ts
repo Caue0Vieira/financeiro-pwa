@@ -640,7 +640,7 @@ async function notifyLargeExpenses({ env, budget: invocation }: Services, userId
 }
 
 /** The most filling the lists takes: who has one, the queries of every kind and one write. */
-const listCost = 17;
+const listCost = 18;
 /** São Paulo hours in which, with nobody to push to, the lists go before the bank sync (see scheduledWork). */
 const listHours = [9, 19];
 

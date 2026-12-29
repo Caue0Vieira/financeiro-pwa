@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { encodeAvatar } from "./avatar";
 import { supabaseNotices } from "./notices";
+import { supabaseContribution } from "./contribution";
 import { oneAtATime, registerBank, syncBanks, type TrackedBankConnections } from "./bankSync";
 import { prepareReceipt } from "./receiptFile";
 import { filterText, normalizeTags, tagTotals } from "../search";
@@ -438,6 +439,7 @@ export function createSupabaseService(
     subscriptions,
     receipts,
     notices: supabaseNotices(db),
+    contribution: supabaseContribution(db),
     onSessionChange(listener) {
       const { data } = db.auth.onAuthStateChange((event, s) => {
         if (event === "PASSWORD_RECOVERY") sessionStorage.setItem(passwordSetupKey, "recovery");

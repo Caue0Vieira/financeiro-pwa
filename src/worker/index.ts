@@ -17,7 +17,7 @@ import { investmentsDiagnostic } from "./investmentsDiagnostic";
 import { knownPushService } from "../notices";
 import { sendPush, type VapidKeys } from "./webpush";
 import { AccountError, deleteAccountData, inviteLink, isAdmin, normalEmail, nixQuota, passwordMatches } from "./account";
-import { storedWebhookToken, tokenColumns, webhookUrlFor, writeCredentials } from "./webhookUrl";
+import { readableToken, storedWebhookToken, tokenColumns, webhookUrlFor, writeCredentials } from "./webhookUrl";
 
 /**
  * Server side of the Pluggy (Open Finance) integration. Runs only for /api/* (see
@@ -185,9 +185,11 @@ async function appStatus(services: Services, request: Request) {
   const { data, error } = await services.db.from("pluggy_credentials")
     .select("*").eq("user_id", userId).maybeSingle();
   if (error) throw error;
+  // Only a copy that still matches the hash can be shown: a stale one counts as none.
+  const urlStored = Boolean(await readableToken(data, services.env.PLUGGY_CREDENTIALS_KEY ?? "", userId));
   return json({
     // Only the client id and two booleans leave: neither the sealed values nor the hash.
-    own: data ? { clientId: data.client_id, webhook: Boolean(data.webhook_id), urlStored: Boolean(data.webhook_token_sealed) } : null,
+    own: data ? { clientId: data.client_id, webhook: Boolean(data.webhook_id), urlStored } : null,
     serverApp: Boolean(services.server),
     available: validKey(services.env.PLUGGY_CREDENTIALS_KEY),
   });
@@ -216,8 +218,13 @@ async function saveApp(services: Services, request: Request) {
   const { data: taken, error } = await services.db.from("pluggy_credentials").select("user_id").eq("client_id", id).neq("user_id", userId).limit(1);
   if (error) throw error;
   if (taken?.length) throw new HttpError(409, "Esta aplicação da Pluggy já está cadastrada em outra conta.");
-  const previous = await ownApp(services, userId).catch(() => null);
-  if (previous && previous.clientId !== id && (await ownAppConnections(services, userId)) > 0) {
+  // A failed read must stop the save: taken for a first registration, it would replace the token
+  // the user pasted and skip the check below.
+  const current = await services.db.from("pluggy_credentials")
+    .select("user_id, client_id, client_secret, webhook_id").eq("user_id", userId).maybeSingle();
+  if (current.error) throw current.error;
+  const previous = current.data as CredentialsRow | null;
+  if (previous && previous.client_id !== id && (await ownAppConnections(services, userId)) > 0) {
     throw new HttpError(409, "Desconecte os bancos da aplicação atual antes de trocar de aplicação.");
   }
 
@@ -234,15 +241,19 @@ async function saveApp(services: Services, request: Request) {
   });
   // Pluggy refuses POST /webhooks with an API key (Passport apps): then the token made here goes
   // nowhere, and replacing the stored one would kill the URL the user pasted in the Passport.
-  const keepToken = !webhookId && previous?.clientId === id;
+  const keepToken = !webhookId && previous?.client_id === id;
+  // An existing row is updated: an upsert without the hash (token kept) is refused by the column's
+  // not-null before the conflict is even seen.
   const saved = await writeCredentials({
     user_id: userId,
     client_id: id,
     client_secret: await sealSecret(secret, key, userId),
     ...(!keepToken && await tokenColumns(token, key, userId)),
-    webhook_id: keepToken ? previous.webhookId : webhookId,
+    webhook_id: keepToken ? previous.webhook_id : webhookId,
     updated_at: new Date().toISOString(),
-  }, (row) => services.db.from("pluggy_credentials").upsert(row));
+  }, (row) => previous
+    ? services.db.from("pluggy_credentials").update(row).eq("user_id", userId)
+    : services.db.from("pluggy_credentials").upsert(row));
   if (saved.error) throw saved.error;
   // Moving from the server's app (the PLUGGY_CLIENT_ID secret) to the same app kept in the
   // database: this user's connections made with it now use the stored credentials.
@@ -251,8 +262,12 @@ async function saveApp(services: Services, request: Request) {
     if (moved.error) throw moved.error;
   }
   // The old webhook now carries a token nobody accepts; remove it when Pluggy lets us.
-  if (previous?.webhookId) await previous.pluggy.deleteWebhook(previous.webhookId).catch(() => undefined);
-  const urlStored = Boolean(await storedWebhookToken(services.db, userId, key));
+  if (!keepToken && previous?.webhook_id) {
+    const old = await ownAppFrom(services.env, previous).catch(() => null);
+    await old?.pluggy.deleteWebhook(previous.webhook_id).catch(() => undefined);
+  }
+  // Already saved: a failed read here only hides the eye until the screen reads the status again.
+  const urlStored = Boolean(await storedWebhookToken(services.db, userId, key).catch(() => null));
   return json({ own: { clientId: id, webhook: Boolean(webhookId), urlStored } });
 }
 

@@ -25,6 +25,8 @@ export function PluggyAppForm({
   const [editing, setEditing] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [removeBlocked, setRemoveBlocked] = useState(false);
+  /** After "Cancelar" the focus goes back to the bin, not to the top of the page. */
+  const [returnFocus, setReturnFocus] = useState(false);
   const [busy, setBusy] = useState(false);
   const [clientId, setClientId] = useState("");
   const [clientSecret, setClientSecret] = useState("");
@@ -157,7 +159,7 @@ export function PluggyAppForm({
                 >
                   Remover
                 </button>
-                <button type="button" className="button secondary" onClick={() => setConfirmRemove(false)}>Cancelar</button>
+                <button type="button" className="button secondary" autoFocus onClick={() => { setReturnFocus(true); setConfirmRemove(false); }}>Cancelar</button>
               </>
             ) : (
               // Not `disabled` with connections: on a phone the tap must still say why.
@@ -165,6 +167,7 @@ export function PluggyAppForm({
                 type="button"
                 className="button danger icon-only pluggy-remove"
                 aria-label="Remover a aplicação da Pluggy"
+                autoFocus={returnFocus}
                 title="Remover"
                 disabled={busy}
                 aria-disabled={hasConnections || undefined}

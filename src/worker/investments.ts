@@ -295,7 +295,7 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   // Open positions of every connection: an id new here may be one of them, after connecting the bank again.
   type Open = Asset & { id: string; external_id: string; pluggy_item_id: string; institution: string; bank_silent_since: string | null };
   let open: Open[] = [];
-  if (list.some((investment) => !known.has(investment.id) && (investment.balance ?? investment.amount ?? 0) > 0)) {
+  if (list.some((investment) => !known.has(investment.id))) {
     const found = await db.from("investments")
       .select("id, external_id, pluggy_item_id, institution, name, matures_on, asset_code, issued_on, quantity, value_cents, bank_silent_since")
       .eq("user_id", userId).eq("source", "pluggy").eq("closed", false);
@@ -305,6 +305,9 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   /** Ids another connection holds: the same position moving here, not a new one. */
   const elsewhere = new Set(open.map((row) => row.external_id));
   const isNew = (externalId: string) => !known.has(externalId) && !elsewhere.has(externalId);
+  /** Held by another connection and sent here with nothing (an old one left behind): that one keeps it. */
+  const leftBehind = new Set(list.filter((investment) => !known.has(investment.id) && elsewhere.has(investment.id)
+    && (investment.status === "TOTAL_WITHDRAWAL" || (investment.balance ?? investment.amount ?? 0) === 0)).map((investment) => investment.id));
   /** New ids that may end up held are read last: never saved, they would stay first in the queue. */
   const mayWait = new Set(list.filter((investment) => isNew(investment.id)
     && open.some((row) => row.name === investment.name?.trim() && row.matures_on === day(investment.dueDate))).map((investment) => investment.id));
@@ -319,7 +322,7 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   const urgent = (id: string) => Number(emptied.has(id) && !known.get(id)?.bank_silent_since);
   const queue = [...new Set([
     ...list.filter((investment) => investment.status !== "TOTAL_WITHDRAWAL" || !known.get(investment.id)?.movements_synced_at)
-      .map((investment) => investment.id),
+      .map((investment) => investment.id).filter((id) => !leftBehind.has(id)),
     ...emptied,
   ])]
     .sort((a, b) => urgent(b) - urgent(a) || Number(mayWait.has(a)) - Number(mayWait.has(b))
@@ -461,7 +464,7 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   }
   const waiting = fresh.filter((row) => doubtful.some((old) => lookalike(old, row)));
   const held = new Set(waiting.map((row) => row.external_id));
-  const kept = rows.filter((row) => !held.has(row.external_id));
+  const kept = rows.filter((row) => !held.has(row.external_id) && !leftBehind.has(row.external_id));
 
   // Old out before new in: a failure in between leaves a gap the next sync fills, never both counted.
   const closing = [...leaving, ...moved].map((row) => row.id);

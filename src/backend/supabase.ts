@@ -82,11 +82,11 @@ const recurrence = (r: {
   endMonth: r.ends_on?.slice(0, 7), cardId: r.card_id ?? undefined, autoRecord: r.auto_record === true,
 });
 
-/** Adds the balance Open Finance reported for the bank account(s) linked to this app account. */
 /** The accounts and cards whose history from the bank came in part. */
 const historyIncomplete = (rows: { account_id: string | null; card_id?: string | null; history_incomplete?: boolean }[], id: string) =>
   rows.some((row) => row.history_incomplete && (row.account_id === id || row.card_id === id)) && { historyIncomplete: true };
 
+/** Adds the balance Open Finance reported for the bank account(s) linked to this app account. */
 function withBankBalance(
   account: Account,
   rows: { account_id: string | null; balance_cents: number | string | null; balance_synced_at: string | null }[],

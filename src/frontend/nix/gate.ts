@@ -29,8 +29,9 @@ export type GateStep = { skip: true } | { skip: false; at: number };
  * What to do when the app reaches `state` (seconds since the cover appeared): skip the cover,
  * or start the ending at `at`. While loading, `at` is the cap; an earlier change replaces it.
  */
-export function gateStep(state: Exclude<GateState, "checking">, answeredAt: number, changedAt: number, reduced: boolean): GateStep {
-  const awake = reduced ? 0 : SKIP_UNDER + ENTRY;
+export function gateStep(state: Exclude<GateState, "checking">, answeredAt: number, changedAt: number, reduced: boolean, brief = false): GateStep {
+  // With the panel already on the device there is nothing to wait for: the Nix does not finish waking up.
+  const awake = reduced || brief ? 0 : SKIP_UNDER + ENTRY;
   if (state === "loading") return { skip: false, at: Math.max(awake, answeredAt + PANEL_CAP) };
   if (changedAt < SKIP_UNDER) return { skip: true };
   return { skip: false, at: Math.max(awake, changedAt) };

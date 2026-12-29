@@ -1,4 +1,6 @@
-const CACHE_NAME = 'financeiro-static-v13';
+const CACHE_NAME = 'financeiro-static-v14';
+/** The app's page: every screen is the same HTML. Kept so the app opens without internet. */
+const SHELL_PATH = '/';
 const OFFLINE_PATH = '/offline.html';
 const STATIC_PATHS = new Set([
   OFFLINE_PATH,
@@ -22,22 +24,48 @@ self.addEventListener('activate', (event) => {
   ]));
 });
 
+/** A cached response as a new one: navigations refuse redirected and re-encoded responses. */
+const fresh = (cached) => {
+  const headers = new Headers(cached.headers);
+  headers.delete('content-encoding');
+  headers.delete('content-length');
+  return new Response(cached.body, { status: cached.status, headers });
+};
+
+// The page is only kept after the files it needs are: a kept page always opens. It holds no
+// account data, which the app keeps (and deletes) by itself.
+const keepShell = async (response) => {
+  const cache = await caches.open(CACHE_NAME);
+  const html = await response.clone().text();
+  const files = [...new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((match) => match[1]))];
+  await Promise.all(files.map(async (path) => {
+    if (await cache.match(path)) return;
+    await cache.add(path);
+  }));
+  await cache.put(SHELL_PATH, response);
+};
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
 
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).catch(async () => {
-      const offline = await caches.match(OFFLINE_PATH);
-      if (!offline) return Response.error();
-      // Hosts can redirect .html to a clean URL. Use a fresh response when
-      // serving the cached page to a navigation with a manual redirect mode.
-      const headers = new Headers(offline.headers);
-      headers.delete('content-encoding');
-      headers.delete('content-length');
-      return new Response(offline.body, { status: offline.status, headers });
-    }));
+    const isApp = url.pathname === SHELL_PATH;
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(request);
+        if (isApp && response.ok && !response.redirected && response.headers.get('content-type')?.includes('text/html')) {
+          event.waitUntil(keepShell(response.clone()).catch(() => {}));
+        }
+        return response;
+      } catch {
+        // Hosts can redirect .html to a clean URL. Use a fresh response when
+        // serving the cached page to a navigation with a manual redirect mode.
+        const page = (isApp && await caches.match(SHELL_PATH)) || await caches.match(OFFLINE_PATH);
+        return page ? fresh(page) : Response.error();
+      }
+    })());
     return;
   }
 

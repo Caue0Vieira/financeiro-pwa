@@ -57,6 +57,8 @@ type Props = {
   onSignOut: () => Promise<void>;
   /** A screen is on the page (not its placeholder). */
   onScreenReady?: () => void;
+  /** Set while the panel on screen is the one kept on the device and the new one is on its way. */
+  updating?: string;
 };
 
 type Notice = { message: string; kind: "success" | "error" | "warning"; exiting?: boolean };
@@ -87,6 +89,7 @@ export default function FinanceApp({
   email,
   onSignOut,
   onScreenReady,
+  updating,
 }: Props) {
   const [page, setPage] = useState<Page>(() => pageFromLink(window.location.href) ?? "home");
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
@@ -417,6 +420,7 @@ export default function FinanceApp({
           Ir para o conteúdo
         </a>
         <Sidebar page={page} navigate={navigate} profile={data.profile} preview={preview} />
+        {updating && <p className="updating-label" role="status">{updating}</p>}
         <main className="main" id="conteudo" ref={main} tabIndex={-1}>
           <div className="topbar">
             {preview && (

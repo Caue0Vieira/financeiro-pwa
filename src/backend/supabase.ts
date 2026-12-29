@@ -1,5 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { encodeAvatar } from "./avatar";
+import { deviceStore } from "./lastPanel";
+import { readStoredSession, sessionKeyFor } from "./storedSession";
 import { prepareReceipt } from "./receiptFile";
 import { filterText, normalizeTags, tagTotals } from "../search";
 import { addDays, currentMonth, shiftMonth, todayInSaoPaulo } from "../date";
@@ -116,12 +118,13 @@ function readAuthLink(): { setup: PasswordSetup | null; error: string | null } {
 export function createSupabaseService(
   url: string,
   key: string,
-): FinanceService {
+): FinanceService & { storedSession(): Session | null } {
   // Read before createClient consumes the hash: an invite or reset link must end with a password.
   const link = readAuthLink();
   if (link.setup) sessionStorage.setItem(passwordSetupKey, link.setup);
   let linkError = link.error;
-  const db = createClient(url, key);
+  const sessionKey = sessionKeyFor(url);
+  const db = createClient(url, key, { auth: { storageKey: sessionKey } });
   let avatarCache: { path: string; url: string; expires: number } | undefined;
   const user = async () => {
     const { data, error } = await db.auth.getUser();
@@ -362,6 +365,7 @@ export function createSupabaseService(
   };
   return {
     session,
+    storedSession: () => readStoredSession(deviceStore(), sessionKey),
     bankConnections,
     assistant,
     push,
@@ -381,8 +385,13 @@ export function createSupabaseService(
       fail(error);
     },
     async signOut() {
-      // Slow server, offline or error: still forget the session on this device.
-      await endSession(() => db.auth.signOut(), () => db.auth.signOut({ scope: "local" }));
+      // Slow server, offline or error: still forget the session on this device. supabase-js can be
+      // stuck renewing an expired token without internet, so the stored copy is removed by hand too.
+      await Promise.race([
+        endSession(() => db.auth.signOut(), () => db.auth.signOut({ scope: "local" })),
+        new Promise((resolve) => setTimeout(resolve, 8000)),
+      ]);
+      try { deviceStore()?.removeItem(sessionKey); } catch { /* storage blocked: nothing was kept */ }
       avatarCache = undefined;
     },
     account: {

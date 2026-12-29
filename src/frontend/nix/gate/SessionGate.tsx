@@ -24,10 +24,12 @@ type GateProps = {
   /** Seconds from the start of the session check to its answer, and to the current state. */
   answeredAfter: number;
   changedAfter: number;
+  /** The panel came from the device: leave at once, without the flight to the bubble. */
+  brief?: boolean;
   onDone: () => void;
 };
 
-function Gate({ state, answeredAfter, changedAfter, onDone }: GateProps) {
+function Gate({ state, answeredAfter, changedAfter, brief = false, onDone }: GateProps) {
   const [phase, setPhase] = useState<GatePhase>("espera");
   const [late, setLate] = useState(false);
   const [flight, setFlight] = useState<CSSProperties>({});
@@ -55,7 +57,7 @@ function Gate({ state, answeredAfter, changedAfter, onDone }: GateProps) {
   function leave(from: GateState) {
     leaving.current = true;
     // An empty screen shows its own Nix in the box, so there is no bubble to fly to.
-    const target = (from === "panel" || from === "loading") && !document.querySelector(".nix-empty") ? bubbleNix() : null;
+    const target = !brief && (from === "panel" || from === "loading") && !document.querySelector(".nix-empty") ? bubbleNix() : null;
     const next = ending(from, Boolean(target), prefersReducedMotion());
     if (next.phase === "aprovado" && target) {
       const fig = root.current?.querySelector(".nix-gate-fig")?.getBoundingClientRect();
@@ -73,7 +75,7 @@ function Gate({ state, answeredAfter, changedAfter, onDone }: GateProps) {
 
   useEffect(() => {
     if (leaving.current || state === "checking") return;
-    const step = gateStep(state, answeredAfter, changedAfter, prefersReducedMotion());
+    const step = gateStep(state, answeredAfter, changedAfter, prefersReducedMotion(), brief);
     if (step.skip) { leaving.current = true; done.current(); return; }
     const elapsed = (performance.now() - started.current) / 1000;
     const timer = setTimeout(() => leave(state), Math.max(0, step.at - elapsed) * 1000);

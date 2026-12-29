@@ -61,6 +61,7 @@ button.transaction { width: 100%; background: transparent; text-align: left; }
 
 .commitments-summary > .evo-link { flex-basis: 100%; margin-left: -9px; }
 .card-entry > .evo-link, .evo-bill > .evo-link { margin-left: -9px; }
+.evo-bill > .button { margin-top: 12px; }
 
 /* nothing has come from the bank yet */
 .evo-empty { display: grid; justify-items: center; gap: 8px; padding: 28px 16px; text-align: center; color: var(--muted); font-size: .9rem; line-height: 1.5; }

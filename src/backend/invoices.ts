@@ -135,7 +135,9 @@ export function buildInvoices({ month, cards, charges, paid, overrides, bills, p
 
 /**
  * Where the bank charges more than the purchases: what the server accepts to link (before the
- * migration, still only the purchases) and what the payments already linked have free.
+ * migration, still only the purchases) and what the payments already linked have free. A payment
+ * linked to more than one invoice never counts as free: its balance would cover the same
+ * difference on each. Not knowing is the same as not having it.
  */
 export function withBankGap(db: SupabaseClient, invoices: Invoice[], links: PaymentLink[]): Promise<Invoice[]> {
   return Promise.all(invoices.map(async (invoice) => {
@@ -144,9 +146,18 @@ export function withBankGap(db: SupabaseClient, invoices: Invoice[], links: Paym
     const linkLimit = limit.error ? invoice.total : Number(limit.data);
     const ids = links.filter((link) => link.card_id === invoice.cardId).map((link) => link.transaction_id);
     if (!ids.length) return { ...invoice, linkLimit };
-    const read = await db.from("transactions").select("id, amount_cents, allocated_amount_cents").in("id", ids);
+    const [read, used] = await Promise.all([
+      db.from("transactions").select("id, amount_cents, allocated_amount_cents").in("id", ids),
+      db.from("invoice_payments").select("transaction_id, invoice_id").in("transaction_id", ids),
+    ]);
     if (read.error) throw read.error;
+    if (used.error) return { ...invoice, linkLimit };
+    const linked = new Map<string, Set<string>>();
+    for (const row of used.data as { transaction_id: string; invoice_id: string }[]) {
+      linked.set(row.transaction_id, (linked.get(row.transaction_id) ?? new Set()).add(row.invoice_id));
+    }
     const spare = (read.data as { id: string; amount_cents: number | string; allocated_amount_cents: number | string | null }[])
+      .filter((row) => linked.get(row.id)?.size === 1)
       .map((row) => ({ paymentId: row.id, amount: -Number(row.amount_cents) - Number(row.allocated_amount_cents ?? 0) }))
       .filter((item) => item.amount > 0);
     return { ...invoice, linkLimit, ...(spare.length && { spare }) };

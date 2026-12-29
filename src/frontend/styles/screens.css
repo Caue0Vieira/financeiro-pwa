@@ -62,7 +62,7 @@
   .more-shortcut:hover > svg, .more-account button:hover { color: var(--accent); }
   .more-shortcut:first-child:hover > svg { color: #fff; }
 }
-.more-shortcut:active, .more-account button:active { opacity: .84; }
+.more-shortcut:not(:disabled):active, .more-account button:not(:disabled):active { opacity: .84; }
 .more-shortcut:focus-visible, .more-account button:focus-visible { outline-offset: 2px; }
 .commitments, [data-page="commitments"] .page-heading, [data-page="commitment-detail"] .page-heading { max-width: 850px; }
 /* Month view: each kind of commitment collapses to a line with its total. */

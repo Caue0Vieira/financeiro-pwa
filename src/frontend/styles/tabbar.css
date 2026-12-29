@@ -70,7 +70,7 @@
 
   /* Pages that have their own bottom actions: the bar fades with the screen change instead of popping. */
   .app-shell .tabbar { transition: opacity 200ms ease, visibility 200ms; }
-  .app-shell:is([data-page="activity"], [data-page="investments"]) .tabbar { opacity: 0; visibility: hidden; pointer-events: none; }
+  .app-shell:is([data-page="activity"], [data-page="investments"], [data-page="assistant"]) .tabbar { opacity: 0; visibility: hidden; pointer-events: none; }
   @media (prefers-reduced-motion: reduce) { .app-shell .tabbar { transition: none; } }
 
   .tabbar-row {

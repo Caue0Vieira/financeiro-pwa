@@ -5,7 +5,7 @@ import { Nix } from "./Nix";
 import "../pages/assistant.css";
 
 /**
- * Floating bubble that opens the assistant from any screen. In the chat it keeps its place, unseen: the chat shrinks back into it.
+ * Floating bubble that opens the assistant from any screen. In the chat it keeps its place, unseen.
  * It also steps aside while a Nix scene is on screen (one Nix at a time).
  * Without `onOpen` it is the loading skeleton's stand-in: same place and size, decorative only.
  */
@@ -16,11 +16,8 @@ export function AssistantBubble({ page, onOpen }: { page: Page; onOpen?: () => v
   const flight = useBubbleFlight();
   const since = useMemo(() => (flight ? (performance.now() - flight) / 1000 : 0), [flight]);
   const low = page === "activity" || page === "investments";
-  const className = `assistant-bubble${low ? " is-low" : ""}${away ? " is-away" : ""}${flight ? " is-receiving" : ""}`;
-  const style = {
-    ...(flight ? { "--since": `${since}s` } : null),
-    ...(page === "assistant" ? { visibility: "hidden" } : null),
-  } as CSSProperties;
+  const className = `assistant-bubble${low ? " is-low" : ""}${away ? " is-away" : ""}${page === "assistant" ? " is-chat" : ""}${flight ? " is-receiving" : ""}`;
+  const style = (flight ? { "--since": `${since}s` } : {}) as CSSProperties;
   if (!onOpen) {
     return <div className={`${className} is-waiting`} style={style} aria-hidden="true"><Nix /></div>;
   }

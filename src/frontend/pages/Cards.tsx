@@ -24,6 +24,7 @@ export default function Cards({
   openEditor,
   navigate,
   showNotice,
+  openBill,
 }: {
   data: PanelDashboard;
   /** The cards in use (not excluded). */
@@ -32,6 +33,7 @@ export default function Cards({
   openEditor: OpenEditor;
   navigate: (page: Page) => void;
   showNotice: (message: string, kind?: "success" | "error" | "warning") => void;
+  openBill: (cardId: string, month: string) => void;
 }) {
   const { accounts, invoices, month } = data;
   const online = useOnline();
@@ -132,6 +134,9 @@ export default function Cards({
             </div>
           )}
         </dl>
+        <button type="button" className="text-button evo-link" data-opens="bill" onClick={() => openBill(card.id, month)} aria-label={`Ver fatura de ${card.name}`}>
+          Ver fatura <Icon name="chevronRight" size={15} />
+        </button>
       </div>
     );
   };

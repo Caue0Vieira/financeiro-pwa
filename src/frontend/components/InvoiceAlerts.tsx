@@ -43,7 +43,7 @@ export default function InvoiceAlerts({
 }: {
   alerts: InvoiceAlert[];
   data: Dashboard;
-  onOpen: (month: string) => void;
+  onOpen: (cardId: string, month: string) => void;
 }) {
   if (alerts.length === 0) return null;
   const today = todayInSaoPaulo();
@@ -60,7 +60,7 @@ export default function InvoiceAlerts({
           : dueDate === tomorrow ? "Vence amanhã"
           : `Vence em ${dateLabel(dueDate)}`;
         return (
-          <button className="transaction card-row" key={`${cardId}:${month}`} data-opens="commitments" onClick={() => onOpen(month)}>
+          <button className="transaction card-row" key={`${cardId}:${month}`} data-opens="bill" onClick={() => onOpen(cardId, month)}>
             <BankIcon bank={bank} />
             <span className="transaction-info">
               <strong>{card?.name || bank || "Cartão"}</strong>

@@ -72,6 +72,7 @@ export default function Commitments({
   openView,
   matchActions,
   refresh,
+  openBill,
 }: {
   data: Dashboard;
   monthControl: ReactNode;
@@ -79,6 +80,7 @@ export default function Commitments({
   openView: (view: CommitmentView) => void;
   matchActions: MatchActions;
   refresh: () => Promise<void>;
+  openBill: OpenBill;
 }) {
   const online = useOnline();
   const [sheet, setSheet] = useState<MatchSheet | null>(null);
@@ -91,7 +93,7 @@ export default function Commitments({
   const question = questions(data, matchActions.hidden)[0];
   const breakdown = { ...monthBreakdown(data), ...(invoicesFailed && { invoices: 0 }) };
   const breakdownTotal = parts.reduce((sum, { id }) => sum + breakdown[id], 0);
-  const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden });
+  const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden }, openBill);
   // Open when there is something to look at: paid by itself, to confirm or undone.
   const hasMatches = data.matches?.some((match) => match.month === data.month && match.recurrenceId);
   // Rules that only start in a later month are left for the full screen.
@@ -258,16 +260,18 @@ export function CommitmentDetail({
   monthControl,
   setModal,
   matchActions,
+  openBill,
 }: {
   view: CommitmentView;
   data: Dashboard;
   monthControl: ReactNode;
   setModal: OpenEditor;
   matchActions: MatchActions;
+  openBill: OpenBill;
 }) {
   const [sheet, setSheet] = useState<MatchSheet | null>(null);
   const { groups, plans, oneOff, otherCardEntries } = commitmentData(data);
-  const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden });
+  const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden }, openBill);
   const { title, addLabel, mode } = views[view];
 
   let detail: string | undefined;
@@ -342,6 +346,7 @@ export function CommitmentDetail({
 }
 
 type Matches = { open: (sheet: MatchSheet) => void; hidden: ReadonlySet<string> };
+type OpenBill = (cardId: string, month: string) => void;
 
 /** What the bank says about one bill of the month: paid by itself, to confirm or undone. */
 function billState(data: Dashboard, item: RecurringItem, matches: Matches) {
@@ -357,7 +362,7 @@ function billState(data: Dashboard, item: RecurringItem, matches: Matches) {
   return rejected ? { kind: "undone" as const, match: rejected } : null;
 }
 
-function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches) {
+function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, openBill: OpenBill) {
   const cardName = (id?: string) => data.cards.find((card) => card.id === id)?.name;
   return {
     /** On "Contas a pagar" (`proof`) a paid or undone bill opens what happened; elsewhere, the editor. */
@@ -423,11 +428,7 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches) {
         );
         return (
           <div className="commitment-invoice" key={i.cardId + i.month}>
-            {applied ? (
-              <button type="button" className="transaction card-row" onClick={() => matches.open({ kind: "receipt", id: applied.id })}>{row}</button>
-            ) : (
-              <div className="transaction">{row}</div>
-            )}
+            <button type="button" className="transaction card-row" data-opens="bill" onClick={() => openBill(i.cardId, i.month)}>{row}</button>
             {!compact && (
               <div className="commitment-invoice-actions">
                 {!card?.archived && (

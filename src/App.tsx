@@ -420,6 +420,7 @@ export default function App() {
     receipts: service.receipts,
     account: service.account,
     bankNumbers: service.bankNumbers && {
+      ...service.bankNumbers,
       acceptMatch: onFreshData(service.bankNumbers.acceptMatch),
       rejectMatch: onFreshData(service.bankNumbers.rejectMatch),
       confirmClosingDay: onFreshData(service.bankNumbers.confirmClosingDay),

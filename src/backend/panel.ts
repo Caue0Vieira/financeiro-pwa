@@ -3,7 +3,7 @@
  * each bank connection. Every field is optional, so a plain Dashboard (or an older kept panel) is
  * also a PanelDashboard. Candidates to move into src/contracts.ts.
  */
-import type { BankMatch, BankMatchReason, BankProduct, Dashboard, DashboardPart, FinanceService } from '../contracts';
+import type { BankMatch, BankMatchReason, BankProduct, CardBill, Dashboard, DashboardPart, Entry, FinanceService } from '../contracts';
 
 /** A bank_matches row with the bank entry it points to. */
 export interface PanelMatch extends BankMatch {
@@ -34,6 +34,8 @@ export interface BankNumbers {
   confirmClosingDay(cardId: string, day: number): Promise<void>;
   /** Reads again what Pluggy already has for one connection; resolves with what is still missing. */
   syncBank(itemId: string): Promise<{ stale: BankProduct[] }>;
+  /** The year's official bills and the entries the bank marks as charges. Absent until the server keeps bills (F1). */
+  charges?(year: string): Promise<{ bills: CardBill[]; entries: Entry[] }>;
 }
 
 export type PanelService = FinanceService & { bankNumbers?: BankNumbers };

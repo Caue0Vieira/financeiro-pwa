@@ -40,6 +40,7 @@ const Activity = lazyScreen(() => import("./pages/Activity").then((module) => mo
 const Commitments = lazyScreen(() => import("./pages/Commitments").then((module) => module.default));
 const CommitmentDetail = lazyScreen(() => import("./pages/Commitments").then((module) => module.CommitmentDetail));
 const Cards = lazyScreen(() => import("./pages/Cards").then((module) => module.default));
+const BillView = lazyScreen(() => import("./pages/BillView").then((module) => module.default));
 const Investments = lazyScreen(() => import("./pages/Investments").then((module) => module.default));
 const NetWorth = lazyScreen(() => import("./pages/NetWorth").then((module) => module.default));
 const Assistant = lazyScreen(() => import("./pages/Assistant").then((module) => module.default));
@@ -259,6 +260,14 @@ export default function FinanceApp({
     changeTo(next);
   }
 
+  /** "Fatura do banco" of one card and invoice month, opened from Bancos, Contas a pagar or Início. */
+  const [billRef, setBillRef] = useState<{ cardId: string; month: string }>();
+  function openBill(cardId: string, billMonth: string) {
+    setBillRef({ cardId, month: billMonth });
+    if (billMonth !== month) onMonth(billMonth);
+    navigate("bill");
+  }
+
   function goBack() {
     moveFocus.current = true;
     setNotice(undefined);
@@ -310,10 +319,7 @@ export default function FinanceApp({
     <InvoiceAlerts
       alerts={invoiceAlerts}
       data={data}
-      onOpen={(invoiceMonth) => {
-        if (invoiceMonth !== month) onMonth(invoiceMonth);
-        navigate("commitments");
-      }}
+      onOpen={openBill}
     />
   );
   const pages: Record<Page, ReactNode> = {
@@ -371,8 +377,19 @@ export default function FinanceApp({
       />
     ),
     cards: (
-      <Cards data={data} cards={activeCards} commands={commands} openEditor={openEditor} navigate={navigate} showNotice={showNotice} />
+      <Cards data={data} cards={activeCards} commands={commands} openEditor={openEditor} navigate={navigate} showNotice={showNotice} openBill={openBill} />
     ),
+    bill: billRef ? (
+      <BillView
+        key={`${billRef.cardId}:${billRef.month}`}
+        data={data}
+        cardId={billRef.cardId}
+        month={billRef.month}
+        commands={commands}
+        openEditor={openEditor}
+        matchActions={matchActions}
+      />
+    ) : null,
     connections: (
       <OpenFinance
         connections={commands.bankConnections}
@@ -388,6 +405,7 @@ export default function FinanceApp({
         setModal={openEditor}
         matchActions={matchActions}
         refresh={commands.refresh}
+        openBill={openBill}
         openView={(view) => {
           setCommitmentView(view);
           navigate("commitment-detail");
@@ -395,7 +413,7 @@ export default function FinanceApp({
       />
     ),
     "commitment-detail": (
-      <CommitmentDetail view={commitmentView} data={data} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} />
+      <CommitmentDetail view={commitmentView} data={data} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} />
     ),
     investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} />,
     networth: <NetWorth data={data} navigate={navigate} />,

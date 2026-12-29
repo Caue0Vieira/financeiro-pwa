@@ -61,6 +61,7 @@ export function rememberMonths(service: PanelService, now = Date.now) {
     }),
     ...(numbers && {
       bankNumbers: {
+        ...numbers,
         acceptMatch: writes(numbers.acceptMatch),
         rejectMatch: writes(numbers.rejectMatch),
         confirmClosingDay: writes(numbers.confirmClosingDay),

@@ -1,16 +1,19 @@
 /**
  * Preview only (dev and demo builds): `?cena=` puts the demo in the states of the numbers recognised
- * from the bank, all with made-up data. Scenes: numeros, quieto, parte, antigo, vazio.
+ * from the bank, all with made-up data. Scenes: numeros, quieto, parte, antigo, vazio and, for the
+ * invoice screen, encargos (the bank charged interest) and semoficial (no official bill yet).
  */
-import type { BankProduct, Card, Entry, Recurrence } from '../contracts';
+import type { BankProduct, Card, CardBill, Entry, Invoice, Recurrence } from '../contracts';
 import { addDays, currentMonth, dateInMonth, todayInSaoPaulo } from '../date.ts';
 import type { PanelDashboard, PanelMatch, PanelService } from './panel';
 
-const scenes = ['numeros', 'quieto', 'parte', 'antigo', 'vazio'] as const;
+const scenes = ['numeros', 'quieto', 'parte', 'antigo', 'vazio', 'encargos', 'semoficial'] as const;
 
 export function withScene(service: PanelService, name: string | null): PanelService {
-  const scene = scenes.find((item) => item === name);
-  if (!scene) return service;
+  const asked = scenes.find((item) => item === name);
+  if (!asked) return service;
+  // The invoice scenes are the "numeros" one with another official bill.
+  const scene = asked === 'encargos' || asked === 'semoficial' ? 'numeros' : asked;
   const month = currentMonth();
   const today = todayInSaoPaulo();
   const past = (day: number) => (dateInMonth(month, day) <= today ? dateInMonth(month, day) : today);
@@ -30,6 +33,39 @@ export function withScene(service: PanelService, name: string | null): PanelServ
     }),
     made('m-fatura', 'applied', { kind: 'invoice_payment', cardId: 'cartao', reason: 'total', entry: { date: past(23), description: 'Pagamento de fatura', amount: -1, accountId: 'conta' } }),
   ];
+
+  const bought = (id: string, day: number, description: string, category: string, amount: number): Entry => ({
+    id, date: past(day), description, amount: -amount, kind: 'expense', category, status: 'confirmed', source: 'statement',
+    cardId: 'nubank', invoiceMonth: month,
+  });
+  const purchases: Entry[] = [
+    bought('n1', 19, 'Mercado Exemplo', 'Mercado', 15630),
+    bought('n2', 18, 'Restaurante da Praça', 'Alimentação', 13200),
+    bought('n3', 15, 'Posto Avenida', 'Transporte', 9860),
+    bought('n4', 10, 'Loja Exemplo', 'Compras', 64747),
+    bought('n5', 8, 'Farmácia Exemplo', 'Saúde', 25000),
+  ];
+  const owed = 128437;
+  const official: CardBill | null = asked === 'semoficial' ? null : {
+    id: 'fatura-nubank', cardId: 'nubank', month, dueDate: dateInMonth(month, 30),
+    ...(asked === 'encargos'
+      ? {
+        total: 133510, minimumPayment: 20027,
+        financeCharges: [{ kind: 'interest', amount: 3840 }, { kind: 'late_fee', amount: 1022 }, { kind: 'iof', amount: 211 }],
+      }
+      : { total: owed, minimumPayment: 19266, financeCharges: [] }),
+  };
+  const nubankInvoice: Invoice = {
+    cardId: 'nubank', month, adjusted: false, total: owed, paid: 0, bill: official,
+    // Without the official bill the invoice is still open, so it closes later this month.
+    closingDate: asked === 'semoficial' ? dateInMonth(month, 31) : dateInMonth(month, 23),
+    dueDate: dateInMonth(month, 30),
+  };
+  /** The card of the other bank doesn't inform charges. */
+  const otherBill = (invoice: Invoice): CardBill => ({
+    id: 'fatura-principal', cardId: invoice.cardId, month, dueDate: invoice.dueDate ?? dateInMonth(month, 24),
+    total: invoice.total, minimumPayment: Math.round(invoice.total * 0.15), financeCharges: null,
+  });
 
   /** The last data the bank sent: yesterday at 14h, or three days ago on the "old data" scene. */
   const sent = `${addDays(today, scene === 'antigo' ? -3 : scene === 'quieto' ? 0 : -1)}T${scene === 'quieto' ? '00:30' : '17:00'}:00Z`;
@@ -52,13 +88,15 @@ export function withScene(service: PanelService, name: string | null): PanelServ
     }));
     const cards = [...base.cards, second];
     const invoices = [
-      ...base.invoices.map((invoice) => (invoice.cardId === 'cartao' && applied('m-fatura') ? { ...invoice, paid: invoice.total } : invoice)),
-      { cardId: 'nubank', month, closingDate: dateInMonth(month, 23), dueDate: dateInMonth(month, 30), adjusted: false, total: 128437, paid: 0 },
+      ...base.invoices.map((invoice) => (invoice.cardId === 'cartao'
+        ? { ...invoice, bill: otherBill(invoice), ...(applied('m-fatura') && { paid: invoice.total }) }
+        : invoice)),
+      nubankInvoice,
     ];
     const settled = base.invoices.find((invoice) => invoice.cardId === 'cartao');
     const toPay = base.toPay
       - (settled && applied('m-fatura') ? Math.max(0, settled.total - settled.paid) : 0)
-      + pending.reduce((sum, entry) => sum - entry.amount, 0) + 128437;
+      + pending.reduce((sum, entry) => sum - entry.amount, 0) + owed;
     const parte = scene === 'parte';
     return {
       ...base,
@@ -89,11 +127,22 @@ export function withScene(service: PanelService, name: string | null): PanelServ
     ...service,
     dashboard,
     async invoices(period) { return (await dashboard(period)).invoices; },
+    async search(filters, limit) {
+      if (filters.source !== 'card:nubank') return service.search(filters, limit);
+      return scene === 'vazio' ? [] : purchases.map((entry) => ({ ...entry }));
+    },
     bankNumbers: {
       async acceptMatch(id) { set(id, { status: 'applied', confirmedAt: new Date().toISOString() }); },
       async rejectMatch(id) { set(id, { status: 'rejected', confirmedAt: null }); },
       async confirmClosingDay(_cardId, day) { second.closingDay = day; second.closingDaySource = 'user'; },
       async syncBank() { return { stale: stale() }; },
+      async charges() {
+        const fee: Entry = {
+          id: 'tarifa', date: past(2), description: 'Tarifa do pacote', amount: -1490, kind: 'expense', category: 'Taxas',
+          status: 'confirmed', source: 'statement', accountId: 'conta', bankFee: 'fee',
+        };
+        return { bills: official ? [official] : [], entries: [fee] };
+      },
     },
   };
 }

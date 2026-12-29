@@ -8,6 +8,7 @@ export type Page =
   | "cards"
   | "commitments"
   | "commitment-detail"
+  | "bill"
   | "investments"
   | "networth"
   | "goals"

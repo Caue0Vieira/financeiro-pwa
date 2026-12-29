@@ -6,6 +6,7 @@ import type { BankProduct, DashboardPart, Invoice, Recurrence } from '../contrac
 import type { PanelBank, PanelDashboard, PanelMatch } from '../backend/panel';
 import { dateInMonth } from '../date.ts';
 import { recurringGroups } from './commitments.ts';
+import { invoiceAmounts } from './invoiceAmounts.ts';
 
 export const oldAfterHours = 48;
 const zone = 'America/Sao_Paulo';
@@ -159,12 +160,12 @@ export function paidBills(data: PanelDashboard): PaidBill[] {
         rule,
       };
     });
-  const invoices = failed(data, 'invoices') ? [] : data.invoices.filter((invoice) => invoice.paid > 0).map((invoice) => {
+  const invoices = failed(data, 'invoices') ? [] : data.invoices.filter((invoice) => invoiceAmounts(invoice).paid > 0).map((invoice) => {
     const match = matchFor(data, { cardId: invoice.cardId }, 'applied');
     return {
       key: `invoice:${invoice.cardId}`,
       name: `Fatura ${data.cards.find((card) => card.id === invoice.cardId)?.name ?? 'do cartão'}`,
-      amount: invoice.paid,
+      amount: invoiceAmounts(invoice).paid,
       date: match?.entry.date,
       match,
       invoice,
@@ -181,11 +182,13 @@ export const paidByItself = (data: PanelDashboard) =>
 export function toPayNow(data: PanelDashboard) {
   const invoicesMissing = failed(data, 'invoices');
   const billsMissing = failed(data, 'recurrences');
-  const invoices = data.invoices.reduce((sum, invoice) => sum + Math.max(0, invoice.total - invoice.paid), 0);
+  // The server's toPay counts what the app linked; the bank may report a bill as paid, or another total.
+  const linked = data.invoices.reduce((sum, invoice) => sum + Math.max(0, invoice.total - invoice.paid), 0);
+  const left = data.invoices.reduce((sum, invoice) => sum + invoiceAmounts(invoice).left, 0);
   const missing = [invoicesMissing && 'as faturas', billsMissing && 'as contas fixas'].filter(Boolean).join(' e ');
   return {
     title: missing ? `A pagar, sem ${missing}` : 'A pagar no mês',
-    value: invoicesMissing ? data.toPay - invoices : data.toPay,
+    value: data.toPay - linked + (invoicesMissing ? 0 : left),
     incomplete: Boolean(missing),
   };
 }

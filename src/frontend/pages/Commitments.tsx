@@ -6,6 +6,7 @@ import { failed, matchFor, paidBills, questions, shortDay, toPayNow } from "../n
 import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
 import { BankIcon } from "../components/BankIcon";
+import { invoiceAmounts } from "../invoiceAmounts";
 import { EntryBadge, Entries, Icon, PageHeading } from "../components/common";
 import {
   installmentPlans,
@@ -400,7 +401,8 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, o
         const bank = data.accounts.find(({ id }) => id === card?.accountId)?.name;
         const applied = matchFor(data, { cardId: i.cardId }, "applied");
         const suggested = matchFor(data, { cardId: i.cardId }, "suggested");
-        const paidAlone = applied && i.paid >= i.total;
+        const amounts = invoiceAmounts(i);
+        const paidAlone = applied && amounts.left === 0;
         const estimated = card?.closingDaySource === "estimate" && !i.adjusted;
         const row = (
           <>
@@ -418,12 +420,12 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, o
                     !compact && i.closingDate && `Fecha ${dateLabel(i.closingDate)}${estimated ? " (estimado)" : ""}`,
                     i.dueDate && `Vence ${dateLabel(i.dueDate)}`,
                     !compact && i.adjusted && "Datas ajustadas",
-                    i.paid > 0 && `Pago ${money(i.paid)}`,
+                    amounts.paid > 0 && `Pago ${money(amounts.paid)}`,
                   ].filter(Boolean).join(" · ")}
                 </span>
               )}
             </div>
-            <span className="transaction-amount">{money(i.total)}</span>
+            <span className="transaction-amount">{money(amounts.total)}</span>
           </>
         );
         return (
@@ -436,7 +438,7 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, o
                     <Icon name="calendar" size={15} /> Editar datas
                   </button>
                 )}
-                {i.total > i.paid && (
+                {amounts.left > 0 && (
                   <button className="text-button" onClick={() => setModal({ type: "settle", item: i })}>
                     Vincular pagamento
                   </button>

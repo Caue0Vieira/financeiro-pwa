@@ -1,17 +1,20 @@
 import type { BankFeeKind, CardBill, Entry, Invoice } from '../contracts.ts';
+import { invoiceAmounts } from './invoiceAmounts.ts';
 
 /** What the "Fatura do banco" screen shows of one invoice; amounts in cents. */
 export function billSituation(invoice: Invoice, today: string) {
   const official = invoice.bill ?? null;
-  const total = official?.total ?? invoice.total;
-  const left = Math.max(total - invoice.paid, 0);
+  const { total, paid: paidAmount, left } = invoiceAmounts(invoice);
   const dueDate = official?.dueDate ?? invoice.dueDate;
   const paid = total > 0 && left === 0;
   const open = !official && Boolean(invoice.closingDate && invoice.closingDate >= today);
-  return { official, total, left, dueDate, paid, open, chip: chip() };
+  // No number from the bank and no payment linked: after the due date the app just doesn't know.
+  const unsure = !official && !open && !paid && invoice.paid === 0 && Boolean(dueDate && dueDate < today);
+  return { official, total, paidAmount, left, dueDate, paid, open, unsure, chip: chip() };
 
-  function chip(): { text: string; tone: 'ok' | 'warn' | 'danger' } {
+  function chip(): { text: string; tone: 'ok' | 'warn' | 'danger' | 'neutral' } {
     if (paid) return { text: 'Paga', tone: 'ok' };
+    if (unsure) return { text: 'Sem confirmação', tone: 'neutral' };
     if (open) return { text: 'Fatura aberta', tone: 'warn' };
     if (!dueDate) return { text: 'A pagar', tone: 'warn' };
     const days = Math.round((Date.parse(`${dueDate}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000);
@@ -20,6 +23,13 @@ export function billSituation(invoice: Invoice, today: string) {
     return { text: days === 1 ? 'Vence amanhã' : `Vence em ${days} dias`, tone: 'warn' };
   }
 }
+
+/**
+ * A connected card whose bank was read and never sent a bill (cards.bills_read_at is empty). Without
+ * the column (undefined) or before the first read there is no telling.
+ */
+export const sendsNoBill = (card: { connected?: boolean; billsReadAt?: string | null; closingDaySource?: string | null }) =>
+  Boolean(card.connected && card.billsReadAt === null && card.closingDaySource);
 
 export const feeLabel: Record<BankFeeKind, string> = {
   interest: 'Juros', iof: 'IOF', late_fee: 'Multa por atraso', fee: 'Tarifa', other: 'Outros encargos',

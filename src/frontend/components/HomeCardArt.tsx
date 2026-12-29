@@ -1,4 +1,5 @@
 import type { PanelDashboard } from "../../backend/panel";
+import { invoiceAmounts } from "../invoiceAmounts";
 import { brandName } from "../brand";
 import { cardDesign, findBank, type Bank, type CardDesign } from "./BankIcon";
 
@@ -71,7 +72,7 @@ export function HomeCardArt({ data }: { data: Pick<PanelDashboard, "cards" | "ac
       const bank = findBank(bankName) ?? findBank(card.name);
       const invoice = data.invoices.find(({ cardId }) => cardId === card.id);
       // A paid invoice is not "due" any more.
-      const paid = invoice && invoice.total > 0 && invoice.paid >= invoice.total ? invoice : undefined;
+      const paid = invoice && invoiceAmounts(invoice).total > 0 && invoiceAmounts(invoice).left === 0 ? invoice : undefined;
       const paidOn = paid && data.matches?.find((match) => match.status === "applied" && match.cardId === card.id && match.month === paid.month)?.entry.date;
       const due = !paid && invoice?.dueDate ? `Vence ${shortDate(invoice.dueDate)}` : null;
       return {

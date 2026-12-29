@@ -1135,6 +1135,7 @@ export function createSupabaseService(
           connected: (bankBalances.data ?? []).some((row) => row.card_id === x.id),
           ...(x.limits_synced_at && { limitsUpdatedAt: x.limits_synced_at }),
           ...(x.closing_day_source && { closingDaySource: x.closing_day_source }),
+          ...(x.bills_read_at !== undefined && { billsReadAt: x.bills_read_at }),
         })),
         investments: portfolio,
         recurrences: rules.map(recurrence),

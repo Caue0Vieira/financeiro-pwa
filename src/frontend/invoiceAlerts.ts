@@ -1,5 +1,6 @@
 import type { Invoice } from "../contracts.ts";
 import { addDays } from "../date.ts";
+import { invoiceAmounts } from "./invoiceAmounts.ts";
 
 const leadDays = 7;
 
@@ -13,8 +14,9 @@ export function selectInvoiceAlerts(invoices: Invoice[], today: string) {
   const first = addDays(today, -leadDays);
   const last = addDays(today, leadDays);
   const alerts = [];
-  for (const { cardId, month, dueDate, total, paid } of invoices) {
-    const remaining = total - paid;
+  for (const invoice of invoices) {
+    const { cardId, month, dueDate } = invoice;
+    const remaining = invoiceAmounts(invoice).left;
     if (!dueDate || dueDate < first || dueDate > last || remaining <= 0) continue;
     alerts.push({ cardId, month, dueDate, remaining });
   }

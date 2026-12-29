@@ -1,19 +1,21 @@
 /**
  * Preview only (dev and demo builds): `?cena=` puts the demo in the states of the numbers recognised
  * from the bank, all with made-up data. Scenes: numeros, quieto, parte, antigo, vazio and, for the
- * invoice screen, encargos (the bank charged interest) and semoficial (no official bill yet).
+ * invoice screen, encargos (the bank charged interest), semoficial (no official bill yet), semfatura
+ * (the bank never sends bills) and semnumero (overdue without a number from the bank).
  */
 import type { BankProduct, Card, CardBill, Entry, Invoice, Recurrence } from '../contracts';
 import { addDays, currentMonth, dateInMonth, todayInSaoPaulo } from '../date.ts';
-import type { PanelDashboard, PanelMatch, PanelService } from './panel';
+import type { PanelCard, PanelDashboard, PanelMatch, PanelService } from './panel';
 
-const scenes = ['numeros', 'quieto', 'parte', 'antigo', 'vazio', 'encargos', 'semoficial'] as const;
+const scenes = ['numeros', 'quieto', 'parte', 'antigo', 'vazio', 'encargos', 'semoficial', 'semfatura', 'semnumero'] as const;
 
 export function withScene(service: PanelService, name: string | null): PanelService {
   const asked = scenes.find((item) => item === name);
   if (!asked) return service;
   // The invoice scenes are the "numeros" one with another official bill.
-  const scene = asked === 'encargos' || asked === 'semoficial' ? 'numeros' : asked;
+  const noBill = asked === 'semoficial' || asked === 'semfatura' || asked === 'semnumero';
+  const scene = asked === 'encargos' || noBill ? 'numeros' : asked;
   const month = currentMonth();
   const today = todayInSaoPaulo();
   const past = (day: number) => (dateInMonth(month, day) <= today ? dateInMonth(month, day) : today);
@@ -21,7 +23,10 @@ export function withScene(service: PanelService, name: string | null): PanelServ
     { id: 'aluguel', description: 'Aluguel', amount: -180000, kind: 'expense', category: 'Moradia', startMonth: month, day: 5 },
     { id: 'academia', description: 'Academia', amount: -8990, kind: 'expense', category: 'Saúde', startMonth: month, day: 27 },
   ];
-  const second: Card = { id: 'nubank', name: 'Cartão Nubank', accountId: 'reserva', dueDay: 30, closingDay: 23, closingDaySource: 'estimate', connected: true };
+  const second: PanelCard = {
+    id: 'nubank', name: 'Cartão Nubank', accountId: 'reserva', dueDay: 30, closingDay: 23, closingDaySource: 'estimate', connected: true,
+    billsReadAt: asked === 'semfatura' ? null : `${today}T12:00:00Z`,
+  };
   const made = (id: string, status: PanelMatch['status'], fields: Partial<PanelMatch> & Pick<PanelMatch, 'entry'>): PanelMatch => ({
     id, status, kind: 'recurrence', transactionId: `t-${id}`, month, reason: 'name', confirmedAt: null, createdAt: `${today}T12:00:00Z`, ...fields,
   });
@@ -46,7 +51,7 @@ export function withScene(service: PanelService, name: string | null): PanelServ
     bought('n5', 8, 'Farmácia Exemplo', 'Saúde', 25000),
   ];
   const owed = 128437;
-  const official: CardBill | null = asked === 'semoficial' ? null : {
+  const official: CardBill | null = noBill ? null : {
     id: 'fatura-nubank', cardId: 'nubank', month, dueDate: dateInMonth(month, 30),
     ...(asked === 'encargos'
       ? {
@@ -57,9 +62,9 @@ export function withScene(service: PanelService, name: string | null): PanelServ
   };
   const nubankInvoice: Invoice = {
     cardId: 'nubank', month, adjusted: false, total: owed, paid: 0, bill: official,
-    // Without the official bill the invoice is still open, so it closes later this month.
-    closingDate: asked === 'semoficial' ? dateInMonth(month, 31) : dateInMonth(month, 23),
-    dueDate: dateInMonth(month, 30),
+    // "semoficial" is still open, so it closes later this month; "semnumero" is already past due.
+    closingDate: asked === 'semoficial' ? dateInMonth(month, 31) : asked === 'semnumero' ? addDays(today, -12) : dateInMonth(month, 23),
+    dueDate: asked === 'semnumero' ? addDays(today, -5) : dateInMonth(month, 30),
   };
   /** The card of the other bank doesn't inform charges. */
   const otherBill = (invoice: Invoice): CardBill => ({

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { CardBill, Entry, FinanceService } from "../../contracts";
 import type { PanelDashboard } from "../../backend/panel";
 import { addDays, todayInSaoPaulo } from "../../date";
-import { billCosts, billPurchases, billSituation, costsByBank, feeLabel } from "../bill";
+import { billCosts, billPurchases, billSituation, costsByBank, feeLabel, sendsNoBill } from "../bill";
 import { MatchSheets, OldDataNotice, PartError, type MatchSheet } from "../components/BankNumbers";
 import { BankIcon } from "../components/BankIcon";
 import { EntryBadge, Icon, PageHeading } from "../components/common";
@@ -59,6 +59,7 @@ export default function BillView({
   const applied = matchFor(data, { cardId }, "applied");
   const bill = situation ? situation.official : null;
   const cost = billCosts(bill);
+  const noBill = Boolean(card && sendsNoBill(card));
   const perBank = costs ? costsByBank(costs.bills, costs.entries, data.cards) : [];
   const yearTotal = perBank.reduce((sum, item) => sum + item.amount, 0);
   const visible = all ? purchases : purchases?.slice(0, shown);
@@ -72,8 +73,8 @@ export default function BillView({
           : situation?.dueDate ? <span>Vence {shortDay(situation.dueDate)}</span> : null}
       </span>
       {status && (
-        <span className="evo-chip" data-kind={status.tone === "ok" ? undefined : status.tone === "warn" ? "warn" : "danger"}>
-          <Icon name={status.tone === "ok" ? "check" : "clock"} size={13} /> {status.text}
+        <span className="evo-chip" data-kind={status.tone === "ok" ? undefined : status.tone}>
+          <Icon name={status.tone === "ok" ? "check" : status.tone === "neutral" ? "info" : "clock"} size={13} /> {status.text}
         </span>
       )}
     </div>
@@ -103,7 +104,7 @@ export default function BillView({
                 {head(situation.chip)}
                 <span className="evo-label">
                   {situation.paid ? (applied ? `Paga em ${shortDay(applied.entry.date)}` : "Paga")
-                    : situation.official ? "Falta pagar" : "Pelas compras, até agora"}
+                    : situation.official ? "Falta pagar" : situation.unsure ? "Soma das compras" : "Pelas compras, até agora"}
                 </span>
                 <strong className="evo-big">{money(situation.paid ? situation.total : situation.left)}</strong>
                 {situation.official ? (
@@ -111,7 +112,7 @@ export default function BillView({
                     <dl className="summary-totals">
                       <div><dt>Fatura</dt><dd>{money(situation.total)}</dd></div>
                       <div><dt>Mínimo</dt><dd>{situation.official.minimumPayment == null ? "—" : money(situation.official.minimumPayment)}</dd></div>
-                      <div><dt>Já pago</dt><dd>{money(invoice.paid)}</dd></div>
+                      <div><dt>Já pago</dt><dd>{money(situation.paidAmount)}</dd></div>
                     </dl>
                     <p className="evo-source">
                       <Icon name="shield" size={14} />
@@ -121,18 +122,18 @@ export default function BillView({
                 ) : (
                   <p className="evo-source">
                     <Icon name="info" size={14} />
-                    O banco ainda não mandou o valor oficial. Este é a soma das compras e pode mudar.
+                    {situation.unsure ? "Não sei se esta fatura foi paga: o banco não mandou o número dela e nenhum pagamento foi ligado."
+                      : noBill ? "Este banco ainda não informou nenhuma fatura. O valor é a soma das compras e pode mudar."
+                      : "O banco ainda não mandou o valor oficial. Este é a soma das compras e pode mudar."}
                   </p>
                 )}
-                {situation.paid ? (
-                  applied && (
-                    <button type="button" className="text-button evo-link" onClick={() => setSheet({ kind: "receipt", id: applied.id })}>
-                      Ver o pagamento <Icon name="chevronRight" size={15} />
-                    </button>
-                  )
-                ) : (
+                {situation.paid && applied ? (
+                  <button type="button" className="text-button evo-link" onClick={() => setSheet({ kind: "receipt", id: applied.id })}>
+                    Ver o pagamento <Icon name="chevronRight" size={15} />
+                  </button>
+                ) : invoice.total > invoice.paid && (
                   <button type="button" className="text-button evo-link" disabled={!online} onClick={() => openEditor({ type: "settle", item: invoice })}>
-                    Já paguei: vincular pagamento <Icon name="chevronRight" size={15} />
+                    {situation.paid ? "Vincular o pagamento" : "Já paguei: vincular pagamento"} <Icon name="chevronRight" size={15} />
                   </button>
                 )}
               </section>
@@ -146,7 +147,10 @@ export default function BillView({
                 </header>
                 {cost.state === "pending" ? (
                   <p className="subtle">
-                    {situation.open ? "Os encargos aparecem quando o banco fechar a fatura." : "O banco ainda não mandou os encargos desta fatura."}
+                    {noBill ? "Este banco ainda não informou nenhuma fatura. Sem ela, não dá para saber os juros e tarifas."
+                      : !card?.billsReadAt ? "Sem a fatura do banco, não dá para saber os juros e tarifas."
+                      : situation.open ? "Os encargos aparecem quando o banco fechar a fatura."
+                      : "O banco ainda não mandou os encargos desta fatura."}
                   </p>
                 ) : cost.state === "unknown" ? (
                   <div className="evo-zero">

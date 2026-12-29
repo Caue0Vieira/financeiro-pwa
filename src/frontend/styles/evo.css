@@ -72,6 +72,7 @@ button.transaction { width: 100%; background: transparent; text-align: left; }
 .evo-chip svg { width: 13px; height: 13px; }
 .evo-chip[data-kind="warn"] { background: var(--warning-soft); color: var(--warning); }
 .evo-chip[data-kind="danger"] { background: var(--danger-soft); color: var(--danger); }
+.evo-chip[data-kind="neutral"] { background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--text); }
 .evo-headrow { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .evo-headrow > .transaction-info { flex: 1; }
 .evo-big { display: block; margin: 2px 0 4px; font: 720 2.2rem/1.1 var(--display); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }

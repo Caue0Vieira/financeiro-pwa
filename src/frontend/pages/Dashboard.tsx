@@ -167,7 +167,7 @@ export default function Dashboard({
             </div>
             <div>
               <dt>A pagar</dt>
-              <dd>{toPay.incomplete ? "incompleto" : money(data.toPay)}</dd>
+              <dd>{toPay.incomplete ? "incompleto" : money(toPay.value)}</dd>
             </div>
           </dl>
           {paidAlone > 0 && (

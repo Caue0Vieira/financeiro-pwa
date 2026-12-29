@@ -20,6 +20,8 @@ export interface Entry {
   installmentCount?: number;
   invoiceMonth?: string;
   allocatedAmount?: number;
+  /** Interest, IOF, late fee or bank fee, when the bank says so (column transactions.bank_fee). */
+  bankFee?: BankFeeKind;
   /** Free tags the user gave the entry. */
   tags?: string[];
 }
@@ -38,6 +40,8 @@ export interface Card {
   dueDay: number | null;
   /** Day the invoice closes; repeats every month like dueDay. */
   closingDay: number | null;
+  /** Where closingDay came from (column cards.closing_day_source). 'estimate': ask the user to confirm it once. */
+  closingDaySource?: ClosingDaySource | null;
   /** Card model of the bank (e.g. 'prime'); missing means the standard card. */
   design?: string;
   accountId?: string;
@@ -50,6 +54,12 @@ export interface Card {
   connected?: boolean;
   limitsUpdatedAt?: string;
 }
+/**
+ * bank: sent by the institution; bills: worked out from the official bills; payments: from the amounts
+ * paid; estimate: a guess from the due day; user: typed or confirmed by the user (never overwritten).
+ * The app confirms an estimate with rpc confirm_card_closing_day(p_card, p_closing_day).
+ */
+export type ClosingDaySource = 'bank' | 'bills' | 'payments' | 'estimate' | 'user';
 export interface Investment {
   id: string;
   institution: string;
@@ -115,6 +125,52 @@ export interface Invoice {
   paid: number;
 }
 export interface Coverage { month: string; from: string; to: string }
+
+/**
+ * A bank entry recognised as the payment of a card invoice, or as the charge of a recurring bill or
+ * income (table bank_matches, written by the server). 'applied' already counts; 'suggested' waits for
+ * the user; 'rejected' was undone or dismissed and is never proposed again.
+ * rpc accept_bank_match(p_id) applies a suggestion; rpc reject_bank_match(p_id) dismisses or undoes it.
+ */
+export interface BankMatch {
+  id: string;
+  kind: 'invoice_payment' | 'recurrence';
+  status: 'applied' | 'suggested' | 'rejected';
+  /** The bank entry; embed transactions(occurred_on, description, amount_cents) to show it. */
+  transactionId: string;
+  /** invoice_payment: the card of the invoice (column card_id). */
+  cardId?: string;
+  /** recurrence: the rule (column recurring_rule_id). */
+  recurrenceId?: string;
+  /** YYYY-MM: the invoice month, or the month of the recurring charge (column month). */
+  month: string;
+  createdAt: string;
+}
+
+/** Charges of the bank (F3): from card_bills.finance_charges and from transactions.bank_fee. */
+export type BankFeeKind = 'interest' | 'iof' | 'late_fee' | 'fee' | 'other';
+
+/** Official invoice sent by the bank (table card_bills, F1). Cents. */
+export interface CardBill {
+  id: string;
+  cardId: string;
+  /** YYYY-MM of the due date: the app's invoice month. */
+  month: string;
+  dueDate: string;
+  total: number;
+  minimumPayment?: number | null;
+  financeCharges: { kind: BankFeeKind; amount: number }[];
+  /** Paid towards this bill, as the next bill reports it; null while the bank didn't say. */
+  paid?: number | null;
+}
+
+/** A sync that failed (table sync_problems, C6); removed once the connection syncs again. */
+export interface SyncProblem {
+  itemId: string;
+  /** What failed, in the app's language (e.g. "importar os lançamentos de Cartão"). */
+  stage: string;
+  occurredAt: string;
+}
 export interface Profile { name: string; avatarUrl?: string }
 export interface Session { id: string; email: string }
 export interface SavingsTarget { id: string; name: string; amount: number; saved: number }
@@ -419,7 +475,14 @@ export interface BankConnection {
   investments?: "synced" | "none" | "reconnect" | "error" | null;
   /** Made with the user's own Pluggy application (else the server's). */
   ownApp: boolean;
+  /** When the bank last sent data; lastSyncedAt is only when the app read it (column bank_updated_at). */
+  bankUpdatedAt?: string | null;
+  /** Pluggy executionStatus, e.g. SUCCESS or PARTIAL_SUCCESS (column execution_status). */
+  executionStatus?: string | null;
+  /** Products the last bank update did not bring (column stale_products). */
+  staleProducts?: BankProduct[];
 }
+export type BankProduct = 'accounts' | 'creditCards' | 'transactions' | 'investments';
 /** The user's own Pluggy application, needed because Meu Pluggy only accepts the holder's accounts. */
 export interface PluggyApp { clientId: string; /** Whether the Worker created the webhook in that app. */ webhook: boolean }
 export interface PluggyAppStatus {

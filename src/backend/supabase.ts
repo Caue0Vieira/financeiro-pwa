@@ -13,6 +13,7 @@ import { investmentFromRow, keptRatesSince, loadHistory, loadLots, loadMarketDat
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { endSession } from "../frontend/signOut";
 import { deviceStore } from "./lastPanel";
+import { itemColumns, matchColumns, panelExtras, type BankNumbers, type LinkRow, type PanelDashboard, type PanelService } from "./panel";
 import { readStoredSession, sessionKeyFor } from "./storedSession";
 import type {
   Account,
@@ -118,7 +119,7 @@ function readAuthLink(): { setup: PasswordSetup | null; error: string | null } {
 export function createSupabaseService(
   url: string,
   key: string,
-): FinanceService & { storedSession(): Session | null } {
+): PanelService & { storedSession(): Session | null } {
   // Read before createClient consumes the hash: an invite or reset link must end with a password.
   const link = readAuthLink();
   if (link.setup) sessionStorage.setItem(passwordSetupKey, link.setup);
@@ -173,13 +174,14 @@ export function createSupabaseService(
     webhookUrl: () => api<{ url: string }>("app/webhook-token", "POST").then((r) => r.url),
     async list() {
       const columns = "item_id, connector_name, status, last_synced_at, own_app";
-      let { data, error }: { data: any[] | null; error: any } = await db.from("pluggy_items").select(`${columns}, investments_status`).order("created_at");
-      // Before the investments_pluggy migration the column doesn't exist.
+      let { data, error }: { data: any[] | null; error: any } = await db.from("pluggy_items").select(`${columns}, investments_status, bank_updated_at`).order("created_at");
+      // Before the bank_numbers and investments_pluggy migrations these columns don't exist.
+      if (error) ({ data, error } = await db.from("pluggy_items").select(`${columns}, investments_status`).order("created_at"));
       if (error) ({ data, error } = await db.from("pluggy_items").select(columns).order("created_at"));
       fail(error);
       return ((data ?? []) as any[]).map((x) => ({
         itemId: x.item_id, bank: x.connector_name, status: x.status, lastSyncedAt: x.last_synced_at, ownApp: Boolean(x.own_app),
-        investments: x.investments_status ?? null,
+        investments: x.investments_status ?? null, bankUpdatedAt: x.bank_updated_at ?? null,
       }));
     },
     register: (itemId) => registerBank(
@@ -197,6 +199,21 @@ export function createSupabaseService(
       onProgress,
     ),
     remove: (itemId) => api<void>(`items/${encodeURIComponent(itemId)}`, "DELETE"),
+  };
+  const rpc = async (name: string, args: Record<string, unknown>) => {
+    const { error } = await db.rpc(name, args);
+    fail(error);
+  };
+  const bankNumbers: BankNumbers = {
+    acceptMatch: (id) => rpc("accept_bank_match", { p_id: id }),
+    rejectMatch: (id) => rpc("reject_bank_match", { p_id: id }),
+    confirmClosingDay: (cardId, day) => rpc("confirm_card_closing_day", { p_card: cardId, p_closing_day: day }),
+    async syncBank(itemId) {
+      await syncBanks([{ itemId, bank: "o banco" }], syncConnection);
+      const { data, error } = await db.from("pluggy_items").select("stale_products").eq("item_id", itemId).maybeSingle();
+      // Before the migration there is nothing to say about what is missing.
+      return { stale: error ? [] : data?.stale_products ?? [] };
+    },
   };
   /** Streams the Worker's /api/chat answer (plain text) into `onText`. */
   const assistant: Assistant = {
@@ -363,6 +380,7 @@ export function createSupabaseService(
     session,
     storedSession: () => readStoredSession(deviceStore(), sessionKey),
     bankConnections,
+    bankNumbers,
     assistant,
     push,
     summaries,
@@ -878,22 +896,26 @@ export function createSupabaseService(
       };
     },
     invoices: (month) => loadInvoices(db, month),
-    async dashboard(month): Promise<Dashboard> {
+    async dashboard(month): Promise<PanelDashboard> {
       // Asked for together with the panel instead of after it: the movements of the imported
       // investments and, when this device already knows since when, the rates.
       const lotsAhead = loadLots(db);
       const keptSince = keptRatesSince();
       const ratesAhead = keptSince ? loadMarketData(db, keptSince) : undefined;
-      const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances, worth] = await Promise.all([
+      const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances, worth, bankMatches, bankItems] = await Promise.all([
         db.rpc("monthly_dashboard", { p_month: first(month) }),
         db.rpc("nitido_planning", { p_month: first(month) }),
         db.from("card_invoice_dates").select("card_id, closing_on, due_on").eq("month", first(month)),
         db.from("category_budgets").select("category, amount_cents").order("category"),
         db.from("monthly_summaries").select(summaryColumns)
           .eq("month", first(shiftMonth(currentMonth(), -1))).is("dismissed_at", null).maybeSingle(),
-        db.from("pluggy_accounts").select("account_id, card_id, balance_cents, balance_synced_at"),
+        db.from("pluggy_accounts").select("item_id, account_id, card_id, balance_cents, balance_synced_at"),
         db.from("net_worth_snapshots").select("snapshot_on, accounts_cents, investments_cents, cards_cents")
           .order("snapshot_on", { ascending: false }).limit(1000),
+        // Every question still open, plus what happened to the bills of this month.
+        db.from("bank_matches").select(matchColumns).or(`status.eq.suggested,month.eq.${first(month)}`)
+          .order("created_at", { ascending: false }).limit(200),
+        db.from("pluggy_items").select(itemColumns),
       ]);
       fail(error);
       fail(planning.error);
@@ -1054,7 +1076,14 @@ export function createSupabaseService(
           entries.filter((e) => ["expense", "refund"].includes(e.kind)),
         );
       const portfolio = held.map((x) => withAnalysis(x, market, today, lots.get(x.id)));
+      const extras = panelExtras({
+        matches: bankMatches, items: bankItems,
+        links: { data: (bankBalances.data ?? []) as LinkRow[], error: bankBalances.error }, cards: cards as any[],
+      });
       return {
+        matches: extras.matches,
+        banks: extras.banks,
+        ...(extras.failed.length && { failedParts: extras.failed }),
         month,
         profile: { name: profile[0]?.name ?? "", avatarUrl },
         received,
@@ -1105,6 +1134,7 @@ export function createSupabaseService(
           ...(x.bill_balance_cents != null && { billBalance: Number(x.bill_balance_cents) }),
           connected: (bankBalances.data ?? []).some((row) => row.card_id === x.id),
           ...(x.limits_synced_at && { limitsUpdatedAt: x.limits_synced_at }),
+          ...(x.closing_day_source && { closingDaySource: x.closing_day_source }),
         })),
         investments: portfolio,
         recurrences: rules.map(recurrence),

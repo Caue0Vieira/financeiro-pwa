@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { Dashboard, FinanceService, Session } from './contracts';
+import type { Session } from './contracts';
+import { serverDidNotAnswer, type PanelDashboard as Dashboard, type PanelService as FinanceService } from './backend/panel';
+import { withScene } from './backend/demoScenes';
+import { shortDay } from './frontend/numbers';
 import { currentMonth } from './date';
 import { configuredBackend, createDemoService } from './backend';
 import { deviceStore, forgetLastPanel, readLastPanel, saveLastPanel } from './backend/lastPanel';
@@ -29,10 +32,14 @@ const previewAllowed = import.meta.env.DEV || import.meta.env.MODE === 'demo';
  * replays the session check, the offline screen and load errors with fake data, to check the Nix.
  */
 const sim = previewAllowed && !backend ? previewSimulation(location.search) : null;
+/** Preview only: `?cena=numeros` shows the states of the numbers recognised from the bank, with fake data. */
+const scene = previewAllowed && !backend ? new URLSearchParams(location.search).get('cena') : null;
+const demoService = () => withScene(createDemoService(), scene);
+const serverDown = { title: 'O servidor não respondeu', text: 'Você continua conectado e nada foi perdido.' };
 
 export default function App() {
   const [demo, setDemo] = useState<FinanceService | null>(() =>
-    previewAllowed && !backend && !sim?.signedOut ? simulatedService(createDemoService(), sim?.failures ?? 0) : null);
+    previewAllowed && !backend && !sim?.signedOut ? simulatedService(demoService(), sim?.failures ?? 0) : null);
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(!backend && sim?.gate === undefined);
   const [gate, setGate] = useState(Boolean(backend) || sim?.gate !== undefined);
@@ -58,6 +65,9 @@ export default function App() {
   const [month, setMonth] = useState(currentMonth);
   const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState('');
+  const [unanswered, setUnanswered] = useState(false);
+  // The session kept on this device while the server can't confirm it: still signed in.
+  const unconfirmed = useRef(false);
   // When `data` was read from the server, and whether it is still the copy kept on this device.
   const [shown, setShown] = useState({ at: 0, fromDevice: false });
   // Offline on the first days of a month, the kept panel is last month's: go back once connected.
@@ -94,7 +104,10 @@ export default function App() {
       answered = true;
       // No session is not always a sign-out: without internet, or with the server down, an expired
       // one can't be renewed but stays stored on this device. Signing out removes it.
-      const user = next ?? keptSession();
+      // Signing out, or a session the server refused, removes it from the device; still there means
+      // the server didn't answer.
+      const user = next ?? keptSession() ?? backend.storedSession?.() ?? null;
+      unconfirmed.current = Boolean(user && !next);
       if (!user) forgetLastPanel(deviceStore());
       if (sessionOwner.current !== user?.id) {
         request.current++;
@@ -169,7 +182,9 @@ export default function App() {
     } catch (failure) {
       await settle;
       if (request.current === id) {
-        setError('Não foi possível carregar o painel. Tente novamente em instantes.');
+        const down = unconfirmed.current || serverDidNotAnswer(failure);
+        setUnanswered(down);
+        setError(down ? `${serverDown.title}. ${serverDown.text}` : 'Não foi possível carregar o painel. Tente novamente em instantes.');
         setRetry((state) => retryAfter(state, false));
       }
       throw failure;
@@ -336,7 +351,7 @@ export default function App() {
           throw new Error('Não foi possível entrar. Confira o e-mail e a senha.');
         }
       }}
-      onPreview={previewAllowed ? () => setDemo(createDemoService()) : undefined}
+      onPreview={previewAllowed ? () => setDemo(demoService()) : undefined}
       onResetPassword={backend?.requestPasswordReset
         ? async (email) => {
           try { await backend.requestPasswordReset!(email); }
@@ -359,7 +374,24 @@ export default function App() {
     />;
   }
   if (!data) {
-    if (error || retry === 'trying' || retry === 'failed') return <LoadErrorScene retry={retry} message={error} onRetry={retryLoad} />;
+    if (error || retry === 'trying' || retry === 'failed') {
+      const kept = session && !demo ? readLastPanel(deviceStore(), session.id) : null;
+      return <LoadErrorScene
+        retry={retry}
+        title={unanswered ? serverDown.title : undefined}
+        message={unanswered && retry !== 'trying' ? serverDown.text : error}
+        onRetry={retryLoad}
+        kept={kept ? {
+          label: `Ver os números de ${shortDay(new Date(kept.at).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }))}`,
+          onOpen: () => {
+            monthFromDevice.current = kept.data.month !== currentMonth();
+            setData(kept.data);
+            setShown({ at: kept.at, fromDevice: true });
+            setMonth(kept.data.month);
+          },
+        } : undefined}
+      />;
+    }
     return <AppSkeleton bubble={opening ? openingPage : undefined} covered={gate} />;
   }
   const commands: FinanceCommands = {
@@ -387,6 +419,12 @@ export default function App() {
     subscriptions: service.subscriptions,
     receipts: service.receipts,
     account: service.account,
+    bankNumbers: service.bankNumbers && {
+      acceptMatch: onFreshData(service.bankNumbers.acceptMatch),
+      rejectMatch: onFreshData(service.bankNumbers.rejectMatch),
+      confirmClosingDay: onFreshData(service.bankNumbers.confirmClosingDay),
+      syncBank: onFreshData(service.bankNumbers.syncBank),
+    },
     refresh,
   };
   return (
@@ -456,7 +494,7 @@ function simulatedService(service: FinanceService, failures: number): FinanceSer
     ...service,
     dashboard: async (month) => {
       await new Promise((resolve) => setTimeout(resolve, 400));
-      if (left-- > 0) throw new Error('simulated');
+      if (left-- > 0) throw new TypeError('Failed to fetch');
       return service.dashboard(month);
     },
   };

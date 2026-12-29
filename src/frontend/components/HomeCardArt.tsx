@@ -1,4 +1,4 @@
-import type { Dashboard } from "../../contracts";
+import type { PanelDashboard } from "../../backend/panel";
 import { brandName } from "../brand";
 import { cardDesign, findBank, type Bank, type CardDesign } from "./BankIcon";
 
@@ -63,14 +63,21 @@ export function CardModelPicker({
  * behind it. A bank with a drawn model shows that card; other banks show the app's glass card
  * with the bank logo. Without cards it falls back to the app's own glass card.
  */
-export function HomeCardArt({ data }: { data: Pick<Dashboard, "cards" | "accounts" | "invoices"> }) {
+export function HomeCardArt({ data }: { data: Pick<PanelDashboard, "cards" | "accounts" | "invoices" | "matches"> }) {
   const cards = data.cards
     .filter((card) => !card.archived)
     .map((card) => {
       const bankName = data.accounts.find(({ id }) => id === card.accountId)?.name;
       const bank = findBank(bankName) ?? findBank(card.name);
       const invoice = data.invoices.find(({ cardId }) => cardId === card.id);
-      return { card, bank, design: bank && cardDesign(bank, card.design), dueDate: invoice?.dueDate ?? null };
+      // A paid invoice is not "due" any more.
+      const paid = invoice && invoice.total > 0 && invoice.paid >= invoice.total ? invoice : undefined;
+      const paidOn = paid && data.matches?.find((match) => match.status === "applied" && match.cardId === card.id && match.month === paid.month)?.entry.date;
+      const due = !paid && invoice?.dueDate ? `Vence ${shortDate(invoice.dueDate)}` : null;
+      return {
+        card, bank, design: bank && cardDesign(bank, card.design), dueDate: invoice?.dueDate ?? null,
+        status: paid ? (paidOn ? `Paga ${shortDate(paidOn)}` : "Paga") : due,
+      };
     })
     .sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999") || a.card.name.localeCompare(b.card.name));
 
@@ -109,7 +116,7 @@ export function HomeCardArt({ data }: { data: Pick<Dashboard, "cards" | "account
         )}
         <span className="home-card-signature home-card-details">
           <b>{front.card.name}</b>
-          {front.dueDate && <small>Vence {shortDate(front.dueDate)}</small>}
+          {front.status && <small>{front.status}</small>}
         </span>
       </div>
     </>

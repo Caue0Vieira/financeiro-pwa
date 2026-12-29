@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { BankSyncStep, TrackedBankConnections } from "../../backend/bankSync";
 import type { BankConnection, BankConnections } from "../../contracts";
 import { BankIcon } from "./BankIcon";
+import { bankMoment } from "../numbers";
 import { Icon } from "./common";
 import { PanelSkeleton } from "./Skeleton";
 import { PluggyAppForm } from "./PluggyAppForm";
@@ -198,6 +199,7 @@ export function BankConnectionsPanel({
               <span aria-live="polite">{step ? progressLabel(step)
                 : needsAttention(item.status) ? "Precisa reconectar"
                 : item.investments === "reconnect" ? "Esta conexão ainda não traz os seus investimentos"
+                : item.bankUpdatedAt ? `Banco atualizou ${bankMoment(item.bankUpdatedAt)}`
                 : syncedLabel(item.lastSyncedAt)}</span>
             </span>
           </div>

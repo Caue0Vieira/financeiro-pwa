@@ -4,13 +4,14 @@
  * explicit refresh, because one change can move several months.
  */
 import type { Dashboard, FinanceService, Invoice } from "../contracts";
+import type { PanelService } from "./panel";
 
 /** Past this age a remembered month still shows at once, but is read again behind it. */
 export const rememberedFor = 60_000;
 
 export type Remembered = { data: Dashboard; at: number };
 
-export function rememberMonths(service: FinanceService, now = Date.now) {
+export function rememberMonths(service: PanelService, now = Date.now) {
   const months = new Map<string, Remembered>();
   const invoices = new Map<string, { at: number; result: Promise<Invoice[]> }>();
   // A read that started before a change must not be remembered after it.
@@ -31,8 +32,9 @@ export function rememberMonths(service: FinanceService, now = Date.now) {
   };
   const banks = service.bankConnections;
   const summaries = service.summaries;
+  const numbers = service.bankNumbers;
 
-  const remembering: FinanceService = {
+  const remembering: PanelService = {
     ...service,
     async dashboard(month) {
       const started = generation;
@@ -56,6 +58,14 @@ export function rememberMonths(service: FinanceService, now = Date.now) {
     saveProfile: writes(service.saveProfile),
     ...(banks && {
       bankConnections: { ...banks, sync: writes(banks.sync), register: writes(banks.register), remove: writes(banks.remove) },
+    }),
+    ...(numbers && {
+      bankNumbers: {
+        acceptMatch: writes(numbers.acceptMatch),
+        rejectMatch: writes(numbers.rejectMatch),
+        confirmClosingDay: writes(numbers.confirmClosingDay),
+        syncBank: writes(numbers.syncBank),
+      },
     }),
     ...(summaries && {
       summaries: { ...summaries, dismiss: writes(summaries.dismiss), generate: writes(summaries.generate) },

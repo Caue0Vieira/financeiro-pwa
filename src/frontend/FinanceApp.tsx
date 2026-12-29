@@ -1,10 +1,13 @@
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { LazyMotion, MotionConfig } from "motion/react";
-import type { Action, Dashboard as DashboardData } from "../contracts";
+import type { Action } from "../contracts";
+import type { PanelDashboard as DashboardData } from "../backend/panel";
+import { useMatchActions, undoMs } from "./useMatchActions";
 import InvoiceAlerts, { useInvoiceAlerts } from "./components/InvoiceAlerts";
 import { Avatar, BackNavigation, Icon, MonthControl, PageHeading } from "./components/common";
 import { MobileNav, Sidebar } from "./components/Navigation";
 import { AssistantBubble } from "./components/AssistantBubble";
+import { PartError } from "./components/BankNumbers";
 import { observeGoals } from "./nix/goals";
 import { PageSkeleton } from "./components/Skeleton";
 import type { ActivityFilter } from "./pages/Activity";
@@ -20,6 +23,7 @@ import "./styles/reference.css";
 import "./styles/liquid-glass.css";
 import "./styles/tabbar.css";
 import "./styles/screen-change.css";
+import "./styles/evo.css";
 import { useEntrance, useSpotlight } from "./motion/liquid";
 import { usePageGestures } from "./motion/gestures";
 import { prefersReducedMotion, useScreenChange, type Change } from "./motion/screens";
@@ -61,7 +65,7 @@ type Props = {
   updating?: string;
 };
 
-type Notice = { message: string; kind: "success" | "error" | "warning"; exiting?: boolean };
+type Notice = { message: string; kind: "success" | "error" | "warning"; exiting?: boolean; undo?: () => void };
 const toastVisibleMs = 1500;
 /** Pages of the phone tab bar, in order, for swiping between them. */
 const swipeTabs: Page[] = ["home", "analytics", "goals", "profile"];
@@ -231,13 +235,15 @@ export default function FinanceApp({
     const nextNotice = notice.exiting ? undefined : { ...notice, exiting: true };
     const timer = window.setTimeout(() => {
       setNotice((current) => (current === notice ? nextNotice : current));
-    }, notice.exiting ? toastExitMs : toastVisibleMs);
+    }, notice.exiting ? toastExitMs : notice.undo ? undoMs : toastVisibleMs);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  function showNotice(message: string, kind: Notice["kind"] = "success") {
-    setNotice({ message, kind });
+  function showNotice(message: string, kind: Notice["kind"] = "success", undo?: () => void) {
+    setNotice({ message, kind, undo });
   }
+
+  const matchActions = useMatchActions(commands.bankNumbers, commands.refresh, showNotice);
 
   function navigate(next: Page, filter: ActivityFilter = "all") {
     if (page === next) return;
@@ -295,7 +301,12 @@ export default function FinanceApp({
   const add = () => openEditor({ type: "entry" });
   const activeCards = data.cards.filter((card) => !card.archived);
   const monthControl = <MonthControl month={selectedMonth} onMonth={onMonth} />;
-  const invoiceReminders = (
+  const invoiceReminders = data.failedParts?.includes("invoices") ? (
+    <section className="panel invoice-alerts">
+      <header className="panel-head"><h2>Faturas a pagar</h2></header>
+      <PartError onRetry={commands.refresh}>As faturas não vieram. Não mostro um total sem elas.</PartError>
+    </section>
+  ) : (
     <InvoiceAlerts
       alerts={invoiceAlerts}
       data={data}
@@ -313,6 +324,8 @@ export default function FinanceApp({
         invoiceReminders={invoiceReminders}
         openEditor={openEditor}
         navigate={navigate}
+        matchActions={matchActions}
+        refresh={commands.refresh}
         balanceVisible={balanceVisible}
         onToggleBalance={() => setBalanceVisible((visible) => !visible)}
         onDismissSummary={(summaryMonth) => {
@@ -358,7 +371,7 @@ export default function FinanceApp({
       />
     ),
     cards: (
-      <Cards cards={activeCards} accounts={data.accounts} invoices={data.invoices} month={data.month} openEditor={openEditor} />
+      <Cards data={data} cards={activeCards} commands={commands} openEditor={openEditor} navigate={navigate} showNotice={showNotice} />
     ),
     connections: (
       <OpenFinance
@@ -373,6 +386,8 @@ export default function FinanceApp({
         data={data}
         monthControl={monthControl}
         setModal={openEditor}
+        matchActions={matchActions}
+        refresh={commands.refresh}
         openView={(view) => {
           setCommitmentView(view);
           navigate("commitment-detail");
@@ -380,7 +395,7 @@ export default function FinanceApp({
       />
     ),
     "commitment-detail": (
-      <CommitmentDetail view={commitmentView} data={data} monthControl={monthControl} setModal={openEditor} />
+      <CommitmentDetail view={commitmentView} data={data} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} />
     ),
     investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} />,
     networth: <NetWorth data={data} navigate={navigate} />,
@@ -466,8 +481,13 @@ export default function FinanceApp({
           </div>
           <div role="status">
             {notice?.kind === "success" && (
-              <div className="success-toast" data-exiting={notice.exiting}>
+              <div className={notice.undo ? "success-toast evo-toast" : "success-toast"} data-exiting={notice.exiting}>
                 <span>{notice.message}</span>
+                {notice.undo && (
+                  <button type="button" className="text-button evo-tap" onClick={() => { const undo = notice.undo!; setNotice(undefined); undo(); }}>
+                    Desfazer
+                  </button>
+                )}
               </div>
             )}
           </div>

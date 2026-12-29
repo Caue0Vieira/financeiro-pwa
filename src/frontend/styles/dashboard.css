@@ -191,7 +191,7 @@
   .home-heading { margin-bottom: 14px; }
   .home-heading h1 { font-family: inherit; font-size: 1.37rem; font-weight: 800; letter-spacing: -.028em; }
   .home-heading p { font-size: .86rem; margin-bottom: 2px; }
-  .home-period, .home-summary, .home-aside .upcoming-panel, .home-aside:not(:has(.networth-card)) { display: none; }
+  .home-period, .home-summary, .home-aside .upcoming-panel, .home-aside:not(:has(.networth-card, .evo-part)) { display: none; }
   .home-main-stack { order: 1; }
   .networth-card { padding: 13px 15px; margin: 0; }
   .home-avatar { display: grid; width: 46px; height: 46px; padding: 0; background: transparent; }

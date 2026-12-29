@@ -58,6 +58,11 @@ import {
   UserRound,
   Utensils,
   Wallet,
+  TriangleAlert,
+  CircleCheck,
+  Clock3,
+  Info,
+  Undo2,
   X,
 } from "lucide-react";
 import type { Entry, Profile } from "../../contracts";
@@ -98,6 +103,11 @@ const icons = {
   activity: ArrowLeftRight,
   bell: Bell,
   help: CircleHelp,
+  alert: TriangleAlert,
+  checkCircle: CircleCheck,
+  clock: Clock3,
+  info: Info,
+  undo: Undo2,
   gamepad: Gamepad2,
   analytics: BarChart3,
   arrowDown: ArrowDownLeft,

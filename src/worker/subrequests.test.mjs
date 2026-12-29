@@ -399,3 +399,69 @@ for (const [banks, cards, perAccount] of [[6, 6, 100], [2, 0, 6000]]) {
     assert.equal(marked, 0, 'nenhuma conta ficou incompleta');
   });
 }
+
+// Fora do orçamento do Worker ficam a conferência do diagnóstico do administrador (1 por agendamento) e a gravação de
+// sync_errors (1 por sincronização que falhou: duas tentativas da fila e a do horário). Aqui elas também são contadas.
+const evenHour = '2026-12-29T15:00:00Z'; // 12h em São Paulo
+
+/** O agendamento como em produção com o administrador configurado e o diagnóstico já feito. */
+async function cronEnvironment(shape) {
+  const env = await environment(shape);
+  env.env.ADMIN_EMAILS = 'dono@example.test';
+  await env.supabase.query("insert into public.notification_log(user_id,kind,ref) values ($1,'diag_invest','000 inicio')", [owner]);
+  return env;
+}
+
+for (const synced of [false, true]) {
+  test(`pior caso do agendamento, ${synced ? 'conexão já importada' : 'primeira importação'}: faturas falhando e duas tentativas na fila, TODAS as chamadas em 50 ou menos`, async (t) => {
+    const env = await cronEnvironment({ bills: 6 });
+    t.after(env.close);
+    await env.supabase.db.query(`insert into public.pluggy_items(user_id,item_id,connector_name,own_app) values ($1,$2,'Banco Inter',true)`, [owner, items[0]]);
+    if (synced) await drain(env, await env.invoke(`/api/pluggy/items/${items[0]}/sync`));
+    const handle = env.pluggy.handle.bind(env.pluggy);
+    env.pluggy.handle = (url) => (url.pathname === '/bills' ? null : handle(url));
+    let worst = 0, errors = 0;
+    for (let run = 1; run <= 4; run++) {
+      for (const id of ['tentativa-1', 'tentativa-2']) {
+        await env.supabase.query(`insert into public.pluggy_event_retries(event_id,user_id,payload,attempts) values ($1,$2,$3,0)
+          on conflict (event_id) do nothing`, [`${id}-${run}`, owner, JSON.stringify({ event: 'item/updated', eventId: `${id}-${run}`, itemId: items[0] })]);
+      }
+      const result = await env.invoke('', { scheduled: evenHour });
+      env.within(`agendamento ${run}`, result);
+      const outside = result.list.filter((call) => call.includes('/sync_errors') || call.includes('/notification_log')).length;
+      if (result.calls > worst) [worst, errors] = [result.calls, outside - 1];
+    }
+    t.diagnostic(`pior agendamento: ${worst} chamadas, ${errors} gravações de sync_errors`);
+    assert.ok(errors >= 1, `o teste precisa chegar às gravações fora da conta: ${errors}`);
+  });
+}
+
+// O agendamento tem menos chamadas que o botão: o que não cabe numa rodada precisa terminar nas seguintes.
+for (const [name, shape, start] of [
+  ['primeira importação grande (75 páginas)', { perAccount: 1500, page: 100 }, 'cron'],
+  ['primeira importação com faturas, 2 contas e 2 cartões de 2500', { banks: 2, cards: 2, perAccount: 2500, bills: 6 }, 'cron'],
+  // Até aqui cabe. Com 6 contas e 6 cartões os investimentos só vêm pelo Sincronizar e pelo webhook, que têm 48.
+  ['5 contas e 5 cartões, investimentos', { banks: 5, cards: 5, perAccount: 100 }, 'app'],
+]) {
+  test(`só pelo agendamento: ${name} termina em rodadas seguintes`, async (t) => {
+    const env = await cronEnvironment(shape);
+    t.after(env.close);
+    if (start === 'app') {
+      await drain(env, await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } }));
+      await env.supabase.db.query('update public.pluggy_items set investments_status = null');
+    } else {
+      await env.supabase.db.query(`insert into public.pluggy_items(user_id,item_id,connector_name,own_app) values ($1,$2,'Banco Inter',true)`, [owner, items[0]]);
+    }
+    const done = async () => await env.count("select count(*) as n from public.pluggy_items where history_synced_at is not null and investments_status = 'synced'") === 1
+      && await env.count('select count(*) as n from public.transactions') === env.pluggy.total;
+    let runs = 0, worst = 0;
+    while (!await done()) {
+      assert.ok(++runs <= 10, 'o agendamento não termina');
+      const result = await env.invoke('', { scheduled: evenHour });
+      env.within(`agendamento ${runs}`, result);
+      worst = Math.max(worst, result.calls);
+    }
+    assert.equal(await env.count('select count(*)::int n from public.pluggy_accounts where history_incomplete'), 0);
+    t.diagnostic(`${name}: ${runs} rodada(s), pior ${worst} chamadas`);
+  });
+}

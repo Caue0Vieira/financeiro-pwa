@@ -5,7 +5,8 @@ import { readFile, readdir } from 'node:fs/promises';
 
 export const owner = '00000000-0000-4000-8000-000000000001';
 
-export async function mockSupabase() {
+/** `until` leaves out the migrations from that name on: a database not migrated yet. */
+export async function mockSupabase({ until } = {}) {
   const db = new PGlite();
   await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
     create schema auth; create table auth.users(id uuid primary key);
@@ -18,7 +19,7 @@ export async function mockSupabase() {
     create function storage.foldername(text) returns text[] language sql immutable as $$ select string_to_array($1,'/') $$;
     grant usage on schema storage to authenticated; grant all on storage.objects to authenticated;`);
   const dir = new URL('./migrations/', import.meta.url);
-  for (const name of (await readdir(dir)).filter((n) => n.endsWith('.sql')).sort()) {
+  for (const name of (await readdir(dir)).filter((n) => n.endsWith('.sql') && !(until && n >= until)).sort()) {
     await db.exec((await readFile(new URL(name, dir), 'utf8')).replace('create extension if not exists pgcrypto;', ''));
   }
   await db.query('insert into auth.users(id) values ($1)', [owner]);
@@ -100,7 +101,10 @@ export async function mockSupabase() {
       const call = `public.${ident(path.slice(4))}(${keys.map((k, i) => `${ident(k)} => $${i + 1}`).join(',')})`;
       // Lista de textos é lista do Postgres (p_users); o resto vai como jsonb.
       const value = (x) => (Array.isArray(x) && x.length && x.every((v) => typeof v !== 'object') ? x : x !== null && typeof x === 'object' ? JSON.stringify(x) : x);
-      const rows = await sql(`select to_json(${call}) as r`, keys.map((k) => value(args[k])));
+      // Uma função que devolve tabela responde com a lista, como no PostgREST.
+      const [fn] = await sql('select proretset from pg_proc where pronamespace = $1::regnamespace and proname = $2', ['public', path.slice(4)]);
+      const query = fn?.proretset ? `select coalesce(json_agg(q), '[]') as r from ${call} q` : `select to_json(${call}) as r`;
+      const rows = await sql(query, keys.map((k) => value(args[k])));
       return reply(rows[0].r);
     }
     const table = `public.${ident(path)}`;
@@ -115,7 +119,10 @@ export async function mockSupabase() {
         return new Response(null, { status: 200, headers: { 'content-range': `0-0/${n}` } });
       }
       const rows = await sql(`select coalesce(json_agg(q), '[]') as r from (select ${columns(search.get('select'))} from ${table}${filter}${orderSql} ${range}) q`, params);
-      return reply(rows[0].r);
+      if (!prefer.includes('count=exact')) return reply(rows[0].r);
+      const again = [];
+      const [{ n }] = await sql(`select count(*)::int as n from ${table}${where(search, again)}`, again);
+      return Response.json(rows[0].r, { headers: { 'content-range': `0-0/${n}` } });
     }
     const returning = prefer.includes('return=representation') ? columns(search.get('select')) : null;
     // PostgREST 12.2 a 14.1: numa gravação que devolve linhas, o or= só enxerga as colunas do select.

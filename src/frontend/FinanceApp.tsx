@@ -10,6 +10,7 @@ import { Avatar, BackNavigation, Icon, MonthControl, PageHeading } from "./compo
 import { MobileNav, Sidebar } from "./components/Navigation";
 import { AssistantBubble } from "./components/AssistantBubble";
 import { PartError } from "./components/BankNumbers";
+import { linkTarget } from "../notices";
 import { ReviewCard } from "./components/ReviewCard";
 import { reviewWeek, weekLabel } from "./insights/week";
 import { todayInSaoPaulo } from "../date";
@@ -106,13 +107,16 @@ export default function FinanceApp({
   /** Invoices answered with "Já paguei" and not written yet: the screens show them as they will be. */
   const [answered, setAnswered] = useState<Answered>(() => new Map());
   const data = useMemo(() => withAnswered(panel, answered), [panel, answered]);
-  const [page, setPage] = useState<Page>(() => pageFromLink(window.location.href) ?? "home");
+  /** What the link that opened the app asks for beyond its screen (a notification's invoice or summaries). */
+  const [opened] = useState(() => linkTarget(window.location.href, data.cards));
+  const [page, setPage] = useState<Page>(() => (opened?.bill ? "bill" : pageFromLink(window.location.href) ?? "home"));
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
   const [activityMonth, setActivityMonth] = useState(data.month);
   const [commitmentView, setCommitmentView] = useState<CommitmentView>("fixed");
   /** Tab Orçamento e Análise opens on (the summary card goes straight to Análise). */
-  const [planningTab, setPlanningTab] = useState<"budget" | "analytics">("budget");
-  const trail = useRef<Page[]>([]);
+  const [planningTab, setPlanningTab] = useState<"budget" | "analytics">(opened?.summaries ? "analytics" : "budget");
+  // Back from an invoice opened by a link goes to Contas a pagar.
+  const trail = useRef<Page[]>(opened?.bill ? ["commitments"] : []);
   const [modal, setModal] = useState<EditModal>();
   const [notice, setNotice] = useState<Notice>();
   const [balanceVisible, setBalanceVisible] = useState(true);
@@ -178,15 +182,24 @@ export default function FinanceApp({
   // Goals are watched on every load, so a deposit made from any screen can cross its target.
   useEffect(() => { observeGoals(data.targets); }, [data.targets]);
 
+  /** Opens what a notification points to (`/?abrir=…`), tapped on the phone or in the list. */
+  function openLink(url: string) {
+    const target = pageFromLink(url);
+    if (!target) return;
+    const extra = linkTarget(url, data.cards);
+    if (extra?.bill) return openBill(extra.bill.cardId, extra.bill.month);
+    navigate(target);
+    if (extra?.summaries) setPlanningTab("analytics");
+  }
+
   // A tapped notification while the app is open: the service worker asks for the screen.
-  const navigateRef = useRef(navigate);
-  navigateRef.current = navigate;
+  const openLinkRef = useRef(openLink);
+  openLinkRef.current = openLink;
   useEffect(() => {
     const worker = navigator.serviceWorker;
     if (!worker) return;
     const onMessage = (event: MessageEvent) => {
-      const target = event.data?.type === "open" && typeof event.data.url === "string" ? pageFromLink(event.data.url) : undefined;
-      if (target) navigateRef.current(target);
+      if (event.data?.type === "open" && typeof event.data.url === "string") openLinkRef.current(event.data.url);
     };
     worker.addEventListener("message", onMessage);
     return () => worker.removeEventListener("message", onMessage);
@@ -247,7 +260,7 @@ export default function FinanceApp({
   }
 
   /** "Fatura do banco" of one card and invoice month, opened from Bancos, Contas a pagar or Início. */
-  const [billRef, setBillRef] = useState<{ cardId: string; month: string }>();
+  const [billRef, setBillRef] = useState<{ cardId: string; month: string } | undefined>(opened?.bill);
   function openBill(cardId: string, billMonth: string) {
     setBillRef({ cardId, month: billMonth });
     if (billMonth !== month) onMonth(billMonth);

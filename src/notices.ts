@@ -81,6 +81,8 @@ export interface NoticeItem {
   /** budget: spent and limit; 80 or 100. */
   limit?: number;
   level?: 80 | 100;
+  /** invoice_closing: which invoice, so the notice can open it. */
+  bill?: { cardId: string; month: string };
 }
 
 /** What the service worker shows. `url` opens the right screen (see FinanceApp). */
@@ -92,7 +94,33 @@ const money = (cents: number) => currency.format(cents / 100);
 const dayMonth = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
 const list = (items: string[]) => new Intl.ListFormat('pt-BR').format(items);
 
+// Whatever follows `abrir` is extra: an app that doesn't know it still opens the screen. The column
+// notices.url accepts only these forms (migration 20261230110000).
 const screenUrl = (page: string) => `/?abrir=${page}`;
+const invoiceUrl = ({ cardId, month }: { cardId: string; month: string }) => `${screenUrl('commitments')}&cartao=${cardId}&mes=${month}`;
+const summariesUrl = `${screenUrl('analytics')}&aba=resumos`;
+
+/**
+ * What a link asks for beyond its screen: one card's invoice, or the monthly summaries. A card that is
+ * gone (or a link from before these existed) gives nothing, so the screen itself opens.
+ */
+export function linkTarget(
+  href: string,
+  cards: { id: string; archived?: boolean }[],
+): { bill: { cardId: string; month: string }; summaries?: undefined } | { summaries: true; bill?: undefined } | undefined {
+  let params: URLSearchParams;
+  try {
+    params = new URL(href, 'https://app.invalid').searchParams;
+  } catch {
+    return undefined;
+  }
+  const page = params.get('abrir');
+  if (page === 'analytics' && params.get('aba') === 'resumos') return { summaries: true };
+  const cardId = params.get('cartao');
+  const month = params.get('mes') ?? '';
+  if (page !== 'commitments' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return undefined;
+  return cards.some((card) => card.id === cardId && !card.archived) ? { bill: { cardId: cardId!, month } } : undefined;
+}
 
 /** Bills (planned, not on a card) and recurring bills due tomorrow that were not recorded yet. */
 export function billsDueTomorrow(
@@ -130,7 +158,7 @@ export function invoicesClosing(
       if (closingDate !== target) continue;
       items.push({
         kind: 'invoice_closing', ref: `${card.id}:${target}`, label: card.name,
-        amount: Math.max(0, card.billBalance ?? 0), date: target,
+        amount: Math.max(0, card.billBalance ?? 0), date: target, bill: { cardId: card.id, month },
       });
       break;
     }
@@ -254,7 +282,8 @@ export function composeNotices(items: NoticeItem[]): Notice[] {
     const [first] = invoices;
     const amount = first.amount > 0 ? ` Até agora: ${money(first.amount)}.` : '';
     notices.push({
-      kind: 'invoice_closing', refs: invoices.map(({ ref }) => ref), tag: 'fatura-fechando', url: screenUrl('commitments'),
+      kind: 'invoice_closing', refs: invoices.map(({ ref }) => ref), tag: 'fatura-fechando',
+      url: invoices.length === 1 && first.bill ? invoiceUrl(first.bill) : screenUrl('commitments'),
       title: invoices.length === 1 ? 'Fatura fecha em 2 dias' : `${invoices.length} faturas fecham em 2 dias`,
       body: invoices.length === 1
         ? `A fatura do ${first.label} fecha em ${dayMonth(first.date!)}.${amount}`
@@ -307,7 +336,7 @@ export function composeNotices(items: NoticeItem[]): Notice[] {
   if (summaries.length) {
     const [latest] = summaries;
     notices.push({
-      kind: 'monthly_summary', refs: summaries.map(({ ref }) => ref), tag: 'resumo-mensal', url: screenUrl('home'),
+      kind: 'monthly_summary', refs: summaries.map(({ ref }) => ref), tag: 'resumo-mensal', url: summariesUrl,
       title: `Seu resumo de ${latest.label} chegou`,
       body: 'Veja entradas, saídas, o que mais cresceu e se a meta foi batida.',
     });
@@ -334,6 +363,54 @@ export function composeNotices(items: NoticeItem[]): Notice[] {
     notices.push({ kind: 'subscription', refs: subscriptions.map(({ ref }) => ref), tag: 'assinaturas', url: screenUrl('subscriptions'), title, body });
   }
   return notices;
+}
+
+/**
+ * The choices the list behind the bell goes by: the one place that decides what turning a notice off
+ * means. `devices` are the choices of each subscribed phone or browser, `last` the last one saved in the
+ * account. Off only stops the notice on that device, so the list keeps every kind and just the amount
+ * that makes an expense large follows the choices.
+ * If off should also take it out of the list, no migration is needed: return `saved` (a kind leaves when
+ * every device turned it off) or `[last ?? defaultPreferences]` (the last change counts for the account).
+ */
+export function listChoices(devices: PushPreferences[], last?: PushPreferences): PushPreferences[] {
+  const saved = devices.length ? devices : [last ?? defaultPreferences];
+  return [{
+    billDue: true,
+    invoiceClosing: true,
+    largeExpense: true,
+    largeExpenseMin: Math.min(...saved.map(({ largeExpenseMin }) => largeExpenseMin)),
+    budget: true,
+    monthlySummary: true,
+    subscriptions: true,
+    bankStopped: true,
+    investmentMaturity: true,
+  }];
+}
+
+/** A row of the list behind the bell. Without a title it is never shown: it only stops the notice from coming back. */
+export interface ListedNotice { kind: NoticeKind; ref: string; title: string | null; body: string | null; url: string | null }
+
+/** By code points (as the database counts), never cutting a character in half. */
+const clip = (text: string, max: number) => Array.from(text).slice(0, max).join('');
+
+/**
+ * One entry per item, so each is listed once whatever else arrives with it. Same texts as the push,
+ * except where "amanhã" or "em 2 dias" would be wrong when read days later.
+ */
+export function listedNotices(items: NoticeItem[]): ListedNotice[] {
+  return items.map((item) => {
+    const key = { kind: item.kind, ref: clip(item.ref, 200) };
+    // A category already at 100% doesn't also list its 80%.
+    if (item.level === 80 && items.some((other) => other.kind === item.kind && other.label === item.label && other.level === 100)) {
+      return { ...key, title: null, body: null, url: null };
+    }
+    let [{ title, body, url }] = composeNotices([item]);
+    if (item.kind === 'bill_due') [title, body] = ['Conta a vencer', `${item.label}: ${money(item.amount)}, vence em ${dayMonth(item.date!)}.`];
+    if (item.kind === 'invoice_closing') title = 'Fatura fechando';
+    if (item.kind === 'investment_maturity') body = `Vence em ${dayMonth(item.date!)}. ${body}`;
+    return { ...key, title: clip(title, 200), body: clip(body, 500), url };
+  });
 }
 
 /** New subscriptions not reviewed yet and price increases charged in the last 10 days. */

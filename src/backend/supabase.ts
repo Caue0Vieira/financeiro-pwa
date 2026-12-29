@@ -1,6 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { encodeAvatar } from "./avatar";
-import { syncBanks, type OnBankSync, type TrackedBankConnections } from "./bankSync";
+import { registerBank, syncBanks, type OnBankSync, type TrackedBankConnections } from "./bankSync";
 import { prepareReceipt } from "./receiptFile";
 import { filterText, normalizeTags, tagTotals } from "../search";
 import { addDays, currentMonth, shiftMonth, todayInSaoPaulo } from "../date";
@@ -161,6 +161,8 @@ export function createSupabaseService(
     if (!response.ok) throw new Error(result.error ?? "Não foi possível falar com o servidor.");
     return result as T;
   };
+  const syncConnection = (itemId: string) =>
+    api<{ inserted: number; warning?: string; partial?: boolean }>(`items/${encodeURIComponent(itemId)}/sync`);
   const bankConnections: TrackedBankConnections = {
     app: () => api("app", "GET"),
     saveApp: (clientId, clientSecret) => api<{ own: PluggyApp }>("app", "PUT", { clientId, clientSecret }).then((r) => r.own),
@@ -177,14 +179,18 @@ export function createSupabaseService(
         investments: x.investments_status ?? null,
       }));
     },
-    register: (itemId) => api<{ inserted: number; warning?: string }>("items", "POST", { itemId }),
+    register: (itemId) => registerBank(
+      () => api<{ inserted: number; warning?: string; partial?: boolean }>("items", "POST", { itemId }),
+      // Saved as Pluggy writes it, in lowercase; the pasted id may not be.
+      () => syncConnection(itemId.toLowerCase()),
+    ),
     /**
      * One request per connection (a single Worker invocation can't import several banks at once),
      * all of them side by side.
      */
     sync: async (onProgress?: OnBankSync) => syncBanks(
       await bankConnections.list(),
-      (itemId) => api<{ inserted: number; warning?: string }>(`items/${encodeURIComponent(itemId)}/sync`),
+      syncConnection,
       onProgress,
     ),
     remove: (itemId) => api<void>(`items/${encodeURIComponent(itemId)}`, "DELETE"),

@@ -1,6 +1,7 @@
 // "Dia de aporte": o aviso mensal no cron, sem nada para a pessoa cadastrar. Banco em memória com as migrations
 // reais (supabase/mockRest.mjs), serviço de push de mentira. Dados fictícios.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 import { mockSupabase, owner } from '../../supabase/mockRest.mjs';
@@ -179,4 +180,39 @@ test('sem aparelho o aviso só entra na lista do sininho', async (t) => {
   await env.run(at('2027-01-04', '11:00'));
   assert.equal(env.pushes.length, 0);
   assert.equal((await env.listed()).length, 1);
+});
+
+test('a migration tira só o "desligado" gravado do vencimento, pode rodar de novo e a conta passa a receber', async (t) => {
+  const env = await setup(t);
+  const migration = await readFile(new URL('../../supabase/migrations/20261230130000_investment_maturity_default.sql', import.meta.url), 'utf8');
+  await env.sql("insert into public.investments(user_id,name,value_cents,as_of,matures_on) values ($1,'CDB ficticio',100000,'2026-12-01','2027-01-18')", [owner]);
+  const choices = { billDue: false, largeExpenseMin: 12300, budget: false, contributionDay: false };
+  await env.device(owner, 'https://fcm.googleapis.com/fcm/send/desligado', { ...choices, investmentMaturity: false });
+  const stored = async () => Object.fromEntries((await env.sql('select endpoint, preferences from public.push_subscriptions'))
+    .map((row) => [row.endpoint.split('/').at(-1), row.preferences]));
+  const falses = async () => Number((await env.sql(
+    "select count(*) as n from public.push_subscriptions where preferences -> 'investmentMaturity' = 'false'::jsonb"))[0].n);
+
+  // Antes: gravado como desligado, não vai nada.
+  await env.run(at('2027-01-12', '09:00'));
+  assert.equal(env.pushes.length, 0);
+
+  await env.device(owner, 'https://web.push.apple.com/ligado', { investmentMaturity: true, billDue: true });
+  await env.device(owner, 'https://web.push.apple.com/sem-escolha', { budget: false });
+  assert.equal(await falses(), 1);
+  await env.supabase.db.exec(migration);
+  const after = await stored();
+  assert.deepEqual(after, {
+    desligado: choices,
+    ligado: { investmentMaturity: true, billDue: true },
+    'sem-escolha': { budget: false },
+  });
+  assert.equal(await falses(), 0);
+  await env.supabase.db.exec(migration);
+  assert.deepEqual(await stored(), after);
+
+  await env.sql("delete from public.push_subscriptions where endpoint like '%apple.com%'");
+  await env.run(at('2027-01-12', '11:00'));
+  assert.deepEqual(env.pushes, ['https://fcm.googleapis.com/fcm/send/desligado']);
+  assert.deepEqual(env.supabase.failures, []);
 });

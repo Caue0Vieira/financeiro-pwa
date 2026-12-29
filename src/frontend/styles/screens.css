@@ -457,8 +457,6 @@
   .app-shell { background: linear-gradient(var(--mobile-top), var(--mobile-surface) 230px); }
   /* The side padding belongs to each screen, so it slides edge to edge. */
   .main { padding: max(12px, env(safe-area-inset-top)) 0 0; }
-  /* The installed iPhone app draws under the clock (viewport-fit=cover): what scrolls up there goes behind this strip. */
-  .app-shell::after { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 30; background: var(--bg-raised, var(--bg)); pointer-events: none; }
   .main > :not(.screens) { margin-inline: 19px; }
   .screen { padding: 0 16px calc(80px + var(--nix-space) + max(14px, env(safe-area-inset-bottom))); color: var(--text); }
   .topbar { display: none; }

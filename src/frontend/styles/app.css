@@ -282,7 +282,8 @@
 .panel-head > .text-button { margin: -7px -7px -7px 0; }
 .panel-head > .button { margin-block: -7px; }
 .button.icon-only { width: 44px; flex: none; padding-inline: 0; }
-.button[aria-disabled="true"] { opacity: .7; }
+/* The bin is plainly red, also while blocked: the tap explains why. */
+.button.danger.icon-only { background: var(--trash-soft); color: var(--trash); }
 .glass-hero {
   isolation: isolate;
   position: relative;

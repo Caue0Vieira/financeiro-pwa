@@ -278,16 +278,24 @@ function chargeKind(charge: { type?: string; additionalInfo?: string | null }): 
 
 const daysAfter = (date: string, days: number) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
 
+/** A longer gap than this between two due dates means a bill is missing from the list. */
+const maxBillGapDays = 45;
+
 /**
- * The bank's bills as they are stored (cents). A bill's payment is usually listed on the next one,
- * so what was paid is every payment dated after the bill closed and up to the next closing.
+ * The bank's bills as they are stored (cents). Pluggy lists the payments that settle a bill on the
+ * next one (docs.pluggy.ai, Credit Card Bills), where payments made ahead of that next one also go,
+ * so they are told apart by date: what was paid towards a bill is what was paid after it closed and
+ * up to the next closing. A stored amount is never cleared, so it is only said when it can't be
+ * wrong: the total, when the payments cover it, or a part of it when nothing was paid ahead of the
+ * bill (its total might already be net of that). Otherwise null, the bank didn't say: never zero,
+ * never more than the total.
  */
 export function officialBills(bills: readonly PluggyBill[]) {
   const cents = (value: number | null | undefined) => (typeof value === "number" ? Math.round(value * 100) : null);
   const dated = bills.map((bill) => {
     const due = calendarDay(bill.dueDate);
     const closing = bill.billClosingDate ? calendarDay(bill.billClosingDate) : null;
-    return { bill, due, closing, from: closing ?? daysAfter(due, -10) };
+    return { bill, due, closing, from: closing ?? daysAfter(due, -10), total: cents(bill.totalAmount) };
   }).sort((a, b) => a.due.localeCompare(b.due));
   const payments = new Map<string, { date: string; cents: number }>();
   for (const { bill } of dated) {
@@ -297,15 +305,24 @@ export function officialBills(bills: readonly PluggyBill[]) {
       payments.set(payment.id ?? `${date}:${payment.amount}`, { date, cents: Math.abs(cents(payment.amount)!) });
     }
   }
-  return dated.map(({ bill, due, closing, from }, index) => {
+  const paidBetween = (after: string, until: string) => [...payments.values()]
+    .reduce((sum, payment) => (payment.date > after && payment.date <= until ? sum + payment.cents : sum), 0);
+  const follows = (earlier: { due: string }, later: { due: string }) => later.due <= daysAfter(earlier.due, maxBillGapDays);
+  // Paid before the bill closed and not taken by the ones before it.
+  let ahead = 0;
+  return dated.map(({ bill, due, closing, from, total }, index) => {
+    const previous = dated[index - 1];
     const next = dated[index + 1];
-    const until = next?.from ?? daysAfter(due, 25);
-    const paid = [...payments.values()].filter((payment) => payment.date > from && payment.date <= until);
+    ahead = previous && follows(previous, { due })
+      ? Math.max(0, ahead + paidBetween(previous.from, from) - (previous.total ?? 0))
+      // The first one, or the one after a gap: any payment before it closed may be for it.
+      : paidBetween(previous ? daysAfter(previous.due, 25) : "", from);
+    const since = paidBetween(from, next && follows({ due }, next) ? next.from : daysAfter(due, 25));
     return {
       id: bill.id,
       due,
       closing,
-      total: cents(bill.totalAmount),
+      total,
       minimum: cents(bill.minimumPaymentAmount),
       charges: Array.isArray(bill.financeCharges)
         ? bill.financeCharges.flatMap((charge) => {
@@ -314,8 +331,7 @@ export function officialBills(bills: readonly PluggyBill[]) {
           return kind && amount ? [{ kind, amount }] : [];
         })
         : null,
-      // A bank that never lists payments didn't say; neither did it about the newest bill without one.
-      paid: paid.length ? paid.reduce((sum, payment) => sum + payment.cents, 0) : next && payments.size ? 0 : null,
+      paid: total === null || total <= 0 || !since ? null : since >= total ? total : ahead ? null : since,
     };
   });
 }

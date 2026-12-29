@@ -278,12 +278,22 @@ export async function syncItem(
     fail(error);
     return new Map(((data ?? []) as CardDays[]).map((card) => [card.id, card]));
   });
-  // What each account or card already holds, read once: two Pluggy accounts can feed the same bank account.
+  // Two Pluggy accounts can feed the same bank account.
+  const feeding = (targetId: string) => accounts.filter((account) => (links.get(account.id)!.card_id ?? links.get(account.id)!.account_id) === targetId);
+  // What the bank sent in this run, per account: an account another one asked about first is not read twice.
+  const answered = new Map<string, { from: string; rows: PluggyTransaction[] }>();
+  const read = async (accountId: string, from: string) => {
+    const kept = answered.get(accountId);
+    if (kept && kept.from <= from) return kept.rows.filter((tx) => tx.date.slice(0, 10) >= from);
+    const rows = await pluggy.transactions(accountId, { dateFrom: from });
+    answered.set(accountId, { from, rows });
+    return rows;
+  };
+  // What each account or card already holds, read once.
   const holdings = new Map<string, Held[]>();
   const heldBy = async (target: Target) => {
     if (!holdings.has(target.id)) {
-      const since = accounts.filter((account) => (links.get(account.id)!.card_id ?? links.get(account.id)!.account_id) === target.id)
-        .map((account) => marginOf(dateFromOf(account))).sort()[0];
+      const since = feeding(target.id).map((account) => marginOf(dateFromOf(account))).sort()[0];
       holdings.set(target.id, await heldRows(db, userId, target, since));
     }
     return holdings.get(target.id)!;
@@ -349,7 +359,7 @@ export async function syncItem(
       const closingDay = card?.closing_day ?? null;
       const dueDay = card?.due_day ?? null;
       const widerFrom = billsFrom(bills, card, dateFrom);
-      const fetched = await pluggy.transactions(account.id, { dateFrom: widerFrom ?? dateFrom });
+      const fetched = await read(account.id, widerFrom ?? dateFrom);
       if (link.card_id && whole && fetched.length) {
         const sent = sentByCard.get(link.card_id) ?? new Set<string>();
         for (const tx of fetched) sent.add(tx.id);
@@ -437,9 +447,26 @@ export async function syncItem(
         ? await earlierOf(link.card_id, since)
         : [];
       fresh = arrivedInstallments(rows, fresh, there, arrived, older);
-      if (!readAt(account) && fresh.length) {
-        const own = new Set(rows.map((row) => row.external_id));
-        fresh = skipAlreadyThere(fresh, there.filter((row) => !row.external_id || !own.has(row.external_id)));
+      // A reconnected bank sends the same entries under new ids, on every read. What the bank brought
+      // before under an id it no longer sends counts as already there; typed and imported entries only
+      // on the first read of the account.
+      if (fresh.length) {
+        const first = !readAt(account);
+        const own = new Set(fetched.map((tx) => tx.id));
+        let before = there.filter((row) => (first || row.source === "pluggy") && !(row.external_id && own.has(row.external_id)));
+        // The other accounts that feed this one are asked only when something here looks like a new entry:
+        // it may be theirs, still being sent. It costs requests, also when they wait for the next run.
+        const looking = new Set(fresh.map(fingerprint));
+        const others = feeding(target.id).filter((other) => other.id !== account.id);
+        if (others.length && before.some((row) => row.external_id && looking.has(fingerprint(row)))) {
+          const sent = new Set<string>();
+          for (const other of others) {
+            // From the earlier of the two windows, so the read also serves that account's own turn.
+            for (const tx of await read(other.id, [dateFrom, dateFromOf(other)].sort()[0])) sent.add(tx.id);
+          }
+          before = before.filter((row) => !row.external_id || !sent.has(row.external_id));
+        }
+        fresh = skipAlreadyThere(fresh, before);
       }
       const toInsert = fresh
         .map((row) => ({
@@ -451,7 +478,7 @@ export async function syncItem(
       for (let i = 0; i < toInsert.length; i += 1000) {
         inserted += await insertNew(db, userId, target, toInsert.slice(i, i + 1000));
       }
-      // Another Pluggy account of the same bank account sees these as already there.
+      // Another Pluggy account of the same bank account knows these ids, and they count for its installments.
       held.push(...toInsert);
       done.add(account.id);
     } catch (failure) {
@@ -557,12 +584,12 @@ const fingerprint = (row: { occurred_on: string; amount_cents: number; descripti
   `${row.occurred_on}\u0000${row.amount_cents}\u0000${row.description.trim().replace(/\s+/g, " ").toLowerCase()}`;
 
 /**
- * First import of a connection that lands on an account or card that already has history (the
- * bank was connected before through another item, or its statement was imported): Pluggy gives the
- * new item new transaction ids, so the external id can't tell what is already there. Skips as many
- * rows per (date, amount, description) as the target already holds, so two identical purchases of
- * one day still come in twice when only one was there. `existing` must not include rows that came
- * from this very item (same external ids), or a half-finished earlier run would eat its own rows.
+ * A connection that lands on an account or card that already has history (the bank was connected
+ * before through another item, or its statement was imported): Pluggy gives the new item new
+ * transaction ids, so the external id can't tell what is already there. Skips as many rows per
+ * (date, amount, description) as the target already holds, so two identical purchases of one day
+ * still come in twice when only one was there. `existing` must not include rows whose external id
+ * the bank still sends, or an earlier run of the same item would eat its own rows.
  */
 type Fingerprinted = { occurred_on: string; amount_cents: number; description: string };
 export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: Fingerprinted[]) {

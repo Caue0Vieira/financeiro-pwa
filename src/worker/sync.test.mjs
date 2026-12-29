@@ -415,3 +415,203 @@ test('an update does not move a purchase whose month came from the invoice or fr
   await updateTransactions(db, pluggy({ 'pa-card': [{ id: 'p1', date: '2026-11-05', description: 'LOJA', amount: 30 }] }), user, { itemId: 'item-1', accountId: 'pa-card', transactionIds: ['p1'] });
   assert.deepEqual([db.tables().transactions[0].occurred_on, db.tables().transactions[0].invoice_month], ['2026-11-05', '2026-11-01']);
 });
+
+const daysBack = (days) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
+const on = (days, id, description, amount, extra = {}) => ({ id, date: daysBack(days), description, amount, ...extra });
+const rowsOf = (db) => db.tables().transactions.map((row) => `${row.occurred_on} ${row.description} ${row.amount_cents}`).sort();
+const read = (db, itemId, transactions) => syncItem(db, pluggyItem(itemId, transactions), user, itemId);
+/** A bank imported by one item, disconnected, and connected again as a new item. */
+async function reconnected(history) {
+  const db = memoryDb();
+  link(db, 'item-old');
+  await read(db, 'item-old', history);
+  disconnect(db, 'item-old');
+  link(db, 'item-new');
+  return db;
+}
+const oldHistory = () => ({ 'pa-bank': [on(2, 'o1', 'PADARIA', -12), on(1, 'o2', 'CAFE', -5)], 'pa-card': [on(2, 'o3', 'LOJA', 30)] });
+const newHistory = () => ({ 'pa-bank': [on(2, 'n1', 'Padaria', -12), on(1, 'n2', 'CAFE', -5)], 'pa-card': [on(2, 'n3', 'LOJA', 30)] });
+
+test('a reconnected bank does not bring the same entries again on any later read', async () => {
+  const db = await reconnected(oldHistory());
+  const before = rowsOf(db);
+  for (let reading = 1; reading <= 3; reading++) {
+    assert.equal((await read(db, 'item-new', newHistory())).inserted, 0, `read ${reading}`);
+    assert.deepEqual(rowsOf(db), before, `read ${reading}`);
+  }
+});
+
+test('a first read already made by the previous version is protected on the next one', async () => {
+  const db = await reconnected(oldHistory());
+  // What that version left: the item marked as read, the old rows only, nothing stored under the new ids.
+  Object.assign(db.tables().pluggy_items.find((row) => row.item_id === 'item-new'),
+    { last_synced_at: new Date().toISOString(), history_synced_at: new Date().toISOString() });
+  const before = rowsOf(db);
+  assert.equal((await read(db, 'item-new', newHistory())).inserted, 0);
+  assert.deepEqual(rowsOf(db), before);
+});
+
+test('after a reconnection, two real identical purchases of one day are still two', async () => {
+  const db = await reconnected({ 'pa-bank': [on(1, 'o1', 'CAFE', -5)] });
+  await read(db, 'item-new', { 'pa-bank': [on(1, 'n1', 'CAFE', -5)] });
+  const both = { 'pa-bank': [on(1, 'n1', 'CAFE', -5), on(1, 'n2', 'CAFE', -5)] };
+  assert.equal((await read(db, 'item-new', both)).inserted, 1, 'the second coffee arrives later');
+  assert.equal((await read(db, 'item-new', both)).inserted, 0);
+  assert.equal(db.tables().transactions.length, 2);
+
+  const pair = await reconnected({ 'pa-bank': [on(1, 'o1', 'CAFE', -5), on(1, 'o2', 'CAFE', -5)] });
+  for (let reading = 1; reading <= 3; reading++) assert.equal((await read(pair, 'item-new', both)).inserted, 0, `read ${reading}`);
+  assert.equal(pair.tables().transactions.length, 2);
+});
+
+test('a new purchase equal to an old one on another day comes in', async () => {
+  const db = await reconnected({ 'pa-bank': [on(3, 'o1', 'CAFE', -5)] });
+  await read(db, 'item-new', { 'pa-bank': [on(3, 'n1', 'CAFE', -5)] });
+  assert.equal((await read(db, 'item-new', { 'pa-bank': [on(3, 'n1', 'CAFE', -5), on(1, 'n2', 'CAFE', -5)] })).inserted, 1);
+  assert.equal(db.tables().transactions.length, 2);
+});
+
+test('a pending card purchase that is posted under another id stays one purchase', async () => {
+  const db = memoryDb();
+  link(db, 'item-1');
+  await read(db, 'item-1', { 'pa-card': [on(1, 'p1', 'LOJA', 30, { status: 'PENDING' })] });
+  const posted = { 'pa-card': [on(1, 'q1', 'LOJA', 30, { status: 'POSTED' })] };
+  assert.equal((await read(db, 'item-1', posted)).inserted, 0);
+  assert.equal((await read(db, 'item-1', posted)).inserted, 0);
+  assert.equal(db.tables().transactions.length, 1);
+});
+
+test('card installments are not brought again after a reconnection', async () => {
+  const parts = (prefix) => ({ 'pa-card': [1, 2, 3].map((n) => on(2, `${prefix}${n}`, 'TV', 100,
+    { creditCardMetadata: { installmentNumber: n, totalInstallments: 3 } })) });
+  const db = await reconnected(parts('o'));
+  const before = rowsOf(db);
+  assert.equal(new Set(db.tables().transactions.map((row) => row.occurred_on)).size, 3, 'one per month');
+  for (let reading = 1; reading <= 3; reading++) assert.equal((await read(db, 'item-new', parts('n'))).inserted, 0, `read ${reading}`);
+  assert.deepEqual(rowsOf(db), before);
+});
+
+test('two bank accounts of one connection feeding the same app account do not hide each other', async () => {
+  const db = memoryDb();
+  link(db, 'item-1');
+  const bank = (transactions) => ({ ...pluggyItem('item-1', transactions), accounts: async () => [
+    { id: 'pa-bank', type: 'BANK', name: 'Conta', balance: 100 },
+    { id: 'pa-savings', type: 'BANK', name: 'Poupança', balance: 100 },
+  ] });
+  await syncItem(db, bank({ 'pa-savings': [on(1, 's1', 'TARIFA', -5)] }), user, 'item-1');
+  const result = await syncItem(db, bank({ 'pa-bank': [on(1, 'c1', 'TARIFA', -5)], 'pa-savings': [on(1, 's1', 'TARIFA', -5)] }), user, 'item-1');
+  assert.equal(result.inserted, 1);
+  assert.equal(db.tables().transactions.length, 2);
+});
+
+test('a typed entry only holds back a bank entry on the first read', async () => {
+  const db = memoryDb({ accounts: [{ id: 'bank', user_id: user, name: 'Nubank', created_at: '0' }],
+    transactions: [{ id: 'typed', user_id: user, account_id: 'bank', source: 'manual', external_id: null, occurred_on: daysBack(1), description: 'CAFE', amount_cents: -500 }] });
+  link(db, 'item-1');
+  assert.equal((await read(db, 'item-1', { 'pa-bank': [] })).inserted, 0);
+  assert.equal((await read(db, 'item-1', { 'pa-bank': [on(1, 't1', 'CAFE', -5)] })).inserted, 1);
+});
+
+test('the protection costs no request: one read per account and no query beyond a read with nothing new', async () => {
+  const calls = async (history, next) => {
+    const db = await reconnected(history);
+    await read(db, 'item-new', history);
+    const count = { db: 0, pluggy: 0 };
+    const bank = pluggyItem('item-new', next);
+    const list = bank.transactions;
+    bank.transactions = (...args) => { count.pluggy++; return list(...args); };
+    const result = await syncItem({ ...db, from: (table) => { count.db++; return db.from(table); } }, bank, user, 'item-new');
+    assert.equal(result.inserted, 0);
+    return count;
+  };
+  const nothingNew = await calls(oldHistory(), oldHistory());
+  assert.equal(nothingNew.pluggy, 2);
+  assert.deepEqual(await calls(oldHistory(), newHistory()), nothingNew, 'entries held back under new ids');
+});
+
+// Uma execução do Worker tem um número limitado de chamadas: a conta que não cabe fica para a seguinte.
+/** Só as contas do banco, cada leitura gastando do orçamento; `asked` guarda quem foi pedido e desde quando. */
+function metered(itemId, transactions, left) {
+  const bank = pluggyItem(itemId, transactions);
+  const list = bank.transactions;
+  const budget = { left, refused: false, hold() {} };
+  const asked = [];
+  bank.accounts = async () => [
+    { id: 'pa-bank', type: 'BANK', name: 'Conta', balance: 100 },
+    { id: 'pa-savings', type: 'BANK', name: 'Poupança', balance: 100 },
+  ];
+  bank.transactions = async (accountId, options) => {
+    if (budget.left < 1) { budget.refused = true; throw new Error('sem chamadas'); }
+    budget.left--;
+    asked.push({ accountId, from: options?.dateFrom });
+    return list(accountId, options);
+  };
+  return { bank, budget, asked };
+}
+/** Uma execução em que só a primeira conta é lida: depois dela não sobra o bastante para a segunda. */
+async function partialRead(db, itemId, transactions, left = 3) {
+  const { bank, budget, asked } = metered(itemId, transactions, left);
+  return { ...await syncItem(db, bank, user, itemId, { budget }), asked };
+}
+const twoAccounts = (prefix) => ({ 'pa-bank': [on(2, `${prefix}1`, 'PADARIA', -12)], 'pa-savings': [on(1, `${prefix}2`, 'TARIFA', -5)] });
+async function reconnectedTwoAccounts() {
+  const db = memoryDb();
+  link(db, 'item-old');
+  await syncItem(db, metered('item-old', twoAccounts('o'), 99).bank, user, 'item-old');
+  disconnect(db, 'item-old');
+  link(db, 'item-new');
+  return db;
+}
+
+test('a run that reads only one of two sibling accounts still brings nothing twice after a reconnection', async () => {
+  const db = await reconnectedTwoAccounts();
+  const before = rowsOf(db);
+  const first = await partialRead(db, 'item-new', twoAccounts('n'));
+  assert.equal(first.partial, true);
+  assert.equal(first.inserted, 0);
+  assert.deepEqual(rowsOf(db), before);
+  const second = await partialRead(db, 'item-new', twoAccounts('n'), 99);
+  assert.equal(second.partial, undefined);
+  assert.equal(second.inserted, 0);
+  assert.deepEqual(rowsOf(db), before);
+});
+
+test('when the sibling does not fit in the run, the account waits instead of guessing', async () => {
+  const db = await reconnectedTwoAccounts();
+  const before = rowsOf(db);
+  const { bank, budget } = metered('item-new', twoAccounts('n'), 3);
+  const list = bank.transactions;
+  // A primeira leitura gasta o que havia: a da conta irmã é recusada.
+  bank.transactions = async (accountId, options) => {
+    const rows = await list(accountId, options);
+    budget.left = 0;
+    return rows;
+  };
+  const result = await syncItem(db, bank, user, 'item-new', { budget });
+  assert.deepEqual([result.partial, result.inserted], [true, 0]);
+  assert.deepEqual(rowsOf(db), before);
+  assert.equal(db.tables().pluggy_accounts.filter((row) => row.item_id === 'item-new' && row.synced_at).length, 0, 'none counts as read');
+});
+
+test('an entry equal to one of the sibling account, read in an earlier run, is still a second entry', async () => {
+  const db = memoryDb();
+  link(db, 'item-1');
+  const coffee = (id) => [on(1, id, 'CAFE', -5)];
+  const first = await partialRead(db, 'item-1', { 'pa-bank': coffee('c1'), 'pa-savings': coffee('s1') });
+  assert.deepEqual([first.inserted, first.partial], [1, true]);
+  const second = await partialRead(db, 'item-1', { 'pa-bank': coffee('c1'), 'pa-savings': coffee('s1') }, 99);
+  assert.equal(second.inserted, 1);
+  assert.equal(db.tables().transactions.length, 2);
+});
+
+test('the sibling account is only asked first when a new entry looks like one already there', async () => {
+  const db = memoryDb();
+  link(db, 'item-1');
+  const history = twoAccounts('a');
+  await syncItem(db, metered('item-1', history, 99).bank, user, 'item-1');
+  // Só a conta corrente tem novidade, e nada parecido com o que já está: a poupança é lida uma vez, na vez dela.
+  const news = { ...history, 'pa-bank': [...history['pa-bank'], on(0, 'a3', 'LIVRARIA', -40)] };
+  const calm = await partialRead(db, 'item-1', news, 99);
+  assert.equal(calm.inserted, 1);
+  assert.deepEqual(calm.asked.map((call) => call.accountId).sort(), ['pa-bank', 'pa-savings']);
+});

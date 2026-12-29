@@ -57,7 +57,7 @@ function CategoryLimits({ data, openEditor }: { data: Dashboard; openEditor: Ope
           <h2 id="category-limits-title">Limites por categoria</h2>
           <p>Valem para todos os meses. Você recebe um aviso aos 80% e aos 100%.</p>
         </div>
-        <button className="text-button" onClick={() => openEditor({ type: "category-budget" })}>
+        <button className="button secondary" onClick={() => openEditor({ type: "category-budget" })}>
           <Icon name="plus" size={15} /> Adicionar
         </button>
       </header>

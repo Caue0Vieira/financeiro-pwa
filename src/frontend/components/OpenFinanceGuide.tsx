@@ -33,9 +33,9 @@ export function OpenFinanceGuide({ onOpenConnections }: { onOpenConnections: () 
           cada banco.
         </li>
         <li>
-          Opcional, para as compras chegarem na hora: em <strong>Open Finance → Configuração</strong>, toque em{" "}
-          <strong>Gerar URL do webhook</strong>. No Passport, abra <strong>Webhooks</strong> → <strong>Adicionar webhook</strong>{" "}
-          e cole a URL.
+          Opcional, para as compras chegarem na hora: em <strong>Open Finance → Configuração</strong>, copie a URL do
+          webhook (se o campo estiver vazio, toque em <strong>Gerar</strong>). No Passport, abra <strong>Webhooks</strong> →{" "}
+          <strong>Adicionar webhook</strong> e cole a URL.
         </li>
       </ol>
       <p className="subtle">
@@ -62,7 +62,7 @@ export function OpenFinanceGuide({ onOpenConnections }: { onOpenConnections: () 
           </li>
         </ul>
       </details>
-      <button type="button" className="text-button" onClick={onOpenConnections}>
+      <button type="button" className="button secondary" onClick={onOpenConnections}>
         <Icon name="bank" size={15} /> Abrir Open Finance
       </button>
     </div>

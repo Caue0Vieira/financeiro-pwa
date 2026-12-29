@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { investmentFromRow, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from './investmentData.ts';
+import { investmentFromRow, loadHistory, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from './investmentData.ts';
 import { demoPortfolio } from './demoInvestments.ts';
 import { createDemoService } from './demo.ts';
 import { signedPercent, termsLabel } from '../investments/labels.ts';
 import { assistantFacts } from '../frontend/assistantContext.ts';
 import { periodGain } from '../investments/analysis.ts';
+import { ratesFromRows } from '../investments/rates.ts';
 import { todayInSaoPaulo } from '../date.ts';
 
 test('terms are written in words', () => {
@@ -31,13 +32,24 @@ test('a row of the investments table becomes an investment, hand-typed or import
   assert.equal(investmentFromRow({ id: 'b', contributed_cents: 1, value_cents: 1045033, gross_cents: '1050010' }).grossValue, 1050010);
 });
 
-test('without market data nothing is invented: the reported balance and the result over what was applied stay', () => {
-  const imported = investmentFromRow({ id: 'b', name: 'CDB', contributed_cents: 1000000, value_cents: 1045033, as_of: '2026-12-18', asset_class: 'fixed_income',
+test('without market data nothing is invented: the reported balance and the result over what the bank says was applied stay', () => {
+  const imported = investmentFromRow({ id: 'b', name: 'CDB', contributed_cents: 1000000, bank_cost_cents: 1000000, value_cents: 1045033, as_of: '2026-12-18', asset_class: 'fixed_income',
     source: 'pluggy', indexer: 'cdi', rate_pct: 110, issued_on: '2026-06-01' });
   const result = withAnalysis(imported, noMarketData(), '2026-12-21');
   assert.equal(result.value, 1045033);
   assert.equal(result.analysis.basis, 'reported');
   assert.equal(result.analysis.profit, 45033);
+});
+
+test('an imported asset with no cost from the bank and no history to prove it shows no result', () => {
+  const imported = investmentFromRow({ id: 'b', name: 'CDB', contributed_cents: 1000000, value_cents: 1045033, as_of: '2026-12-18', asset_class: 'fixed_income',
+    source: 'pluggy', issued_on: '2025-01-10' });
+  const result = withAnalysis(imported, noMarketData(), '2026-12-21');
+  assert.equal(result.value, 1045033);
+  assert.equal(result.position.basis, 'incomplete');
+  assert.equal(result.position.cost, undefined);
+  assert.equal(result.position.gain, undefined);
+  assert.equal(result.analysis.profit, undefined);
 });
 
 test('rates are needed from the first application of what was imported', () => {
@@ -90,4 +102,51 @@ test('before the migration the performance tab gets an empty answer instead of a
   assert.deepEqual(await loadPerformance(missingColumn), []);
   const offline = { from: () => { throw new Error('rede'); } };
   assert.deepEqual(await loadPerformance(offline), []);
+});
+
+test('a held position reaches the screen with no result and no yield, only what the bank said was applied', () => {
+  const row = { id: 'h', name: 'CDB', contributed_cents: 1000000, value_cents: 1045033, as_of: '2026-12-18', asset_class: 'fixed_income',
+    source: 'pluggy', indexer: 'cdi', rate_pct: 110, issued_on: '2026-06-01', quantity: 1000, bank_silent_since: '2026-12-29' };
+  for (const bank of [1000000, null]) {
+    const result = withAnalysis(investmentFromRow({ ...row, bank_cost_cents: bank }), noMarketData(), '2026-12-29');
+    assert.equal(result.bankSilentSince, '2026-12-29');
+    assert.equal(result.position.basis, bank ? 'bank' : 'incomplete');
+    assert.equal(result.position.gain, undefined);
+    assert.equal(result.position.average, undefined);
+    assert.equal(result.analysis.profit, undefined);
+    assert.equal(result.analysis.cdiShare, undefined);
+  }
+});
+
+test('8: fixed income the bank stopped informing stays at the last value; a matured one stops at maturity', () => {
+  const market = { rates: ratesFromRows(['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-28'].map((ref_date) => ({ series: 'cdi', ref_date, value: 0.05 }))), treasury: [] };
+  const row = { id: 'c', name: 'CDB', contributed_cents: 1000000, bank_cost_cents: 1000000, value_cents: 1045033, as_of: '2026-12-18', asset_class: 'fixed_income',
+    source: 'pluggy', indexer: 'cdi', rate_pct: 110, issued_on: '2026-06-01', matures_on: '2028-06-01' };
+  const shown = (change) => withAnalysis(investmentFromRow({ ...row, ...change }), market, '2026-12-29');
+  assert.ok(shown({}).value > 1045033, 'informed and running: the curve still moves it');
+  const held = shown({ bank_silent_since: '2026-12-22' });
+  assert.deepEqual([held.value, held.analysis.basis, held.analysis.estimated, held.analysis.curve], [1045033, 'reported', false, undefined]);
+  const matured = { matures_on: '2026-12-22' };
+  assert.equal(shown(matured).value, withAnalysis(investmentFromRow({ ...row, ...matured }), market, '2026-12-22').value);
+  assert.ok(shown(matured).value < shown({}).value);
+  assert.equal(shown({ ...matured, bank_silent_since: '2026-12-22' }).value, 1045033);
+  const facts = assistantFacts({ month: '2026-12', invested: 1045033, investments: [shown({ bank_silent_since: '2026-12-22' })], accounts: [], recent: [] }, ['portfolio']);
+  assert.match(facts, /sem atualização desde 2026-12-18/);
+  assert.match(facts, /não calcular ganho/);
+  assert.doesNotMatch(facts, /aplicado R\$/);
+});
+
+test('the history says which valuations are of fixed income, so a jump in them is not read as yield', async () => {
+  const rows = {
+    investments: [{ id: 'cdb', asset_class: 'fixed_income' }, { id: 'petr4', asset_class: 'stock' }],
+    investment_valuations: ['cdb', 'petr4'].flatMap((investment_id) => [['2026-12-01', 100000], ['2026-12-02', 60000]]
+      .map(([snapshot_on, value_cents]) => ({ investment_id, snapshot_on, value_cents }))),
+    investment_movements: [],
+  };
+  const db = { from: (table) => {
+    const query = { select: () => query, order: () => query, range: async () => ({ data: rows[table], error: null }) };
+    return query;
+  } };
+  const history = await loadHistory(db);
+  assert.equal(periodGain(history.valuations, history.flows, '').gain, -40000);
 });

@@ -6,6 +6,7 @@ import { monthlyReturns, type Flow, type Valuation } from "../investments/analys
 import { emptyRates, type Rates } from "../investments/rates.ts";
 import type { TreasuryPrice } from "../investments/treasury.ts";
 import { withAnalysis, type MarketData } from "./investmentData.ts";
+import type { PositionMovement } from "../investments/position.ts";
 
 /**
  * Fictional investments as if Open Finance had brought them (nothing typed): positions, their
@@ -17,6 +18,8 @@ type Seed = {
   indexer?: Indexer; ratePct?: number; quantity?: number; maturesOn?: string; contributions: [daysAgo: number, cents: number][];
   /** Variable income: average daily drift and swing; fixed income follows its curve. */
   drift?: number; swing?: number; subtype?: string;
+  /** Pluggy's type, and the units of each application (with them there is a price per unit). */
+  pluggyType?: string; units?: number[];
 };
 
 const seeds: Seed[] = [
@@ -27,9 +30,9 @@ const seeds: Seed[] = [
   { id: "tesouro-ipca", name: "Tesouro IPCA+ 2035", institution: "Banco Inter", assetClass: "fixed_income", indexer: "ipca", ratePct: 7.1,
     quantity: 1.8, maturesOn: "2035-05-15", subtype: "TREASURY", contributions: [[200, 500_000]] },
   { id: "petr4", name: "Petrobras PN", institution: "Corretora Pontal", assetClass: "stock", assetCode: "PETR4", quantity: 120,
-    contributions: [[210, 900_000], [60, 600_000]], drift: 0.0011, swing: 0.007 },
+    contributions: [[210, 900_000], [60, 600_000]], drift: 0.0011, swing: 0.007, pluggyType: "EQUITY", units: [70, 50] },
   { id: "xplg11", name: "XP Log FII", institution: "Corretora Pontal", assetClass: "fund", assetCode: "XPLG11", quantity: 40,
-    contributions: [[150, 400_000]], drift: 0.0006, swing: 0.004 },
+    contributions: [[150, 400_000]], drift: 0.0006, swing: 0.004, pluggyType: "EQUITY", units: [40] },
   { id: "fundo-multi", name: "Fundo Multimercado Alfa", institution: "Banco Inter", assetClass: "fund",
     contributions: [[120, 300_000]], drift: 0.0005, swing: 0.003 },
 ];
@@ -52,6 +55,7 @@ export function demoPortfolio(today: string) {
   const series: Valuation[] = [];
   const flows: Flow[] = [];
   const movements: InvestmentMovement[] = [];
+  const operations = new Map<string, PositionMovement[]>();
   const reported: Investment[] = seeds.map((seed) => {
     const contributions = seed.contributions.map(([ago, cents]) => ({ date: addDays(today, -ago), cents })).sort((a, b) => a.date.localeCompare(b.date));
     const updatedOn = addDays(today, -4);
@@ -76,12 +80,17 @@ export function demoPortfolio(today: string) {
     for (const [index, contribution] of contributions.entries()) {
       flows.push({ investmentId: seed.id, date: contribution.date, kind: "contribution", amount: contribution.cents });
       movements.push({ id: `${seed.id}-${index}`, investmentId: seed.id, date: contribution.date, kind: "contribution", amount: contribution.cents, source: "pluggy" });
+      const units = seed.units?.[index];
+      operations.set(seed.id, [...(operations.get(seed.id) ?? []), {
+        date: contribution.date, kind: "contribution", type: "BUY", amount: contribution.cents, gross: contribution.cents,
+        ...(units && { quantity: units, unitPrice: contribution.cents / units / 100 }),
+      }]);
     }
     return {
       id: seed.id, name: seed.name, institution: seed.institution, assetClass: seed.assetClass, assetCode: seed.assetCode,
       contributed: contributions.reduce((sum, { cents }) => sum + cents, 0), value: points.at(-1)!.value, updatedOn,
       maturesOn: seed.maturesOn, source: "pluggy" as const, indexer: seed.indexer ?? null, ratePct: seed.ratePct ?? null,
-      issuedOn, quantity: seed.quantity ?? null,
+      issuedOn, quantity: seed.quantity ?? null, pluggyType: seed.pluggyType ?? null,
     };
   });
   // The Treasury's price of the day, a little above the last balance reported.
@@ -92,8 +101,7 @@ export function demoPortfolio(today: string) {
   }];
   const full: MarketData = { ...market, treasury };
   return {
-    investments: reported.map((item) => withAnalysis(item, full, today,
-      flows.filter((flow) => flow.investmentId === item.id).map(({ date, amount }) => ({ date, amount })))),
+    investments: reported.map((item) => withAnalysis(item, full, today, operations.get(item.id))),
     valuations,
     movements,
     performance: () => monthlyReturns(series, flows, full.rates),

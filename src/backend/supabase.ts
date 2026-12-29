@@ -8,7 +8,7 @@ import { autoRecordDate, chargeDate, chargeInvoiceMonth } from "../recurring";
 import { normalizePreferences } from "../notices";
 import { summaryFrom } from "../summary";
 import { buildInvoices, cardDaysOf, loadInvoices, pendingCardCharges, type DateOverride } from "./invoices";
-import { investmentFromRow, loadHistory, loadLots, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, withAnalysis } from "./investmentData";
+import { investmentFromRow, loadHistory, loadMovements, loadMarketData, loadPerformance, noMarketData, ratesNeededSince, redeemedRecently, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { endSession } from "../frontend/signOut";
 import type {
@@ -166,6 +166,7 @@ export function createSupabaseService(
     saveApp: (clientId, clientSecret) => api<{ own: PluggyApp }>("app", "PUT", { clientId, clientSecret }).then((r) => r.own),
     removeApp: () => api<void>("app", "DELETE"),
     webhookUrl: () => api<{ url: string }>("app/webhook-token", "POST").then((r) => r.url),
+    storedWebhookUrl: () => api<{ url: string }>("app/webhook-url", "GET").then((r) => r.url),
     async list() {
       const columns = "item_id, connector_name, status, last_synced_at, own_app";
       let { data, error }: { data: any[] | null; error: any } = await db.from("pluggy_items").select(`${columns}, investments_status`).order("created_at");
@@ -674,9 +675,14 @@ export function createSupabaseService(
         case "confirmInvestmentRedeemed":
           fail((await db.rpc("confirm_investment_redeemed", { p_id: action.id })).error);
           break;
-        case "undoInvestmentRedeemed":
-          fail((await db.rpc("undo_investment_redeemed", { p_id: action.id })).error);
+        case "undoInvestmentRedeemed": {
+          const { error } = await db.rpc("undo_investment_redeemed", { p_id: action.id });
+          // CT001: the database refuses with the reason (another position took its place). Thrown as
+          // an Error so that the screen shows it.
+          if (error?.code === "CT001") throw Object.assign(new Error(error.message), { code: error.code });
+          fail(error);
           break;
+        }
         case "saveInvestmentMovement": {
           const movement = action.movement;
           const { error } = await db.from("investment_movements").upsert({
@@ -1035,8 +1041,8 @@ export function createSupabaseService(
       // Imported investments move to today along the curve or to the Treasury's price (no typing).
       const held = investments.filter((x) => !x.closed).map(investmentFromRow);
       const market = held.some((x) => x.source === "pluggy") ? await loadMarketData(db, ratesNeededSince(held, today)) : noMarketData();
-      const lots = held.some((x) => x.source === "pluggy") ? await loadLots(db) : new Map();
-      const portfolio = held.map((x) => withAnalysis(x, market, today, lots.get(x.id)));
+      const movements = held.some((x) => x.source === "pluggy") ? await loadMovements(db) : new Map();
+      const portfolio = held.map((x) => withAnalysis(x, market, today, movements.get(x.id)));
       return {
         month,
         profile: { name: profile[0]?.name ?? "", avatarUrl },
@@ -1090,6 +1096,7 @@ export function createSupabaseService(
           ...(x.limits_synced_at && { limitsUpdatedAt: x.limits_synced_at }),
         })),
         investments: portfolio,
+        redeemedInvestments: redeemedRecently(investments, today),
         recurrences: rules.map(recurrence),
         invoices: invoiceList,
         // Until the push_notifications migration is applied there are no category limits.

@@ -49,7 +49,7 @@ export default function CardPicker({
         <button type="button" className="button secondary" disabled={busy} onClick={() => openEditor({ type: "card", standalone: true })}>
           Cartão avulso
         </button>
-        <button type="button" className="text-button" disabled={busy} onClick={() => openEditor({ type: "card" })}>
+        <button type="button" className="button secondary" disabled={busy} onClick={() => openEditor({ type: "card" })}>
           Outro banco
         </button>
       </div>

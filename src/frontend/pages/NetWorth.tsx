@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Dashboard, NetWorthPoint } from "../../contracts";
 import { shiftMonth, todayInSaoPaulo } from "../../date";
 import { netWorth, netWorthSeries, pointTotal } from "../../netWorth";
+import { staleLabel } from "../../investments/totals";
 import { HistoryChart } from "../components/HistoryChart";
 import { Icon, PageHeading, type IconName } from "../components/common";
 import { dateLabel, money } from "../format";
@@ -33,7 +34,7 @@ export default function NetWorth({ data, navigate }: { data: Dashboard; navigate
   const change = now.total - pointTotal(first);
   const parts: { icon: IconName; label: string; detail: string; value: number; before: number; page: Page }[] = [
     { icon: "bank", label: "Contas", detail: "Saldo informado pelos bancos", value: now.accounts, before: first.accounts, page: "cards" },
-    { icon: "chart", label: "Investimentos", detail: "Valor atual da carteira", value: now.investments, before: first.investments, page: "investments" },
+    { icon: "chart", label: "Investimentos", detail: staleLabel(data.investments, money, dateLabel) || "Valor atual da carteira", value: now.investments, before: first.investments, page: "investments" },
     { icon: "card", label: "Cartões", detail: "Já gasto e ainda não pago, com parcelas futuras", value: -now.cards, before: -first.cards, page: "cards" },
   ];
   const values = series.map((point: NetWorthPoint) => ({ date: point.date, value: pointTotal(point) }));

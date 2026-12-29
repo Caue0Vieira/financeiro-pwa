@@ -1,7 +1,7 @@
-import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LazyMotion, MotionConfig } from "motion/react";
 import type { Action, Invoice } from "../contracts";
-import { spareLinks } from "./invoiceAmounts";
+import { paidQueue, withAnswered, type Answered } from "./paidConfirm";
 import type { PanelDashboard as DashboardData } from "../backend/panel";
 import { useMatchActions, undoMs } from "./useMatchActions";
 import InvoiceAlerts, { useInvoiceAlerts } from "./components/InvoiceAlerts";
@@ -95,7 +95,7 @@ export function pageFromLink(href: string): Page | undefined {
 }
 
 export default function FinanceApp({
-  data,
+  data: panel,
   selectedMonth,
   onMonth,
   commands,
@@ -107,6 +107,9 @@ export default function FinanceApp({
   updating,
   monthProblem,
 }: Props) {
+  /** Invoices answered with "Já paguei" and not written yet: the screens show them as they will be. */
+  const [answered, setAnswered] = useState<Answered>(() => new Map());
+  const data = useMemo(() => withAnswered(panel, answered), [panel, answered]);
   const [page, setPage] = useState<Page>(() => pageFromLink(window.location.href) ?? "home");
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
   const [activityMonth, setActivityMonth] = useState(data.month);
@@ -123,7 +126,7 @@ export default function FinanceApp({
   const shell = useRef<HTMLDivElement>(null);
   const moveFocus = useRef(false);
   const month = data.month;
-  const invoiceAlerts = useInvoiceAlerts(data, commands.invoices);
+  const invoiceAlerts = useInvoiceAlerts(panel, commands.invoices);
   usePreloadScreens();
   useSpotlight(shell);
   useEntrance(shell);
@@ -322,24 +325,18 @@ export default function FinanceApp({
     }
   }
 
-  /** "Já paguei": the difference the bank charged comes out of what the linked payment has free. */
-  async function confirmPaid(invoice: Invoice) {
-    if (busy) return;
-    setBusy(true);
-    try {
-      for (const link of spareLinks(invoice)) await commands.mutate(link);
-      showNotice("Pagamento anotado.");
-    } catch {
-      showNotice("Não foi possível anotar o pagamento. Tente de novo.", "error");
-    }
-    try {
-      await commands.refresh();
-    } catch {
-      // The app shell exposes the refresh failure and retry.
-    } finally {
-      setBusy(false);
-    }
-  }
+  // "Já paguei": the difference the bank charged comes out of what the linked payment has free.
+  const paidDeps = useRef({ write: commands.mutate, refresh: commands.refresh, notify: showNotice, changed: setAnswered });
+  paidDeps.current = { write: commands.mutate, refresh: commands.refresh, notify: showNotice, changed: setAnswered };
+  const [paid] = useState(() => paidQueue(() => paidDeps.current, undoMs));
+  // Leaving (closing the app or signing out) sends what was still waiting for "Desfazer".
+  useEffect(() => {
+    window.addEventListener("pagehide", paid.flush);
+    return () => {
+      window.removeEventListener("pagehide", paid.flush);
+      paid.flush();
+    };
+  }, [paid]);
 
   const add = () => openEditor({ type: "entry" });
   const activeCards = data.cards.filter((card) => !card.archived);
@@ -482,7 +479,7 @@ export default function FinanceApp({
         month={billRef.month}
         commands={commands}
         openEditor={openEditor}
-        confirmPaid={(invoice) => void confirmPaid(invoice)}
+        confirmPaid={paid.confirm}
         matchActions={matchActions}
         unavailable={monthProblem && selectedMonth === billRef.month ? (
           <MonthPending
@@ -512,7 +509,7 @@ export default function FinanceApp({
         matchActions={matchActions}
         refresh={commands.refresh}
         openBill={openBill}
-        confirmPaid={(invoice) => void confirmPaid(invoice)}
+        confirmPaid={paid.confirm}
         openView={(view) => {
           setCommitmentView(view);
           navigate("commitment-detail");
@@ -520,7 +517,7 @@ export default function FinanceApp({
       />
     ),
     "commitment-detail": (
-      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} refresh={commands.refresh} confirmPaid={(invoice) => void confirmPaid(invoice)} />
+      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} refresh={commands.refresh} confirmPaid={paid.confirm} />
     ),
     investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} />,
     networth: <NetWorth data={data} navigate={navigate} />,

@@ -190,12 +190,15 @@ export default function Editor({
   const [closingDate, setClosingDate] = useState(type === "invoice-dates" ? (item.closingDate ?? "") : "");
   const [dueDate, setDueDate] = useState(type === "invoice-dates" ? (item.dueDate ?? "") : "");
   const datesCrossed = type === "invoice-dates" && datesCross(closingDate, dueDate, bankDue);
+  // Dates that already came crossed (the bank due before the card's closing day) only warn: saving
+  // them untouched stores nothing new.
+  const datesBlocked = datesCrossed && (closingDate !== (item.closingDate ?? "") || dueDate !== (item.dueDate ?? ""));
   const amount = (n: number | undefined) => (n == null ? undefined : Math.abs(n));
   const read = (f: FormData, k: string) => String(f.get(k) || "").trim();
   const cents = (f: FormData, k: string) => parseBrazilianAmount(read(f, k));
   const submit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (datesCrossed) return;
+    if (datesBlocked) return;
     const f = new FormData(e.currentTarget);
     if (type === "entry") {
       const raw = cents(f, "amount");
@@ -963,7 +966,7 @@ export default function Editor({
           </p>
         )}
         <div className="form-actions">
-          <button className="button" disabled={busy || datesCrossed}>
+          <button className="button" disabled={busy || datesBlocked}>
             {busy ? "Salvando…" : "Salvar"}
           </button>
           <button type="button" className="button secondary" onClick={close}>

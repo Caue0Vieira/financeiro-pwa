@@ -27,14 +27,19 @@ const needsAttention = (status: string | null) =>
 type Outcome = { message: string; kind: "success" | "warning" };
 const outcome = (message: string, warning?: string): Outcome =>
   warning ? { message: `${message} ${warning}`.trim(), kind: "warning" } : { message, kind: "success" };
-function progressLabel({ status, inserted = 0 }: BankSyncStep) {
+function progressLabel({ status, inserted = 0, partial }: BankSyncStep) {
   if (status === "waiting") return "Na fila";
   if (status === "syncing") return "Sincronizando…";
   if (status === "failed") return "Não sincronizou desta vez";
+  if (partial) return "Parte importada, o resto entra depois";
   return inserted === 0 ? "Pronto, nada novo" : inserted === 1 ? "Pronto, 1 novo" : `Pronto, ${inserted} novos`;
 }
 const imported = (count: number) =>
   count === 0 ? "Nenhuma compra nova." : count === 1 ? "1 lançamento importado." : `${count} lançamentos importados.`;
+const restLater = "O resto entra sozinho nas próximas horas.";
+/** The count of a finished run; with history still to come, it says so instead of "nothing new". */
+const summary = (count: number, partial?: boolean) =>
+  !partial ? imported(count) : count ? `${imported(count)} ${restLater}` : restLater;
 
 /**
  * Open Finance (Pluggy): connect banks, sync and disconnect. New purchases also arrive on their
@@ -117,10 +122,11 @@ export function BankConnectionsPanel({
             event.preventDefault();
             const id = itemId.trim();
             void run("link", async () => {
-              const { inserted, warning } = await connections.register(id);
+              const { inserted, warning, partial } = await (connections as TrackedBankConnections).register(id);
               setItemId("");
               // The warning already says that the transactions came in, so the count is not repeated next to it.
-              return outcome(warning ? "Conexão vinculada." : `Conexão vinculada. ${imported(inserted)}`, warning);
+              const said = warning ? (partial ? restLater : "") : summary(inserted, partial);
+              return outcome(`Conexão vinculada. ${said}`.trim(), warning);
             });
           }}
         >
@@ -156,8 +162,8 @@ export function BankConnectionsPanel({
             onClick={() => void run("sync", async () => {
               setProgress([]);
               try {
-                const { inserted, warning } = await (connections as TrackedBankConnections).sync(setProgress);
-                return outcome(warning ? "" : imported(inserted), warning);
+                const { inserted, warning, partial } = await (connections as TrackedBankConnections).sync(setProgress);
+                return outcome(warning ? (partial ? restLater : "") : summary(inserted, partial), warning);
               } finally {
                 setProgress((steps) => steps.filter((step) => step.status === "failed"));
               }

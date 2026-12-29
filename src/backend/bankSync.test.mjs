@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { syncBanks } from "./bankSync.ts";
+import { registerBank, syncBanks } from "./bankSync.ts";
 
 const banks = [
   { itemId: "a", bank: "Banco A" },
@@ -64,4 +64,60 @@ test("o andamento passa por fila, sincronizando e pronto ou falhou, banco a banc
 
 test("sem banco conectado não há o que fazer", async () => {
   assert.deepEqual(await syncBanks([], () => assert.fail("não devia chamar")), { inserted: 0 });
+});
+
+/** Answers one call after the other; an Error in the list is thrown. */
+const answers = (...list) => {
+  const call = async () => {
+    const next = list[Math.min(call.calls++, list.length - 1)];
+    if (next instanceof Error) throw next;
+    return next;
+  };
+  call.calls = 0;
+  return call;
+};
+const more = (inserted, extra) => ({ inserted, partial: true, ...extra });
+
+test("enquanto vier partial, repete o mesmo banco, soma o que entrou e só mostra pronto no fim", async () => {
+  const sync = answers(more(10), more(20, { warning: "aviso" }), { inserted: 5, warning: "aviso" });
+  const snapshots = [];
+  const result = await syncBanks(banks.slice(0, 1), sync, (steps) => snapshots.push(steps[0]));
+  assert.equal(sync.calls, 3);
+  assert.deepEqual(result, { inserted: 35, warning: "Banco A: aviso" });
+  assert.deepEqual(snapshots.map((step) => step.status), ["waiting", "syncing", "done"]);
+  assert.equal(snapshots.at(-1).inserted, 35);
+});
+
+test("partial até o teto para em 5 repetições e não conta como falha", async () => {
+  const sync = answers(more(1));
+  let last;
+  const result = await syncBanks(banks.slice(0, 1), sync, (steps) => { last = steps[0]; });
+  assert.equal(sync.calls, 6);
+  assert.deepEqual(result, { inserted: 6, partial: true });
+  assert.deepEqual([last.status, last.partial], ["done", true]);
+});
+
+test("erro numa repetição para o banco, sem perder a conta do que já tinha entrado", async () => {
+  const sync = answers(more(10), new Error("banco fora do ar"), { inserted: 99 });
+  await assert.rejects(syncBanks(banks.slice(0, 1), sync),
+    { message: "10 lançamento(s) novo(s). Não foi possível sincronizar Banco A: banco fora do ar" });
+  assert.equal(sync.calls, 2);
+});
+
+test("a primeira conexão também continua até o fim, pelo sincronizar do banco", async () => {
+  const link = answers(more(100));
+  const sync = answers(more(50), { inserted: 7 });
+  assert.deepEqual(await registerBank(link, sync), { inserted: 157 });
+  assert.deepEqual([link.calls, sync.calls], [1, 2]);
+});
+
+test("na primeira conexão, o teto volta como partial e um erro no meio vira aviso", async () => {
+  const sync = answers(more(1));
+  assert.deepEqual(await registerBank(answers(more(1)), sync), { inserted: 6, partial: true });
+  assert.equal(sync.calls, 5);
+  assert.deepEqual(await registerBank(answers(more(100)), answers(new Error("Sem resposta."))), {
+    inserted: 100,
+    warning: "A importação parou no meio (Sem resposta). Toque em Sincronizar para continuar.",
+  });
+  await assert.rejects(registerBank(answers(new Error("Item ID inválido")), sync), { message: "Item ID inválido" });
 });

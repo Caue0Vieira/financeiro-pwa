@@ -55,6 +55,8 @@ export interface Investment {
   id: string;
   /** Day the bank stopped informing it without showing a redemption; `value` is the last one it sent. */
   bankSilentSince?: string | null;
+  /** An operation of this asset could not be saved: its movements don't add up to an average. */
+  historyGap?: boolean;
   institution: string;
   name: string;
   contributed: number;

@@ -6,6 +6,7 @@ import { addDays, shiftMonth, todayInSaoPaulo } from "../../date";
 import { Icon, PageHeading } from "../components/common";
 import { HistoryChart } from "../components/HistoryChart";
 import { PositionSheet } from "../components/PositionSheet";
+import { appliedTotal, staleLabel } from "../../investments/totals";
 import { dateLabel, money, monthName } from "../format";
 import type { FinanceCommands, OpenEditor } from "../types";
 import { movementLabel, portfolioAllocation } from "../assistantContext";
@@ -31,9 +32,9 @@ export default function Investments({ data, setModal, commands, onConnections }:
   const [openAsset, setOpenAsset] = useState("");
   const [allMonths, setAllMonths] = useState(false);
   const [allMovements, setAllMovements] = useState(false);
-  const contributed = data.investments.reduce((sum, item) => sum + item.contributed, 0);
-  // With one history incomplete the total applied is not known.
-  const appliedKnown = data.investments.every((item) => item.position?.basis !== "incomplete");
+  // Null when the total applied is not known, or the values it would be compared with are old.
+  const contributed = appliedTotal(data.investments);
+  const stale = staleLabel(data.investments, money, dateLabel);
   const allocation = portfolioAllocation(data);
   const today = todayInSaoPaulo();
   const from = range ? shiftMonth(today.slice(0, 7), 1 - range) + "-01" : "";
@@ -142,12 +143,13 @@ export default function Investments({ data, setModal, commands, onConnections }:
               de rendimento
             </p>
           ) : (
-            contributed > 0 && appliedKnown && (
+            contributed !== null && contributed > 0 && (
               <p className={data.invested >= contributed ? "income" : "expense-change"}>
                 {money(data.invested - contributed)} sobre o valor aplicado
               </p>
             )
           )}
+          {stale && <p className="stale-total">{stale}</p>}
         </header>
         <HistoryChart series={series} name="Patrimônio" empty="Registre avaliações em datas diferentes para ver a evolução." />
       </section>

@@ -13,14 +13,17 @@
  *   no longer explains the average.
  * - Bonus shares, splits and reverse splits are not reported by Pluggy: the quantity stops
  *   matching and the history is incomplete. They are never inferred.
- * - Within one day purchases come first (the order inside a day is not informed).
  *
  * The history explains the position only when every operation has its quantity and they add up to
- * exactly what the bank holds today (Open Finance brings about a year of it).
+ * exactly what the bank holds today (Open Finance brings about a year of it). It is not used when an
+ * operation is missing (no value), when something was bought and sold on the same day (the order is
+ * unknown) or when it is more than 1% away from the cost the bank informs.
  *
  * Fixed income and funds have no average price. What was applied is the bank's own figure; without
- * it, the movements, only when they add up in quantity or start on the day the asset was issued
- * (nothing could have been bought before that) with no redemption.
+ * it, only the applications since the day the asset was issued (nothing could have been bought before
+ * that) with no redemption. Adding up to the quantity proves nothing there: it is often just 1.
+ *
+ * In doubt, the history is called incomplete.
  */
 import { dayNumber } from "./calendar.ts";
 
@@ -71,6 +74,8 @@ export type PositionInput = {
   bankCost?: number | null;
   /** The bank stopped informing this position: the value is an old one. */
   stale?: boolean;
+  /** An operation is known to be missing from the movements. */
+  gap?: boolean;
   issuedOn?: string | null;
 };
 
@@ -125,7 +130,7 @@ export function positionOf(input: PositionInput, movements: readonly PositionMov
   const entries = movements
     .map((movement) => ({ trade: tradeOf(movement), fees: movement.fees ?? 0 }))
     .filter((entry): entry is { trade: Trade; fees: number } => entry.trade !== null)
-    // Oldest first; in one day purchases before the rest.
+    // Oldest first; in one day purchases before the rest (only shown in this order: see sameDay).
     .sort((a, b) => a.trade.date.localeCompare(b.trade.date) || Number(b.trade.side === "buy") - Number(a.trade.side === "buy"));
   const trades = entries.map(({ trade }) => trade).reverse();
   const quantity = positive(input.quantity) ? input.quantity : null;
@@ -144,19 +149,26 @@ export function positionOf(input: PositionInput, movements: readonly PositionMov
   };
 
   const replayed = quantity && entries.length ? replay(entries) : null;
-  const history = replayed && replayed.cost > 0 && same(replayed.quantity, quantity!) ? replayed.cost : null;
   const bank = positive(input.bankCost) ? input.bankCost : null;
+  // Bought and sold on one day: which came first changes the average, and it is not informed.
+  const sameDay = entries.some(({ trade }) => (trade.side === "sell" || trade.side === "transfer_out")
+    && entries.some((other) => other.trade.side === "buy" && other.trade.date === trade.date));
+  const explains = !input.gap && replayed && replayed.cost > 0 && same(replayed.quantity, quantity!);
+  const history = explains && !sameDay && (bank === null || Math.abs(replayed.cost - bank) <= bank * 0.01) ? replayed.cost : null;
 
   if (input.tradable) {
     if (history !== null) return result("history", history);
+    // The movements close the quantity but disagree with the bank: no telling which one is right.
+    if (explains && !sameDay && bank !== null) return { basis: "incomplete", trades };
     // Without a quantity there is no position to price, whatever the bank says was applied.
     if (bank !== null && quantity !== null) return result("bank", bank);
     return { basis: "incomplete", trades };
   }
   if (bank !== null) return result("bank", bank);
-  if (history !== null) return result("history", history);
   const first = entries[0]?.trade;
-  if (first && input.issuedOn && Math.abs(dayNumber(first.date) - dayNumber(input.issuedOn)) <= 5 && entries.every(({ trade }) => trade.side === "buy")) {
+  // Quantities that don't add up still tell something is missing.
+  const short = replayed && !same(replayed.quantity, quantity!);
+  if (!input.gap && !short && first && input.issuedOn && Math.abs(dayNumber(first.date) - dayNumber(input.issuedOn)) <= 5 && entries.every(({ trade }) => trade.side === "buy")) {
     return result("history", entries.reduce((sum, { trade, fees }) => sum + trade.total + fees, 0));
   }
   return { basis: "incomplete", trades };

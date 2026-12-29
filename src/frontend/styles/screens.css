@@ -233,6 +233,7 @@
 .analysis-total > strong { font: 730 2.15rem/1.12 var(--display); letter-spacing: -.035em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .analysis-total > p { display: flex; gap: 4px; align-items: center; font-size: .8rem; font-weight: 700; }
 .expense-change { color: var(--danger); }
+.analysis-total > .stale-total { color: var(--muted); font-weight: 645; }
 .spend-chart { display: grid; grid-template-columns: 42px minmax(0, 1fr); }
 .spend-axis { display: flex; flex-direction: column; justify-content: space-between; margin: -6px 0 19px; color: var(--muted); font-size: .69rem; }
 .spend-plot { position: relative; display: flex; min-width: 0; }

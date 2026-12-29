@@ -45,24 +45,24 @@ export function PositionSheet({ item, onClose }: { item: Investment; onClose: ()
       </dl>
       {item.bankSilentSince && (
         <p className="position-note" role="note">
-          O banco parou de informar este ativo em {dateLabel(item.bankSilentSince)}. Sem preço médio nem ganho até ele voltar.
+          <strong>Sem atualização desde {dateLabel(item.updatedOn)}.</strong> O banco parou de informar este ativo: este é o último valor conhecido, sem preço médio nem ganho.
         </p>
       )}
       {position?.basis === "incomplete" && (
         <p className="position-note" role="note">
           <strong>Histórico incompleto.</strong>{" "}
-          {tradable ? "As compras que o banco enviou não explicam a quantidade atual, então não há preço médio." : "O banco não informa quanto foi aplicado, e as movimentações enviadas não cobrem tudo."}
+          {tradable ? "O que o banco enviou não basta para calcular o preço médio com segurança." : "O banco não informa quanto foi aplicado, e as movimentações enviadas não bastam."}
         </p>
       )}
       {position?.basis === "bank" && !item.bankSilentSince && (
         <p className="position-note" role="note">
-          {tradable ? "Custo informado pelo banco: as compras enviadas não explicam a quantidade atual." : "Valor aplicado informado pelo banco."}
+          {tradable ? "Custo informado pelo banco: as compras enviadas não bastam para calcular." : "Valor aplicado informado pelo banco."}
         </p>
       )}
       <div className="position-extra">
         {analysis?.cdiShare !== undefined && <span>Rende {Math.round(analysis.cdiShare)}% do CDI antes do imposto</span>}
         {analysis?.curve && <span>Na curva contratada: {money(analysis.curve.gross)} bruto, {money(analysis.curve.net)} líquido de IR</span>}
-        {analysis && (
+        {analysis && !item.bankSilentSince && (
           <span>
             {analysis.basis === "market" ? `Preço de venda do Tesouro de ${dateLabel(analysis.market!.date)}`
               : analysis.estimated ? `Saldo de ${dateLabel(item.updatedOn)} atualizado na curva até hoje`

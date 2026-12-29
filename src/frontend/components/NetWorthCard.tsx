@@ -1,6 +1,7 @@
 import type { Dashboard } from "../../contracts";
 import { shiftMonth, todayInSaoPaulo } from "../../date";
 import { netWorth, netWorthSeries, pointTotal } from "../../netWorth";
+import { staleLabel } from "../../investments/totals";
 import { dateLabel, money } from "../format";
 import { Icon } from "./common";
 import { linePoints } from "./HistoryChart";
@@ -12,6 +13,7 @@ export function NetWorthCard({ data, visible, onOpen }: { data: Dashboard; visib
   const today = todayInSaoPaulo();
   const series = netWorthSeries(data.netWorthHistory, now, today, shiftMonth(today.slice(0, 7), -1) + today.slice(7));
   const change = now.total - pointTotal(series[0]);
+  const stale = staleLabel(data.investments, money, dateLabel);
   const line = series.length > 1 && linePoints(series.map((point) => ({ date: point.date, value: pointTotal(point) })), 96, 4, 36);
   return (
     <button className="panel networth-card" data-opens="networth" onClick={onOpen}>
@@ -20,6 +22,7 @@ export function NetWorthCard({ data, visible, onOpen }: { data: Dashboard; visib
         <strong>{visible ? money(now.total) : "••••••"}</strong>
         <small>
           {!visible ? "Valor oculto"
+            : stale ? stale
             : line ? `${change > 0 ? "+" : ""}${money(change)} desde ${dateLabel(series[0].date)}`
             : "Contas e investimentos, menos os cartões"}
         </small>

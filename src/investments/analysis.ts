@@ -65,8 +65,10 @@ export function analyzeInvestment(input: AnalysisInput, context: AnalysisContext
   let gross = input.grossValue ?? input.value;
   let basis: Analysis["basis"] = "reported";
   let market: Analysis["market"];
+  // Past its maturity an asset yields nothing more: it stays at what the bank reported.
+  const matured = Boolean(input.maturesOn && input.maturesOn <= today);
 
-  if (imported && fixedIncome && input.value > 0) {
+  if (imported && fixedIncome && input.value > 0 && !matured) {
     const bond = isTreasury(input.name, input.subtype) && input.quantity
       ? treasuryMarketValue(treasury, {
         name: input.name, indexer: input.indexer, maturesOn: input.maturesOn, quantity: input.quantity,
@@ -94,7 +96,7 @@ export function analyzeInvestment(input: AnalysisInput, context: AnalysisContext
     analysis.profit = value - input.contributed;
     analysis.profitPct = (analysis.profit / input.contributed) * 100;
     const lots = input.lots?.some((lot) => lot.amount > 0) ? input.lots : input.issuedOn ? [{ date: input.issuedOn, amount: input.contributed }] : [];
-    if (imported && fixedIncome && indexer && lots.length) {
+    if (imported && fixedIncome && indexer && !matured && lots.length) {
       const dated = lots.filter((lot) => lot.date < today);
       const net = dated.reduce((sum, lot) => sum + lot.amount, 0);
       // Each application grows from its own day: the money of the last lot has not yielded for months.

@@ -33,10 +33,32 @@ test('venda total e recompra recomeça a média', () => {
   assert.equal(position.cost, 40_000);
 });
 
-test('compra e venda no mesmo dia: a compra conta primeiro', () => {
-  const position = positionOf(stock(5, 10_000), [sell('2026-04-01', 5, 22), buy('2026-04-01', 10, 20)]);
-  assert.equal(position.basis, 'history');
-  assert.equal(position.average, 2000);
+test('5: compra e venda no mesmo dia, sem custo do banco, é histórico incompleto', () => {
+  const rebought = [buy('2026-01-05', 100, 10), sell('2026-04-01', 100, 20), buy('2026-04-01', 100, 20)];
+  const without = positionOf(stock(100, 200_000), rebought);
+  assert.deepEqual([without.basis, without.average, without.gain], ['incomplete', undefined, undefined]);
+  const bank = positionOf(stock(100, 200_000, { bankCost: 200_000 }), rebought);
+  assert.deepEqual([bank.basis, bank.average, bank.gain], ['bank', 2000, 0]);
+});
+
+test('3: operação que falta ou custo do banco a mais de 1% do histórico não viram média do histórico', () => {
+  const movements = [buy('2026-03-10', 100, 30)];
+  const apart = positionOf(stock(100, 300_000, { bankCost: 233_333 }), movements);
+  assert.deepEqual([apart.basis, apart.cost, apart.average], ['incomplete', undefined, undefined]);
+  const holed = positionOf(stock(100, 300_000, { bankCost: 233_333, gap: true }), movements);
+  assert.deepEqual([holed.basis, holed.cost, holed.gain], ['bank', 233_333, 66_667]);
+  assert.equal(positionOf(stock(100, 300_000, { gap: true }), movements).basis, 'incomplete');
+  // Taxas que o banco deixa de fora cabem na folga.
+  assert.equal(positionOf(stock(100, 330_000, { bankCost: 299_000 }), movements).basis, 'history');
+});
+
+test('4: fora de ação, FII e ETF, bater a quantidade não prova nada', () => {
+  const newest = { date: '2026-11-02', kind: 'contribution', type: 'BUY', quantity: 1, amount: 100_000, gross: 100_000 };
+  const position = positionOf({ tradable: false, quantity: 1, value: 610_000, issuedOn: '2024-01-10' }, [newest]);
+  assert.deepEqual([position.basis, position.cost, position.gain], ['incomplete', undefined, undefined]);
+  // Na emissão, mas as quantidades não fecham: falta operação.
+  const atIssue = { ...newest, date: '2026-03-02' };
+  assert.equal(positionOf({ tradable: false, quantity: 6, value: 610_000, issuedOn: '2026-03-02' }, [atIssue]).basis, 'incomplete');
 });
 
 test('taxas detalhadas entram no custo da compra; na venda não mexem na média', () => {

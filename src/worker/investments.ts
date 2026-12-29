@@ -134,6 +134,10 @@ export function mapMovement(transaction: PluggyInvestmentTransaction): MappedMov
   };
 }
 
+/** A purchase, sale or transfer with units that can't be saved (no value, direction or date): a hole in the history. */
+export const leavesGap = (transaction: PluggyInvestmentTransaction) =>
+  ["BUY", "SELL", "TRANSFER"].includes(transaction.type) && (size(transaction.quantity) ?? 0) > 0 && !mapMovement(transaction);
+
 /** Net applied money from the movements (applications minus redemptions), or null with no application. */
 export function appliedFrom(movements: readonly MappedMovement[]) {
   let applied = 0;
@@ -222,19 +226,23 @@ export function mapInvestment(
 type Existing = {
   id: string; external_id: string; contributed_cents: number; movements_synced_at: string | null; closed: boolean;
   value_cents: number; gross_cents: number | null; as_of: string; quantity: number | null; bank_silent_since: string | null;
-  name: string; matures_on: string | null; bank_cost_cents: number | null;
+  name: string; matures_on: string | null; bank_cost_cents: number | null; history_gap: boolean | null;
 };
 /**
- * A quantity or a cost that arrives zeroed (or missing) doesn't erase what was known. The cost goes
- * only when another quantity arrives without one: it was for the old quantity and would give a
- * wrong average.
+ * A quantity or a cost that arrives zeroed (or missing) doesn't erase what was known, while what is
+ * held can be taken to be the same. Another quantity without a cost drops the old cost; a balance
+ * that moved with no quantity (a partial sale looks like that) drops both: they would give a wrong
+ * average and result.
  */
-function keepKnown<Row extends { quantity: number | null; bank_cost_cents: number | null; closed: boolean }>(row: Row, before: Existing | undefined): Row {
+function keepKnown<Row extends { quantity: number | null; bank_cost_cents: number | null; closed: boolean; value_cents: number }>(row: Row, before: Existing | undefined): Row {
   if (!before || row.closed) return row;
+  if (!row.quantity && row.value_cents > 0 && row.value_cents !== Number(before.value_cents)) return { ...row, quantity: null };
   const known = before.quantity === null ? null : Number(before.quantity);
   const same = !row.quantity || known === null || Math.abs(row.quantity - known) <= 1e-6;
   return { ...row, quantity: row.quantity || (known ?? row.quantity), bank_cost_cents: row.bank_cost_cents ?? (same ? before.bank_cost_cents : null) };
 }
+/** Listed with nothing in it: no units, no cost and nothing applied to add to any total. */
+const withNothing = <Row extends object>(row: Row) => ({ ...row, quantity: null, bank_cost_cents: null, contributed_cents: 0 });
 /** A position with money in it: only a redemption the bank also reports takes it to zero. */
 const holds = (row: Existing | undefined): row is Existing => Boolean(row && !row.closed && Number(row.value_cents) > 0);
 
@@ -295,7 +303,7 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   }
 
   const existing = await db.from("investments")
-    .select("id, external_id, contributed_cents, movements_synced_at, closed, value_cents, gross_cents, as_of, quantity, bank_silent_since, name, matures_on, bank_cost_cents")
+    .select("id, external_id, contributed_cents, movements_synced_at, closed, value_cents, gross_cents, as_of, quantity, bank_silent_since, name, matures_on, bank_cost_cents, history_gap")
     .eq("user_id", userId).eq("pluggy_item_id", item.id);
   fail(existing.error);
   const known = new Map(((existing.data ?? []) as Existing[]).map((row) => [row.external_id, row]));
@@ -325,11 +333,13 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
     .sort((a, b) => urgent(b) - urgent(a) || (known.get(a)?.movements_synced_at ?? "").localeCompare(known.get(b)?.movements_synced_at ?? ""))
     .slice(0, maxReads);
   const movements = new Map<string, MappedMovement[]>();
+  const gaps = new Set<string>();
   const read: string[] = [];
   await Promise.all(queue.map(async (id) => {
     try {
       const transactions = await pluggy.investmentTransactions(id);
       movements.set(id, transactions.map(mapMovement).filter((movement) => movement !== null));
+      if (transactions.some(leavesGap)) gaps.add(id);
       read.push(id);
     } catch (failure) {
       if (failure instanceof PluggyError && failure.status >= 400 && failure.status < 500 && failure.status !== 401 && failure.status !== 429) {
@@ -389,10 +399,12 @@ async function run(db: SupabaseClient, pluggy: Pick<Pluggy, "investments" | "inv
   };
   const rows = mapped.map((sentRow) => {
     const before = known.get(sentRow.external_id);
-    const row = keepKnown(sentRow, before);
-    if (!holds(before) || row.value_cents > 0) return { ...row, bank_silent_since: null };
+    // Once a hole, always one: the operation may leave Pluggy's window but is still missing here.
+    const row = { ...keepKnown(sentRow, before), history_gap: before?.history_gap || gaps.has(sentRow.external_id) || null };
+    if (row.value_cents > 0) return { ...row, bank_silent_since: null };
+    if (!holds(before)) return { ...(row.closed ? row : withNothing(row)), bank_silent_since: null };
     const sent = list.find((investment) => investment.id === row.external_id)!;
-    if (!((sent.balance ?? sent.amount ?? 0) > 0) && isSettled(before)) return { ...row, bank_silent_since: null };
+    if (!((sent.balance ?? sent.amount ?? 0) > 0) && isSettled(before)) return { ...withNothing(row), bank_silent_since: null };
     // Nothing to explain it: the last value stays, marked with the day the bank stopped informing.
     return {
       ...row, value_cents: before.value_cents, gross_cents: before.gross_cents, as_of: before.as_of, quantity: before.quantity,

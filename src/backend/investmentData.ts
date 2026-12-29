@@ -78,6 +78,7 @@ export function investmentFromRow(x: any): Investment {
     ...(x.pluggy_type && { pluggyType: x.pluggy_type }),
     ...(x.bank_cost_cents != null && { bankCost: Number(x.bank_cost_cents) }),
     ...(x.bank_silent_since && { bankSilentSince: x.bank_silent_since }),
+    ...(x.history_gap && { historyGap: true }),
   };
 }
 
@@ -87,7 +88,7 @@ export function withAnalysis(investment: Investment, market: MarketData, today: 
   const stale = Boolean(investment.bankSilentSince);
   const position = (value: number) => positionOf({
     tradable: isTradable(investment.pluggyType), quantity: investment.quantity, value,
-    bankCost: investment.bankCost, issuedOn: investment.issuedOn, stale,
+    bankCost: investment.bankCost, issuedOn: investment.issuedOn, stale, gap: investment.historyGap,
   }, movements);
   // Of what was imported, only a cost that is known counts as applied: a partial history would invent a yield.
   const cost = imported ? position(investment.value).cost : undefined;
@@ -99,8 +100,10 @@ export function withAnalysis(investment: Investment, market: MarketData, today: 
   const covered = lots.reduce((sum, lot) => sum + Math.max(lot.amount, 0), 0) >= contributed * 0.99;
   const analysis = analyzeInvestment({
     name: investment.name, assetClass: investment.assetClass, value: investment.value, grossValue: investment.grossValue, contributed: compared,
-    updatedOn: investment.updatedOn, source: investment.source, indexer: investment.indexer, ratePct: investment.ratePct,
-    issuedOn: investment.issuedOn, quantity: investment.quantity, maturesOn: investment.maturesOn, lots: covered ? lots : undefined,
+    updatedOn: investment.updatedOn, source: investment.source,
+    // A position the bank stopped informing is shown as last reported: no curve and no Treasury price.
+    indexer: stale ? undefined : investment.indexer, ratePct: investment.ratePct,
+    issuedOn: investment.issuedOn, quantity: stale ? undefined : investment.quantity, maturesOn: investment.maturesOn, lots: covered ? lots : undefined,
   }, { today, rates: market.rates, treasury: market.treasury });
   return {
     ...investment, value: analysis.value, analysis,

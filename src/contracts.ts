@@ -6,6 +6,8 @@ export type EntryStatus = 'planned' | 'confirmed';
 export type Source = 'manual' | 'statement' | 'invoice' | 'installment' | 'recurrence' | 'pluggy';
 
 export interface Entry {
+  /** A planned bill the bank shows a payment that may be it: still to pay, only said. Positive cents. */
+  maybePaid?: { date: string; amount: number };
   id: string;
   date: string;
   description: string;
@@ -159,7 +161,9 @@ export interface Recurrence {
 /** Where the month's budget came from when the user didn't set it for that month (src/budget.ts). */
 export type BudgetSource = { kind: 'carried'; month: string } | { kind: 'estimate'; months: number }
   /** The user took the limit out (saved as zero) in this month or an earlier one. */
-  | { kind: 'removed'; month: string };
+  | { kind: 'removed'; month: string }
+  /** A month already gone with no value of its own, though one existed: what it showed isn't kept. */
+  | { kind: 'unrecorded' };
 /** A bill found at the bank counted once with a typed one, although the names don't say they are the same. */
 export interface SameBill {
   /** The detected bill's key: "separada:<key>" remembers that they are two. */

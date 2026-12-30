@@ -43,7 +43,7 @@ const table = [
   ['Luz', -15000, 28, 'ENEL ENERGIA', -19000, 28, 'Moradia', 'once', false],
   ['Celular', -8000, 28, 'VIVO', -8300, 28, 'Serviços', 'once', true],
   ['Faculdade', -90000, 28, 'COGNA EDUCACIONAL', -92000, 28, 'Educação', 'once', true],
-  ['Financiamento do carro', -120000, 28, 'BV FINANCEIRA', -120000, 28, 'Transporte', 'once', false],
+  ['Financiamento do carro', -120000, 28, 'BV FINANCEIRA', -120000, 28, 'Transporte', 'once', true],
   ['Parcela do carro', -90000, 28, 'BANCO EXEMPLO FINANCIAMENTO', -90500, 28, 'Sem categoria', 'once', true],
   ['Condomínio', -60000, 28, 'IMOBILIARIA CENTRAL ALUGUEL', -65000, 28, 'Moradia', 'twice', false],
   ['Luz', -18000, 28, 'CAGECE SANEAMENTO', -17500, 28, 'Moradia', 'twice', false],
@@ -69,7 +69,8 @@ for (const [typed, typedCents, typedDay, bank, bankCents, bankDay, category, exp
 test('a typed bill the bank already shows as paid this month is not expected again', async () => {
   await withPanel(async ({ enter, rule }) => {
     await rule('Aluguel', -150000, 1);
-    await paid(enter, [...before, 0], 1, 'PIX ENVIADO JOAO PROPRIETARIO', -158000);
+    // A payee the name does not point to is only "maybe" (detectedDecisions, C5).
+    await paid(enter, [...before, 0], 1, 'PIX ENVIADO IMOBILIARIA SOL ALUGUEL', -158000);
   }, async ({ service }) => {
     const panel = await service.dashboard(month);
     assert.equal(panel.toPay, 0);

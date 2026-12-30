@@ -98,7 +98,10 @@ export default function Profile({
                     : "Dentro do orçamento"}
               </strong>
               <small>
-                {used === undefined
+                {data.failedParts?.includes("budget") ? "O limite deste mês não veio."
+                  : data.budgetSource?.kind === "removed" ? "Você tirou o limite."
+                  : data.budgetSource?.kind === "unrecorded" ? "Sem limite registrado neste mês."
+                  : used === undefined
                   ? "A referência aparece quando houver três meses de gastos."
                   : data.budgetSource?.kind === "estimate" ? "Sobre a referência calculada pelo app." : "Veja os gastos por categoria."}
               </small>
@@ -227,7 +230,7 @@ export default function Profile({
                 <ul className="profile-reminders">
                   {data.upcoming.slice(0, 3).map((entry) => (
                     <li key={entry.id}>
-                      {entry.description} · {dateLabel(entry.date)}
+                      {entry.description} · {dateLabel(entry.date)}{entry.maybePaid && " · talvez já paga"}
                     </li>
                   ))}
                 </ul>

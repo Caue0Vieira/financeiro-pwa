@@ -2,8 +2,8 @@
  * The month's budget without typing: the month's own value; else the last one the user set; else a
  * reference from the usual spending. The reference is the median of the last complete months (up to
  * 6, at least 3), rounded to R$ 10: one month out of the ordinary doesn't move it. Zero saved is a
- * value too (no limit). A month already gone never takes a value set for another one: editing an old
- * month doesn't change those that went by.
+ * value too (no limit). A month already gone never takes a value set for another one (editing an old
+ * month doesn't change those that went by), nor a calculated one in place of what it showed.
  */
 import type { BudgetSource, Entry } from './contracts.ts';
 import { median } from './detected.ts';
@@ -42,7 +42,8 @@ export function monthBudget({ month, own, lastSet, history, today }: {
 }): { budget: number; budgetSource?: BudgetSource } {
   const period = month.slice(0, 7);
   if (own !== undefined) return own > 0 ? { budget: own } : { budget: 0, budgetSource: { kind: 'removed', month: period } };
-  if (lastSet && period >= today.slice(0, 7)) {
+  if (lastSet && period < today.slice(0, 7)) return { budget: 0, budgetSource: { kind: 'unrecorded' } };
+  if (lastSet) {
     const since = lastSet.month.slice(0, 7);
     return lastSet.amount > 0
       ? { budget: lastSet.amount, budgetSource: { kind: 'carried', month: since } }

@@ -25,9 +25,11 @@ export default function Budget({
     : source?.kind === "estimate" ? `Calculado pelo app: gasto típico dos últimos ${source.months} meses completos.`
       : source?.kind === "carried" ? `Repetido de ${monthName(source.month)}, o último que você definiu.`
         : source?.kind === "removed" ? `Você tirou o limite em ${monthName(source.month)}.`
+          : source?.kind === "unrecorded" ? "O app não guardou o limite mostrado neste mês."
           : !data.budget ? "Aparece quando houver três meses completos de gastos no banco." : null;
   const title = data.budget ? money(data.budget)
-    : unread ? "—" : source?.kind === "removed" ? "Sem limite" : "Sem histórico suficiente";
+    : unread ? "—" : source?.kind === "removed" ? "Sem limite"
+      : source?.kind === "unrecorded" ? "Sem limite registrado" : "Sem histórico suficiente";
 
   return (
     <div className="screen-stack budget-layout">

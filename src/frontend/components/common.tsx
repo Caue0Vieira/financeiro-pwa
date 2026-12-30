@@ -430,6 +430,11 @@ export function EntryRow({
       <div className="transaction-info">
         <strong>{entry.description}</strong>
         <span>{detail}</span>
+        {entry.maybePaid && (
+          <span className="evo-warn">
+            Talvez já {entry.kind === "income" ? "recebida" : "paga"}: {money(entry.maybePaid.amount)} em {dateLabel(entry.maybePaid.date)}
+          </span>
+        )}
       </div>
       <span className={`transaction-amount ${entry.amount > 0 ? "income" : ""}`}>{amountText}</span>
       <button

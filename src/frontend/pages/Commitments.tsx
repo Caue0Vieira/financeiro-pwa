@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import type { Invoice, SameBill } from "../../contracts";
 import type { PanelDashboard as Dashboard } from "../../backend/panel";
 import { MatchQuestion, MatchSheets, OldDataNotice, PartError, type MatchSheet } from "../components/BankNumbers";
-import { failed, matchFor, paidBills, questions, shortDay, toPayNow } from "../numbers";
+import { failed, matchFor, paidBills, questions, shortDay, toPayNow, totalDoubts } from "../numbers";
 import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
 import { BankIcon } from "../components/BankIcon";
@@ -96,6 +96,7 @@ export default function Commitments({
   const invoicesFailed = failed(data, "invoices");
   const billsFailed = failed(data, "recurrences");
   const toPay = toPayNow(data);
+  const doubts = totalDoubts(data);
   const bills = paidBills(data);
   const connected = bankConnected(data);
   const paidTotal = bills.reduce((sum, bill) => sum + bill.amount, 0);
@@ -142,6 +143,7 @@ export default function Commitments({
           <div>
             <h2>{toPay.title}</h2>
             <strong>{money(toPay.value)}</strong>
+            {doubts && <small className="evo-warn">{doubts}</small>}
           </div>
           {monthControl}
           {breakdownTotal > 0 ? (
@@ -653,6 +655,9 @@ function RecurringRow({
     rule.endMonth && `até ${shortMonth(rule.endMonth)}`,
     joined?.length && `somada uma vez com ${joined.join(" e ")}`,
   ].filter(Boolean).join(" · ");
+  // A payment that may be this bill: said on the row, and it stays to pay.
+  const maybe = pending?.maybePaid && state?.kind !== "ask"
+    ? `Talvez já ${income ? "recebida" : "paga"}: ${money(pending.maybePaid.amount)} em ${shortDay(pending.maybePaid.date)}` : null;
   const amount = money(Math.abs(state?.kind === "paid" ? state.match.entry.amount : rule.amount));
   const said = state?.kind === "paid" ? `${income ? "Recebido" : "Paga"} sozinha em ${shortDay(state.match.entry.date)}`
     : state?.kind === "ask" ? `${income ? "Parece recebida" : "Parece paga"} · confirmar${proof ? "" : " acima"}`
@@ -663,7 +668,7 @@ function RecurringRow({
     <button
       className="transaction card-row commitment-row"
       onClick={onOpen}
-      aria-label={`${rule.description}, ${amount} por ${rule.detected?.cadence === "yearly" ? "ano" : "mês"}, ${said ?? detail}. ${proof ? "Ver o que aconteceu" : rule.detected ? "Ver detalhes" : "Editar"}`}
+      aria-label={`${rule.description}, ${amount} por ${rule.detected?.cadence === "yearly" ? "ano" : "mês"}, ${said ?? detail}${maybe ? `. ${maybe}` : ""}. ${proof ? "Ver o que aconteceu" : rule.detected ? "Ver detalhes" : "Editar"}`}
     >
       <EntryBadge entry={rule} />
       <span className="transaction-info">
@@ -675,6 +680,7 @@ function RecurringRow({
         ) : (
           <span className={started && !pending ? "commitment-done" : undefined}>{detail}</span>
         )}
+        {maybe && <span className="evo-warn">{maybe}</span>}
       </span>
       <span className={`transaction-amount${income ? " income" : ""}`}>{income ? `+ ${amount}` : amount}</span>
       <Icon name="chevronRight" size={15} />

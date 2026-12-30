@@ -11,7 +11,7 @@ import { summaryFrom } from "../summary";
 import { buildInvoices, cardDaysOf, invoicesToPay, loadBills, loadInvoices, loadProjected, pendingCardCharges, readBills, withBankGap, type DateOverride } from "./invoices";
 import { investmentFromRow, keptRatesSince, loadHistory, loadMarketData, loadMovements, loadPerformance, noMarketData, ratesNeededSince, redeemedRecently, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
-import { detectedInMonth, detectSeries, withoutPaid } from "../detected";
+import { detectedInMonth, detectSeries, linkedRules, withoutPaid } from "../detected";
 import { monthBudget } from "../budget";
 import { loadPastEntries } from "./history";
 import { endSession } from "../frontend/signOut";
@@ -1092,11 +1092,12 @@ export function createSupabaseService(
       const detectedFailed = !past || Boolean(decisions.error);
       const detected = detectedFailed ? null : detectedInMonth({
         series: detectSeries(past, decided, today, typedRules), decisions: decided, rules: typedRules,
+        linked: linkedRules(past),
         monthEntries: entries, month: period, today, cards: cardDays,
       });
       // A typed bill the bank shows as paid is not expected again (one with a question of its own is left to it).
       const asked = new Set((bankMatches.data ?? []).map((row: any) => `${row.recurring_rule_id}:${String(row.month).slice(0, 7)}`));
-      if (detected) entries = [...withoutPaid(entries, detected.expected, asked), ...detected.planned];
+      if (detected) entries = [...withoutPaid(entries, detected, asked), ...detected.planned];
       const sum = (items: Entry[]) => items.reduce((a, e) => a + e.amount, 0);
       const confirmed = entries.filter((e) => e.status === "confirmed");
       const income = entries.filter((e) => e.kind === "income");
@@ -1148,7 +1149,7 @@ export function createSupabaseService(
       const pending = pendingCardCharges(rules, recorded, cardDays, period).map(({ rule, date }) => ruleCharge(rule, date));
       const invoiceEntries: Entry[] = [
         ...invoice_rows.map(entry),
-        ...(detected ? withoutPaid(pending, detected.expected, asked) : pending),
+        ...(detected ? withoutPaid(pending, detected, asked) : pending),
       ];
       const paid = new Map<string, number>(invoices.map((i: any) => [i.card_id, payments
         .filter((p: any) => p.invoice_id === i.id)
@@ -1192,8 +1193,7 @@ export function createSupabaseService(
       // Both the bills and the bank reads can leave parts out: one list, or one would erase the other.
       // Without the saved value (or the history it is calculated from), no number is made up.
       const limit = monthBudget({ month: period, own, lastSet: saved, history: past ?? [], today });
-      const carried = saved && period >= today.slice(0, 7);
-      const budgetFailed = own === undefined && (Boolean(lastBudget.error) || (!past && !carried));
+      const budgetFailed = own === undefined && (Boolean(lastBudget.error) || (!past && !saved));
       const failedParts = [
         ...billsFailed, ...gapFailed, ...extras.failed,
         ...(detectedFailed ? ["detected" as const] : []), ...(budgetFailed ? ["budget" as const] : []),

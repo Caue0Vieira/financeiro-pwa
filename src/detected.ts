@@ -1,12 +1,13 @@
 /**
  * Fixed bills, fixed incomes and subscriptions found in the bank's history, projected into a month
  * as recurrences nobody typed. Computed when the panel is read: nothing is stored, only the user's
- * "it is not one" (table subscription_decisions). The rule throughout: a weak pattern is left out,
- * and in doubt whether it is the same as a typed bill, it is (never counted twice).
+ * "it is not one" (table subscription_decisions). The rules throughout, in this order: saying paid
+ * what isn't is the worst, so paid takes strong proof and anything less is only "maybe paid"; a
+ * weak pattern is left out; and the same bill is not forecast twice.
  */
 import type { DetectedSubscription, Entry, Recurrence, SameBill, SubscriptionStatus } from './contracts.ts';
 import { addDays, dateInMonth, shiftMonth } from './date.ts';
-import { billClass, isBillNotSubscription, isTransfer } from './household.ts';
+import { billClass, isBillNotSubscription, isCarrier, isTransfer, isUtility, sameClass } from './household.ts';
 import { chargeInvoiceMonth, type CardDays } from './recurring.ts';
 import { detectSubscriptions, merchantKey } from './subscriptions.ts';
 import { descriptionKey } from './worker/categorize.ts';
@@ -33,8 +34,12 @@ export interface Series {
   amount: number;
   variable: boolean;
   cardId?: string;
+  /** Paid to a person (Pix, transfer). */
+  person?: boolean;
   /** Month each charge pays for. */
   months: Map<string, Charge>;
+  /** Month → a charge that may pay it: not proof enough, the bill stays to pay. */
+  maybe: Map<string, Charge>;
   /** Yearly only: the month it renews. */
   renews?: string;
 }
@@ -118,7 +123,7 @@ function byMonth(charges: Charge[], day: number) {
   return months;
 }
 
-interface Traits { household: boolean; salary: boolean; person: boolean }
+interface Traits { household: boolean; salary: boolean; person: boolean; known: boolean; utility: boolean }
 
 /** A monthly series among one payee's charges (oldest first), or null when the pattern is weak. */
 function seriesOf(charges: Charge[], traits: Traits) {
@@ -143,7 +148,8 @@ function seriesOf(charges: Charge[], traits: Traits) {
   const near = (days: number) => members.filter((charge) => dayGap(dayOfMonth(charge.date), day) <= days).length;
   // Paid late for some months and back on the day: one charge every month still says it is a bill.
   const oneAMonth = members.length >= 4 && new Set(members.map((charge) => charge.date.slice(0, 7))).size === members.length;
-  if (near(5) < 0.7 * members.length && !(oneAMonth && !variable && near(12) === members.length)) return null;
+  // Only for what is known to be a bill: any monthly purchase would pass otherwise.
+  if (near(5) < 0.7 * members.length && !(oneAMonth && traits.known && !variable && near(12) === members.length)) return null;
   const months = byMonth(members, day);
   const sorted = [...months.keys()].sort();
   let first = sorted.length - 1;
@@ -160,6 +166,7 @@ function seriesOf(charges: Charge[], traits: Traits) {
     variable,
     amount: variable ? median(recent) : members.findLast(within(0.10))!.amount,
     months: new Map(run.map((month) => [month, months.get(month)!])),
+    maybe: new Map<string, Charge>(),
     lastDate: members[members.length - 1].date,
     members,
   };
@@ -179,8 +186,29 @@ function byValue(charges: Charge[]) {
   return groups.map((group) => group.sort((a, b) => a.date.localeCompare(b.date)));
 }
 
+/** Two charges almost every month: the first and the second are two bills, however alike. */
+function byOrder(charges: Charge[]) {
+  const months = new Map<string, Charge[]>();
+  for (const charge of charges) {
+    const month = charge.date.slice(0, 7);
+    months.set(month, [...months.get(month) ?? [], charge]);
+  }
+  const pairs = [...months.values()].filter((list) => list.length === 2);
+  if (pairs.length < 3 || [...months.values()].some((list) => list.length > 2)) return [];
+  const [one, two] = [0, 1].map((index) => typicalDay(pairs.map((pair) => pair[index])));
+  const groups: Charge[][] = [[], []];
+  for (const list of months.values()) {
+    list.forEach((charge, index) => {
+      const day = dayOfMonth(charge.date);
+      groups[list.length === 2 ? index : dayGap(day, one) <= dayGap(day, two) ? 0 : 1].push(charge);
+    });
+  }
+  return groups;
+}
+
 /** One payee can be two bills: two fixed days (salary advance and the rest) or two values side by side. */
 function partsOf(charges: Charge[], traits: Traits): Part[] {
+  if (!charges.length) return [];
   const first = typicalDay(charges);
   const near = charges.filter((charge) => dayGap(dayOfMonth(charge.date), first) <= 5);
   const rest = charges.filter((charge) => !near.includes(charge));
@@ -194,31 +222,53 @@ function partsOf(charges: Charge[], traits: Traits): Part[] {
   // Both running in the same months, or it is one bill that changed price.
   const together = apart.filter((part) => apart.some((other) => other !== part
     && [...part.months.keys()].filter((month) => other.months.has(month)).length >= 2));
-  return together.map((part) => ({ ...part, tag: `v${part.amount}` }));
+  if (together.length) return together.map((part) => ({ ...part, tag: `v${part.amount}` }));
+  const ordered = byOrder(charges).map((group) => seriesOf(group, traits));
+  return ordered.length && ordered.every((part) => part !== null)
+    ? ordered.map((part, index) => ({ ...part!, tag: `n${index + 1}` })) : [];
 }
 
 /**
- * A charge of the same payee that the pattern left out (new price, a heavy month) still pays the
- * month it falls in: the bill is never expected again on top of what was paid.
+ * Which charge pays which month. Paid takes strong proof: a value in the usual range, a new value
+ * that came a second month, or a utility's only charge of the month near its day. Any other charge
+ * of the payee is only "maybe", and the bill stays to pay.
  */
-function payWithOthers(parts: Part[], charges: Charge[], most: number) {
+function settle(parts: Part[], charges: Charge[], utility: boolean) {
   const used = new Set(parts.flatMap((part) => part.members));
+  const close = (a: number, b: number, share: number) => Math.abs(a - b) <= share * b;
+  for (const part of parts) {
+    if (utility || part.variable) continue;
+    const sorted = [...part.months.keys()].sort();
+    const latest = sorted[sorted.length - 1];
+    const charge = part.months.get(latest)!;
+    const previous = sorted.slice(-4, -1).map((month) => part.months.get(month)!.amount);
+    if (!previous.length || close(charge.amount, median(previous), 0.15) || close(charge.amount, previous[previous.length - 1], 0.03)) continue;
+    part.months.delete(latest);
+    part.maybe.set(latest, charge);
+  }
   for (const charge of charges.filter((item) => !used.has(item))) {
     const open = parts.map((part) => ({ part, month: payingMonth(charge.date, part.day) }))
       .filter(({ part, month }) => !part.months.has(month) && month > [...part.months.keys()].sort()[0]
         && days(dateInMonth(month, part.day), charge.date) <= 20
-        && charge.amount >= 0.5 * part.amount && charge.amount <= most * part.amount)
+        && charge.amount >= 0.5 * part.amount && charge.amount <= 3 * part.amount)
       .sort((a, b) => dayGap(dayOfMonth(charge.date), a.part.day) - dayGap(dayOfMonth(charge.date), b.part.day));
     if (!open.length) continue;
     const { part, month } = open[0];
-    part.months.set(month, charge);
+    const before = part.months.get(shiftMonth(month, -1)) ?? part.maybe.get(shiftMonth(month, -1));
+    const only = parts.length === 1 && charges.filter((other) => payingMonth(other.date, part.day) === month).length === 1;
+    const proof = (before && close(charge.amount, before.amount, 0.03))
+      || (utility && only && dayGap(dayOfMonth(charge.date), part.day) <= 5);
+    const held = part.maybe.get(month);
+    // Of two doubtful ones, the one closest to the usual value is shown.
+    if (proof) part.months.set(month, charge);
+    else if (!held || Math.abs(charge.amount - part.amount) < Math.abs(held.amount - part.amount)) part.maybe.set(month, charge);
     if (charge.date > part.lastDate) part.lastDate = charge.date;
   }
   for (const part of parts) {
     if (part.variable) continue;
     const [before, latest] = [...part.months.keys()].sort().slice(-2).map((month) => part.months.get(month)!.amount);
     // Twice in a row is the new price.
-    if (latest !== undefined && Math.abs(latest - before) <= 0.03 * before) part.amount = latest;
+    if (latest !== undefined && close(latest, before, 0.03)) part.amount = latest;
   }
 }
 
@@ -250,49 +300,71 @@ function ownTransfers(history: PastEntry[], text: (description: string) => strin
 
 /** Words that say which bill it is, not how it was paid. */
 const generic = new Set([...noise, 'assinatura', 'mensalidade', 'plano', 'servicos', 'servico', 'brasil', 'mensal', 'cartao',
-  'deposito', 'lancamento', 'compras', 'fatura', 'parcela', 'casa', 'apartamento']);
+  'deposito', 'lancamento', 'compras', 'fatura', 'parcela', 'casa', 'apartamento', 'seguro', 'taxa']);
 const words = (text: string) => descriptionKey(text).split(' ').filter((word) => word.length >= 4 && !generic.has(word));
 const vague = new Set(['', 'transferencias', 'sem categoria', 'outros', 'receitas']);
 
 type Known = Pick<Recurrence, 'description' | 'amount' | 'kind' | 'category' | 'day'>;
-type Found = { name: string; kind: Known['kind']; amount: number; day: number; category: string };
+type Found = { name: string; kind: Known['kind']; amount: number; day: number; category: string; person?: boolean };
 
 const sharesWord = (typed: Known, found: Found) => {
   const mine = words(typed.description);
   return words(found.name).some((word) => mine.includes(word));
 };
 const offBy = (typed: Known, found: Found) => Math.abs(Math.abs(typed.amount) - found.amount) / Math.max(1, Math.abs(typed.amount));
+const classOf = (found: Found) => billClass(found.name) ?? (found.category === 'Salário' ? 'salario' : undefined);
 
 /**
- * Whether a typed bill and one found at the bank are the same. 'same': the names say so. 'maybe':
- * the names don't tell, and value and day agree (counted once, and said on the screen). Names that
- * say different kinds of bill are never the same.
+ * Whether a typed bill and one found at the bank are to be counted once. 'same': the names say so.
+ * 'maybe': only kind, value or day suggest it (said on the screen). Neither means it is paid: that
+ * is `proves`. Names that say different kinds of bill are never the same.
  */
 export function sameBill(typed: Known, found: Found): 'same' | 'maybe' | null {
   if (typed.kind !== found.kind) return null;
   const mine = billClass(typed.description);
-  const theirs = billClass(found.name);
-  if (mine && theirs && mine !== theirs) return null;
-  if (sharesWord(typed, found)) return 'same';
-  // The same kind of bill, unless the values are worlds apart (a second job, a second plan).
+  const theirs = classOf(found);
+  if (mine && theirs && !sameClass(mine, theirs)) return null;
+  const utility = isUtility(mine ?? theirs);
   const ratio = found.amount / Math.max(1, Math.abs(typed.amount));
-  if (mine && mine === theirs) return ratio >= 0.4 && ratio <= 2.5 ? 'same' : null;
+  // Much dearer or cheaper under the same name is another charge (an extra fee, a second plan).
+  const near = utility ? ratio >= 0.4 && ratio <= 2.5 : ratio >= 0.7 && ratio <= 1.45;
+  if (sharesWord(typed, found)) return near ? 'same' : null;
+  if (mine && theirs) return !near ? null : utility || mine === 'salario' ? 'same' : 'maybe';
   const off = offBy(typed, found);
   const apart = dayGap(typed.day, found.day);
   // Salary comes under the employer's name.
   if (mine === 'salario') return off <= 0.3 && apart <= 5 ? 'maybe' : null;
+  // The bills of the house are not paid to a person.
+  if (isUtility(mine) && found.person) return null;
+  if ((mine === 'internet' || mine === 'telefone') && isCarrier(found.name)) return off <= 0.25 && apart <= 7 ? 'maybe' : null;
   // The bank says which bill it is and the typed one says nothing: only nearly the same value and day.
-  if (!mine && theirs) return off <= 0.03 && apart <= 3 ? 'maybe' : null;
+  if (!mine && theirs) return off <= 0.03 && apart <= 5 ? 'maybe' : null;
+  // Rent, fees and tuition are raised once a year and the typed value stays behind.
+  if ((mine === 'aluguel' || mine === 'condominio' || mine === 'escola') && off <= 0.2 && apart <= 5) return 'maybe';
   return off <= 0.1 && apart <= 7 ? 'maybe' : null;
 }
 
-/** Each typed bill takes at most one of the found ones (the closest); a salary takes all its parts. */
-function matchTyped(rules: Recurrence[], series: Series[], decisions: Map<string, SubscriptionStatus>) {
+/** Strong proof that this charge of a found bill is the typed one being paid. */
+function proves(rule: Recurrence, item: Series, charge: Charge, alone: boolean) {
+  const mine = billClass(rule.description);
+  const ratio = charge.amount / Math.max(1, Math.abs(rule.amount));
+  const usual = ratio >= 0.85 && ratio <= 1.15;
+  if (usual && (sharesWord(rule, item) || mine === 'salario')) return true;
+  const theirs = classOf(item);
+  return isUtility(mine) && theirs === mine && alone && dayGap(dayOfMonth(charge.date), rule.day) <= 7 && ratio >= 0.5 && ratio <= 3;
+}
+
+/**
+ * Each typed bill takes at most one of the found ones (the closest); a salary takes all its parts.
+ * One the bank already ties to its own payee takes none.
+ */
+function matchTyped(rules: Recurrence[], series: Series[], decisions: Map<string, SubscriptionStatus>, linked: ReadonlySet<string>) {
+  const free = rules.filter((rule) => !linked.has(rule.id));
   const pairs = series.filter((item) => decisions.get(`separada:${item.key}`) !== 'confirmed')
-    .flatMap((item) => rules.flatMap((rule) => {
+    .flatMap((item) => free.flatMap((rule) => {
       const level = sameBill(rule, item);
       if (!level) return [];
-      const rank = level === 'maybe' ? 2 : sharesWord(rule, item) ? 0 : 1;
+      const rank = sharesWord(rule, item) ? 0 : level === 'same' ? 1 : 2;
       return [{ item, rule, level, rank }];
     }))
     .sort((a, b) => a.rank - b.rank || offBy(a.rule, a.item) - offBy(b.rule, b.item) || dayGap(a.rule.day, a.item.day) - dayGap(b.rule.day, b.item.day));
@@ -308,11 +380,16 @@ function matchTyped(rules: Recurrence[], series: Series[], decisions: Map<string
   return matched;
 }
 
+/** Typed bills the bank has already tied to a payment. */
+export const linkedRules = (history: PastEntry[]) =>
+  new Set(history.flatMap((entry) => entry.recurrenceId ? [entry.recurrenceId] : []));
+
 /** The decision that leaves this one out: the whole payee, or this part of it. */
 function ignoredBy(item: Series, decisions: Map<string, SubscriptionStatus>) {
   if (decisions.get(item.payee) === 'ignored') return item.payee;
+  if (decisions.get(item.key) === 'ignored') return item.key;
   for (const [key, status] of decisions) {
-    if (status !== 'ignored' || !key.startsWith(`${item.payee}#`)) continue;
+    if (status !== 'ignored' || !key.startsWith(`${item.payee}#`) || key[item.payee.length + 1] === 'n') continue;
     const value = Number(key.slice(item.payee.length + 2));
     if (key[item.payee.length + 1] === 'd' ? dayGap(value, item.day) <= 5 : Math.abs(item.amount - value) <= 0.15 * value) return key;
   }
@@ -383,16 +460,26 @@ function fixedSeries(
     const kindOfBill = billClass(latest.description);
     const household = latest.amount < 0 && (Boolean(kindOfBill && kindOfBill !== 'salario') || category === 'moradia');
     const person = !salary && !household && (isTransfer(latest.description) || category === 'transferencias');
+    const known = Boolean(kindOfBill) || category === 'moradia';
+    const utility = latest.amount < 0 && isUtility(kindOfBill);
     const charges = entries.map((entry) => ({ date: entry.date, amount: Math.abs(entry.amount) }));
-    const parts = partsOf(charges, { household, salary, person });
-    // A bill can come much dearer; an extra Pix to a person or a bonus is not this month's payment.
-    payWithOthers(parts, charges, person || latest.amount > 0 ? 1.6 : 3);
+    const traits = { household, salary, person, known, utility };
+    let parts = partsOf(charges, traits);
+    // Odd charges this month don't undo a bill seen until last month: it would vanish unpaid.
+    // One more of the usual value on another day is not odd: it says the pattern was chance.
+    if (!parts.length) {
+      const current = charges.filter((charge) => charge.date.slice(0, 7) === today.slice(0, 7));
+      const earlier = partsOf(charges.filter((charge) => !current.includes(charge)), traits);
+      const odd = (charge: Charge) => earlier.every((part) => Math.abs(charge.amount - part.amount) > 0.1 * part.amount);
+      if (current.length > 1 || current.some(odd)) parts = earlier;
+    }
+    settle(parts, charges, utility);
 
     parts.forEach((item) => {
       const source = latest.accountId ?? latest.cardId ?? '';
       const newest = addDays(seen.get(source) ?? today, 3);
       const asOf = newest < today ? newest : today;
-      const next = shiftMonth([...item.months.keys()].sort().at(-1)!, 1);
+      const next = shiftMonth([...item.months.keys(), ...item.maybe.keys()].sort().at(-1)!, 1);
       // Stopped: the next one is well overdue (or nothing for a long time, whatever the bank did).
       if (asOf > addDays(dateInMonth(next, item.day), 20) || days(item.lastDate, today) > 100) return;
       const key = item.tag ? `${payee}#${item.tag}` : payee;
@@ -409,7 +496,9 @@ function fixedSeries(
         amount: item.amount,
         variable: item.variable,
         ...(latest.cardId && { cardId: latest.cardId }),
+        ...((person || isTransfer(latest.description)) && { person: true }),
         months: item.months,
+        maybe: item.maybe,
       });
     });
   }
@@ -421,7 +510,7 @@ function subscriptionSeries(byMerchant: Map<string, PastEntry[]>, list: Detected
   return list.filter((item) => !item.installments && item.status !== 'cancelled').map((item) => {
     const mine = byMerchant.get(item.key) ?? [];
     const charges = mine
-      .filter((entry) => Math.abs(-entry.amount - item.amount) <= 0.25 * item.amount)
+      .filter((entry) => [item.amount, item.previousAmount].some((value) => value && Math.abs(-entry.amount - value) <= 0.25 * value))
       .map((entry) => ({ date: entry.date, amount: -entry.amount }))
       .sort((a, b) => a.date.localeCompare(b.date));
     const day = dayOfMonth(item.lastDate);
@@ -439,6 +528,7 @@ function subscriptionSeries(byMerchant: Map<string, PastEntry[]>, list: Detected
       variable: false,
       ...(latest?.cardId && { cardId: latest.cardId }),
       months: byMonth(charges.length ? charges : [{ date: item.lastDate, amount: item.amount }], day),
+      maybe: new Map<string, Charge>(),
       ...(item.cadence === 'yearly' && { renews: item.nextDate.slice(0, 7) }),
     };
   });
@@ -481,44 +571,77 @@ export function detectSeries(history: PastEntry[], decisions: Map<string, Subscr
   ];
 }
 
-/**
- * What the bank already shows of each typed bill, month by month. Half of the value or more is the
- * bill (it came cheaper or dearer). A salary in parts leaves the rest to come.
- */
-function stillToCome(matched: ReturnType<typeof matchTyped>, series: Series[], expected: Map<string, number>) {
-  const paid = new Map<string, { rule: Recurrence; sum: number; parts: number }>();
+/** What the bank already shows of the typed bills, by "rule:month". */
+interface BankShows {
+  /** What is still to come when it is proven paid (0: all of it). */
+  expected: Map<string, number>;
+  /** A payment that may be it: it stays to pay. */
+  maybe: Map<string, Charge>;
+}
+
+function stillToCome(matched: ReturnType<typeof matchTyped>, series: Series[], { expected, maybe }: BankShows) {
+  const paid = new Map<string, { rule: Recurrence; sum: number }>();
   const parts = new Map<string, number>();
+  const payees = new Map<string, number>();
+  for (const item of series) payees.set(item.payee, (payees.get(item.payee) ?? 0) + 1);
   for (const item of series) {
-    const rule = matched.get(item.id)?.rule;
-    if (!rule) continue;
+    const match = matched.get(item.id);
+    if (!match) continue;
+    const { rule, level } = match;
     parts.set(rule.id, (parts.get(rule.id) ?? 0) + 1);
-    for (const [month, charge] of item.months) {
+    const alone = payees.get(item.payee) === 1;
+    for (const [month, charge] of [...item.maybe, ...item.months]) {
       const key = `${rule.id}:${month}`;
-      const known = paid.get(key);
-      paid.set(key, { rule, sum: (known?.sum ?? 0) + charge.amount, parts: (known?.parts ?? 0) + 1 });
+      const proven = item.months.get(month) === charge && level === 'same';
+      // A salary in parts: each one proven by its name, the value by their sum.
+      const part = proven && billClass(rule.description) === 'salario' && !alone;
+      if (part || (proven && proves(rule, item, charge, alone))) paid.set(key, { rule, sum: (paid.get(key)?.sum ?? 0) + charge.amount });
+      else if (charge.amount >= 0.5 * Math.abs(rule.amount) && charge.amount <= 3 * Math.abs(rule.amount)) maybe.set(key, charge);
     }
   }
   for (const [key, { rule, sum }] of paid) {
     const whole = Math.abs(rule.amount);
     if (sum >= 0.85 * whole) expected.set(key, 0);
     else if ((parts.get(rule.id) ?? 0) > 1) expected.set(key, whole - sum);
-    else if (sum >= 0.5 * whole) expected.set(key, 0);
+  }
+}
+
+/** A single payment that names the typed bill (no history yet): said, never taken as paid. */
+function namedPayments(rules: Recurrence[], series: Series[], entries: MonthEntry[], period: string, { expected, maybe }: BankShows) {
+  const inSeries = new Set(series.flatMap((item) => [...item.months.values(), ...item.maybe.values()])
+    .map((charge) => `${charge.date}:${charge.amount}`));
+  for (const rule of rules) {
+    const key = `${rule.id}:${period}`;
+    if (expected.has(key) || maybe.has(key)) continue;
+    const mine = billClass(rule.description);
+    const found = entries.find((entry) => {
+      const amount = Math.abs(entry.amount);
+      const theirs = billClass(entry.description);
+      return !entry.recurrenceId && fromBank.has(entry.source) && entry.kind === rule.kind && !inSeries.has(`${entry.date}:${amount}`)
+        && (mine && theirs ? sameClass(mine, theirs) : words(entry.description).some((word) => words(rule.description).includes(word)))
+        && amount >= 0.5 * Math.abs(rule.amount) && amount <= 3 * Math.abs(rule.amount) && dayGap(dayOfMonth(entry.date), rule.day) <= 10;
+    });
+    if (found) maybe.set(key, { date: found.date, amount: Math.abs(found.amount) });
   }
 }
 
 /**
- * The typed bills' planned charges, without what the bank already shows (never paid and to pay).
+ * The typed bills' planned charges: without what the bank proves paid, and saying what may be.
  * `asked`: "rule:month" with a bank match of its own, which keeps its way of being answered.
  */
-export function withoutPaid(entries: Entry[], expected: Map<string, number>, asked: ReadonlySet<string> = new Set()) {
+export function withoutPaid(entries: Entry[], { expected, maybe }: BankShows, asked: ReadonlySet<string> = new Set()) {
   return entries.flatMap((entry) => {
     if (entry.status !== 'planned' || entry.source !== 'recurrence' || !entry.recurrenceId) return [entry];
     const key = `${entry.recurrenceId}:${entry.date.slice(0, 7)}`;
+    if (asked.has(key)) return [entry];
     const left = expected.get(key);
-    if (left === undefined || asked.has(key)) return [entry];
-    return left ? [{ ...entry, amount: Math.sign(entry.amount) * left }] : [];
+    const hint = maybe.get(key);
+    const amount = left === undefined ? entry.amount : Math.sign(entry.amount) * left;
+    return amount ? [{ ...entry, amount, ...(hint && { maybePaid: hint }) }] : [];
   });
 }
+
+type MonthEntry = Pick<Entry, 'date' | 'description' | 'amount' | 'kind' | 'category' | 'source' | 'recurrenceId' | 'status'>;
 
 export interface DetectedMonth {
   recurrences: Recurrence[];
@@ -530,27 +653,30 @@ export interface DetectedMonth {
   subscriptions: string[];
   /** Counted once with a typed bill although the names don't tell (said on the screen). */
   together: SameBill[];
-  /** "rule:month" → what is still to come of a typed bill the bank already shows (0: all of it came). */
+  /** "rule:month" of typed bills: still to come when proven paid, and payments that may be them. */
   expected: Map<string, number>;
+  maybe: Map<string, Charge>;
 }
 
 /**
  * What the detected series add to `month`: paid ones are only listed (the bank's entry is already
  * in the totals); the ones not seen yet are planned, only from the current month on.
  */
-export function detectedInMonth({ series, decisions, rules, monthEntries, month, today, cards = new Map() }: {
+export function detectedInMonth({ series, decisions, rules, linked = new Set(), monthEntries, month, today, cards = new Map() }: {
   series: Series[];
   decisions: Map<string, SubscriptionStatus>;
   rules: Recurrence[];
+  /** Typed bills the bank has tied to a payment (linkedRules). */
+  linked?: ReadonlySet<string>;
   /** The month's entries already read: a typed one covers what was expected. */
-  monthEntries: Pick<Entry, 'date' | 'description' | 'amount' | 'kind' | 'category' | 'source' | 'recurrenceId'>[];
+  monthEntries: MonthEntry[];
   month: string;
   today: string;
   cards?: Map<string, CardDays>;
 }): DetectedMonth {
   const period = month.slice(0, 7);
   const current = today.slice(0, 7);
-  const result: DetectedMonth = { recurrences: [], planned: [], dismissed: [], subscriptions: [], together: [], expected: new Map() };
+  const result: DetectedMonth = { recurrences: [], planned: [], dismissed: [], subscriptions: [], together: [], expected: new Map(), maybe: new Map() };
   const typed = monthEntries.filter((entry) => !entry.recurrenceId && (entry.source === 'manual' || entry.source === 'installment')
     && (entry.kind === 'expense' || entry.kind === 'income'));
   const kept = series.filter((item) => {
@@ -560,8 +686,10 @@ export function detectedInMonth({ series, decisions, rules, monthEntries, month,
     }
     return !key;
   });
-  const matched = matchTyped(rules.filter((rule) => !rule.endMonth || rule.endMonth >= period), kept, decisions);
-  stillToCome(matched, kept, result.expected);
+  const running = rules.filter((rule) => !rule.endMonth || rule.endMonth >= period);
+  const matched = matchTyped(running, kept, decisions, linked);
+  stillToCome(matched, kept, result);
+  namedPayments(running, kept, monthEntries, period, result);
   for (const item of kept) {
     const paid = item.months.get(period);
     const months = [...item.months.keys()].sort();
@@ -572,7 +700,7 @@ export function detectedInMonth({ series, decisions, rules, monthEntries, month,
       const { rule, level } = match;
       if (level === 'maybe' && (paid || comes)) {
         result.together.push({
-          key: item.key, name: item.name, amount: paid?.amount ?? item.amount, ruleId: rule.id, ruleName: rule.description,
+          key: item.key, name: item.name, amount: paid?.amount ?? item.maybe.get(period)?.amount ?? item.amount, ruleId: rule.id, ruleName: rule.description,
           income: item.kind === 'income', subscription: item.category === 'Assinaturas',
         });
       }
@@ -583,7 +711,8 @@ export function detectedInMonth({ series, decisions, rules, monthEntries, month,
     // A typed entry covers it when the names say so, or it is the very same value, day and category.
     if (comes && typed.some((entry) => {
       const known = { description: entry.description, amount: entry.amount, kind: entry.kind as Recurrence['kind'], category: entry.category, day: dayOfMonth(entry.date) };
-      return sameBill(known, item) === 'same' || (known.kind === item.kind && offBy(known, item) <= 0.005 && dayGap(known.day, item.day) <= 3
+      return sameBill(known, item) === 'same' || (entry.status === 'planned' && known.kind === item.kind
+        && offBy(known, item) <= 0.005 && dayGap(known.day, item.day) <= 3
         && !vague.has(descriptionKey(entry.category)) && descriptionKey(entry.category) === descriptionKey(item.category));
     })) continue;
 
@@ -607,7 +736,9 @@ export function detectedInMonth({ series, decisions, rules, monthEntries, month,
     });
     if (!comes) continue;
     const date = dateInMonth(period, item.day);
+    const hint = item.maybe.get(period);
     result.planned.push({
+      ...(hint && { maybePaid: hint }),
       id: `${id}:${period}`,
       date,
       description: item.name,

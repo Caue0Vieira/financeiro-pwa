@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { PanelDashboard as DashboardData } from "../../backend/panel";
 import { MatchQuestion, OldDataNotice, PartError } from "../components/BankNumbers";
-import { failed, matchFor, missingText, oldBank, paidByItself, partialBanks, questions, toPayNow } from "../numbers";
+import { failed, matchFor, missingText, oldBank, paidByItself, partialBanks, questions, toPayNow, totalDoubts } from "../numbers";
 import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
 import { Avatar, Entries, EntryBadge, EntryRow, Icon, type IconName } from "../components/common";
@@ -68,6 +68,9 @@ export default function Dashboard({
   const online = useOnline();
   const question = questions(data, matchActions.hidden)[0];
   const toPay = toPayNow(data);
+  const doubts = totalDoubts(data);
+  // The projected balance also counts what is to come in.
+  const balanceDoubts = totalDoubts(data, { income: true });
   const paidAlone = paidByItself(data);
   // Old data and no internet already have their own band on top: the line is only for a partial update.
   const partial = online && !oldBank(data.banks) ? partialBanks(data.banks) : [];
@@ -142,6 +145,7 @@ export default function Dashboard({
                   confirmado no mês
                 </p>
               )}
+              {balanceDoubts && <p className={balanceDoubts === doubts ? "home-doubt home-doubt-repeated" : "home-doubt"}>{balanceDoubts}</p>}
             </div>
             <HomeCardArt data={data} />
           </section>
@@ -181,6 +185,7 @@ export default function Dashboard({
               <dd>{toPay.incomplete ? "incompleto" : money(toPay.value)}</dd>
             </div>
           </dl>
+          {doubts && <small className="evo-warn">{doubts}</small>}
           {paidAlone > 0 && (
             <button type="button" className="text-button evo-link" onClick={() => navigate("commitments")}>
               <Icon name="checkCircle" size={15} /> {paidAlone === 1 ? "1 conta paga sozinha" : `${paidAlone} contas pagas sozinhas`}

@@ -2,7 +2,7 @@ import type { Account, Assistant, Card, Coverage, Dashboard, Entry, FinanceServi
 import { normalizePreferences } from '../notices.ts';
 import { buildSummary, fallbackText } from '../summary.ts';
 import { detectSubscriptions, lookbackDays } from '../subscriptions.ts';
-import { detectedInMonth, detectSeries, withoutPaid, type PastEntry } from '../detected.ts';
+import { detectedInMonth, detectSeries, linkedRules, withoutPaid, type PastEntry } from '../detected.ts';
 import { monthBudget } from '../budget.ts';
 import { prepareReceipt } from './receiptFile.ts';
 import { matchesSearch, normalizeTags, tagTotals } from '../search.ts';
@@ -250,9 +250,10 @@ export function createDemoService(): FinanceService {
         .map((entry) => ({ ...entry, source: entry.source === 'recurrence' ? 'recurrence' : 'statement' }));
       const detected = detectedInMonth({
         series: detectSeries(past, subscriptionDecisions, now, recurrences), decisions: subscriptionDecisions, rules: recurrences,
-        monthEntries: all, month: period, today: now, cards: new Map(cards.map((card) => [card.id, card])),
+        linked: linkedRules(past),
+        monthEntries: all.map((entry) => entry.status === 'confirmed' && entry.source !== 'recurrence' ? { ...entry, source: 'statement' as const } : entry), month: period, today: now, cards: new Map(cards.map((card) => [card.id, card])),
       });
-      all.splice(0, all.length, ...withoutPaid(all, detected.expected), ...detected.planned);
+      all.splice(0, all.length, ...withoutPaid(all, detected), ...detected.planned);
       const income = all.filter((entry) => entry.kind === 'income').reduce((sum, entry) => sum + entry.amount, 0);
       const lastSet = [...budgets].filter(([set]) => set < period).sort(([a], [b]) => b.localeCompare(a))[0];
       const cash = confirmed.filter((entry) => !entry.cardId);

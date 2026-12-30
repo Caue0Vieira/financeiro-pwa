@@ -51,6 +51,20 @@ function seriesOf(charges: Charge[]) {
   return series;
 }
 
+/** The run that ends at the latest charge, joined to the one before it when only the price changed. */
+function latestSeries(charges: Charge[]) {
+  const series = seriesOf(charges);
+  if (series.length > 2) return series;
+  const before = charges.slice(0, charges.indexOf(series[0]));
+  if (before.length < 3) return series;
+  const old = seriesOf(before);
+  const previous = old[old.length - 1];
+  const gap = days(previous.date, series[0].date);
+  const ratio = series[0].amount / previous.amount;
+  return old.length >= 3 && cadenceOf(old) === 'monthly' && gap >= 24 && gap <= 38 && ratio >= 0.5 && ratio <= 2
+    ? [...old, ...series] : series;
+}
+
 export function detectSubscriptions(
   groups: ChargeGroup[],
   decisions: Map<string, SubscriptionStatus>,
@@ -77,7 +91,7 @@ export function detectSubscriptions(
     if (!charges.length) continue;
     charges.sort((a, b) => a.date.localeCompare(b.date) || a.amount - b.amount);
     const decision = decisions.get(key);
-    const series = seriesOf(charges);
+    const series = latestSeries(charges);
     const last = series[series.length - 1];
     const pattern = cadenceOf(series);
     let cadence = pattern;

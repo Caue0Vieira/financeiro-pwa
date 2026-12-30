@@ -10,6 +10,7 @@ import { OpenFinanceGuide, OpenFinanceProblems } from "../components/OpenFinance
 import { usePhotoEditor } from "../components/PhotoEditor";
 import { PushSettings } from "../components/PushSettings";
 import { SettingsRow } from "../components/SettingsRow";
+import { savingName, useSavingName } from "../savingName";
 import { themeLabels, useTheme, type Theme } from "../theme/ThemeProvider";
 import type { FinanceCommands, Page, SettingsPage } from "../types";
 
@@ -77,14 +78,14 @@ function Personal({ data, commands, preview, email, showNotice }: Props) {
   const photo = usePhotoEditor(data.profile, commands, showNotice);
   /** What was typed; until then the field follows the name that is saved. */
   const [typed, setTyped] = useState<string>();
-  const [busy, setBusy] = useState(false);
+  const busy = useSavingName();
   const name = typed ?? data.profile.name;
   const changed = name.trim() !== "" && name.trim() !== data.profile.name.trim();
   return (
     <>
       <section className="panel cfg-card cfg-big-photo">
         <Avatar profile={data.profile} />
-        <button ref={photo.button} type="button" className="button secondary" aria-haspopup="dialog" onClick={photo.open}>
+        <button ref={photo.button} type="button" className="button secondary" aria-haspopup="dialog" disabled={busy} onClick={photo.open}>
           <Icon name="camera" size={17} /> Trocar foto
         </button>
       </section>
@@ -92,16 +93,15 @@ function Personal({ data, commands, preview, email, showNotice }: Props) {
         className="panel cfg-card"
         onSubmit={async (event) => {
           event.preventDefault();
-          setBusy(true);
           try {
-            await commands.saveProfile(name);
-            await commands.refresh();
+            await savingName(async () => {
+              await commands.saveProfile(name);
+              await commands.refresh();
+            });
             setTyped(undefined);
             showNotice("Perfil atualizado.");
           } catch (error) {
             showNotice(error instanceof Error ? error.message : "Não foi possível atualizar o perfil.", "error");
-          } finally {
-            setBusy(false);
           }
         }}
       >

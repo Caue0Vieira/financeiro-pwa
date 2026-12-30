@@ -3,6 +3,7 @@ import { Avatar, Icon, PageHeading, type IconName } from "../components/common";
 import { useIsAdmin } from "../components/AccountPanel";
 import { usePhotoEditor } from "../components/PhotoEditor";
 import { SettingsRow } from "../components/SettingsRow";
+import { useSavingName } from "../savingName";
 import { themeLabels, useTheme } from "../theme/ThemeProvider";
 import type { FinanceCommands, Page } from "../types";
 
@@ -25,6 +26,7 @@ export default function Profile({
 }) {
   const photo = usePhotoEditor(data.profile, commands, showNotice);
   const { theme } = useTheme();
+  const saving = useSavingName();
   const admin = useIsAdmin(preview ? undefined : commands.account);
   const row = (page: Page, icon: IconName, title: string, value?: string) => (
     <SettingsRow icon={icon} title={title} value={value} onClick={() => navigate(page)} />
@@ -34,7 +36,7 @@ export default function Profile({
       <PageHeading title="Perfil" />
       <div className="cfg-col">
         <section className="panel cfg-id">
-          <button ref={photo.button} type="button" className="cfg-photo" aria-label="Alterar foto de perfil" aria-haspopup="dialog" onClick={photo.open}>
+          <button ref={photo.button} type="button" className="cfg-photo" aria-label="Alterar foto de perfil" aria-haspopup="dialog" disabled={saving} onClick={photo.open}>
             <Avatar profile={data.profile} />
             <i aria-hidden="true"><Icon name="camera" size={13} /></i>
           </button>

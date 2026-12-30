@@ -62,7 +62,7 @@
   .more-shortcut:hover > svg, .more-account button:hover { color: var(--accent); }
   .more-shortcut:first-child:hover > svg { color: #fff; }
 }
-.more-shortcut:active, .more-account button:active { opacity: .84; }
+.more-shortcut:not(:disabled):active, .more-account button:not(:disabled):active { opacity: .84; }
 .more-shortcut:focus-visible, .more-account button:focus-visible { outline-offset: 2px; }
 .commitments, [data-page="commitments"] .page-heading, [data-page="commitment-detail"] .page-heading { max-width: 850px; }
 /* Month view: each kind of commitment collapses to a line with its total. */
@@ -100,6 +100,7 @@
   background: var(--accent-soft);
 }
 .commitments-summary h2 { font-size: .9rem; }
+.commitments-summary > div > small { display: block; margin-top: 4px; font-size: .76rem; }
 .commitments-summary > div > strong {
   display: block;
   margin-top: 4px;
@@ -233,6 +234,7 @@
 .analysis-total > strong { font: 730 2.15rem/1.12 var(--display); letter-spacing: -.035em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .analysis-total > p { display: flex; gap: 4px; align-items: center; font-size: .8rem; font-weight: 700; }
 .expense-change { color: var(--danger); }
+.analysis-total > .stale-total { color: var(--muted); font-weight: 645; }
 .spend-chart { display: grid; grid-template-columns: 42px minmax(0, 1fr); }
 .spend-axis { display: flex; flex-direction: column; justify-content: space-between; margin: -6px 0 19px; color: var(--muted); font-size: .69rem; }
 .spend-plot { position: relative; display: flex; min-width: 0; }
@@ -546,8 +548,17 @@
 .pluggy-order { margin: 0 0 12px; font-size: .84rem; }
 .pluggy-webhook { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
 .pluggy-webhook h3 { margin: 0 0 4px; font-size: .9rem; }
-.pluggy-webhook-url { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
-.pluggy-webhook-url input { flex: 1; min-width: 0; min-height: 46px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.webhook-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.pluggy-webhook + .pluggy-app-actions { margin-top: 8px; }
+.webhook-field { position: relative; display: flex; flex: 1; min-width: 0; align-items: center; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.webhook-field:focus-within { border-color: var(--accent); }
+.webhook-field input { flex: 1; width: 0; min-width: 0; min-height: 44px; padding: 8px 4px 8px 12px; border: 0; background: transparent; color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; }
+.webhook-field .icon-button { color: var(--text); }
+.webhook-copied { position: absolute; right: 0; bottom: calc(100% + 4px); padding: 3px 9px; border-radius: 999px; background: var(--primary); color: var(--on-primary); font-size: .72rem; font-weight: 700; }
+.webhook-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.webhook-confirm .subtle { flex: 1 1 100%; font-size: .8rem; }
+.pluggy-app-actions .pluggy-remove { margin-left: auto; }
+.pluggy-app-actions + .subtle { margin-top: 8px; font-size: .8rem; }
 .pluggy-app { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .pluggy-app h3 { margin: 0 0 4px; font-size: .9rem; }
 .pluggy-app .form-details { border-top: 0; }
@@ -654,7 +665,7 @@
 .receipt-file { display: grid; place-items: center; align-content: center; gap: 4px; height: 100%; color: var(--accent); font-weight: 700; font-size: .78rem; }
 .receipt-name { font-size: .76rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .receipt-list small { color: var(--muted); font-size: .7rem; }
-.receipt-list .text-button { justify-self: start; padding: 0; font-size: .76rem; }
+.receipt-list .button { justify-self: start; }
 .receipt-add { justify-self: start; cursor: pointer; }
 .receipt-add.disabled { opacity: .55; pointer-events: none; }
 .receipt-add:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
@@ -687,6 +698,40 @@
 .portfolio-name > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .portfolio-name .badge { flex: none; padding: 1px 7px; font-size: .66rem; }
 .portfolio-short { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.portfolio-detail { display: grid; gap: 2px; padding: 0 0 10px 52px; color: var(--muted); font-size: .78rem; line-height: 1.4; }
+.silent-action { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0 10px; color: var(--muted); font-size: .8rem; line-height: 1.4; }
+.silent-action > span { flex: 1 1 150px; min-width: 0; }
+.portfolio-note.portfolio-error { color: var(--text); font-weight: 700; }
+.portfolio-note.portfolio-error.indented { padding-left: 52px; }
+.position-redeem { display: grid; gap: 6px; margin-top: 8px; }
+.position-about { margin: 0 0 12px; font-size: .82rem; }
+.position-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin: 0; }
+.position-facts dt { color: var(--muted); font-size: .76rem; }
+.position-facts dd { margin: 2px 0 0; font-size: 1.05rem; font-weight: 760; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.position-facts .position-result { grid-column: 1 / -1; }
+.position-note { margin: 12px 0 0; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; font-size: .8rem; line-height: 1.45; }
+.position-extra { display: grid; gap: 2px; margin-top: 10px; color: var(--muted); font-size: .76rem; line-height: 1.4; }
+.position-heading { margin: 16px 0 4px; font-size: .9rem; }
+.position-trades { margin: 0; padding: 0; list-style: none; }
+.position-trades li { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 48px; border-top: 1px solid var(--line); font-size: .86rem; font-variant-numeric: tabular-nums; }
+.position-trades li > span { display: grid; min-width: 0; }
+.position-trades small { color: var(--muted); font-size: .75rem; }
+.position-more { width: 100%; margin-top: 8px; }
 .portfolio-plan { justify-content: space-between; }
-.portfolio-note .text-button { display: inline; min-height: 0; padding: 0 4px; font-weight: 700; }
+.portfolio-connect { margin-bottom: 10px; }
+
+/* Found in the bank's history, and typing by hand out of the way. */
+.commitment-by-hand { justify-self: center; align-self: center; color: var(--muted); font-size: .82rem; }
+.commitment-dismissed > summary { cursor: pointer; font-weight: 640; font-size: .86rem; }
+.commitment-dismissed ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.commitment-dismissed li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.commitment-dismissed li + li { border-top: 1px solid var(--line); }
+.commitment-dismissed li > span { min-width: 0; overflow-wrap: anywhere; }
+.commitment-dismissed p, .commitment-dismissed li > span { font-size: .8rem; }
+.commitment-dismissed li > button { flex: 0 0 auto; }
+.commitment-dismissed p { margin: 8px 0 0; }
+.detected-amount { margin: 0; font-size: 1.35rem; font-weight: 720; }
+.detected-charges { margin: 0 0 12px; padding: 0; list-style: none; }
+.detected-charges li { display: flex; justify-content: space-between; gap: 10px; padding-block: 8px; }
+.detected-charges li + li { border-top: 1px solid var(--line); }
+.detected-cancel { display: block; min-height: 44px; margin: 4px auto -8px; color: var(--muted); font-size: .82rem; }
+.budget-card .panel-head small { display: block; max-width: 34ch; margin-top: 4px; font-size: .78rem; opacity: .85; }

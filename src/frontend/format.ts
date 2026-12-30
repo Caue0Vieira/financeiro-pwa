@@ -15,6 +15,13 @@ export const dateLabel = (s: string) =>
         .toLocaleDateString("pt-BR", { day: "2-digit", month: "short" })
         .replace(".", "")
     : "";
+/** For what can be a year away. */
+export const dateWithYear = (s: string) =>
+  s
+    ? new Date(s + "T12:00:00")
+        .toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" })
+        .replace(".", "")
+    : "";
 export const kindLabel: Record<EntryKind, string> = {
   income: "Receita",
   expense: "Despesa",

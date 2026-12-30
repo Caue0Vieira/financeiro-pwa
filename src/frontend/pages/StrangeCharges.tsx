@@ -50,7 +50,10 @@ export default function StrangeCharges({ data, sources, notify, openEditor }: {
     const cards = [...document.querySelectorAll<HTMLElement>("[data-case]")];
     const card = cards.find((item) => item.dataset.case === focus.id) ?? cards[Math.min(focus.at, cards.length - 1)];
     const target = card?.querySelector<HTMLElement>(".evo-actions button") ?? document.querySelector<HTMLElement>(".evo-empty h2");
-    target?.focus();
+    // Not from someone who moved on to something else while it saved, and never by scrolling the page.
+    const active = document.activeElement;
+    const elsewhere = active?.closest("main") && !active.closest("[data-case]");
+    if (!elsewhere) target?.focus({ preventScroll: true });
     setFocus(null);
   }, [focus, busy]);
 

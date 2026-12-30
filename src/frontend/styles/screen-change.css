@@ -2,13 +2,17 @@
 .screens { position: relative; }
 .screens[data-moving] { isolation: isolate; overflow-x: clip; }
 .screens[data-moving] > .screen { position: relative; width: 100%; left: 0; }
-/* The glass that grows from the card, over the screen being left and under the one arriving. */
-.screen-surface { display: none; }
-.screens[data-moving] > .screen-surface:not(:empty) {
-  position: fixed;
-  inset: 0;
-  z-index: 1;
-  display: block;
-  pointer-events: none;
-  background: linear-gradient(var(--mat-regular), var(--mat-regular)), var(--bg-raised);
+/* A sliding layer holds its fixed children: the message box of the chat (fixed only on phones) is
+   pushed back to the edges of the window while it moves. */
+@media (max-width: 820px) {
+  .screens[data-moving] .assistant-composer { margin: 0 var(--pin-right) var(--pin-bottom) var(--pin-left); }
 }
+
+/* The browser's mark on a tap (a blue square) would stay in sight on a screen that is sliding away.
+   The controls that change screens answer with :active instead. */
+.assistant-bubble, .mobile-back, .home-quick-actions button, .more-shortcut, .more-account button,
+.screen :is(.home-avatar, .networth-card, .profile-budget, .profile-shortcut-tile, .card-row, .commitment-installment, .portfolio-row, .text-button, .button, .evo-fresh) {
+  -webkit-tap-highlight-color: transparent;
+}
+/* The others already had their own answer. */
+.screen :is(.home-avatar, .networth-card, .profile-budget, .profile-shortcut-tile, .card-row, .commitment-installment, .portfolio-row, .text-button, .evo-fresh):not(:disabled):active { opacity: .84; }

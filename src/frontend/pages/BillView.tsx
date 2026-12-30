@@ -9,7 +9,7 @@ import { BankIcon } from "../components/BankIcon";
 import { EntryBadge, Icon, PageHeading } from "../components/common";
 import { ListSkeleton, PanelSkeleton } from "../components/Skeleton";
 import { dateLabel, money, monthName } from "../format";
-import { bankMoment, failed, matchFor, paidBills, shortDay } from "../numbers";
+import { bankMoment, failed, lastEntryText, matchFor, paidBills, quietSince, shortDay } from "../numbers";
 import type { FinanceCommands, OpenEditor } from "../types";
 import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
@@ -45,6 +45,7 @@ export default function BillView({
   const card = data.cards.find((item) => item.id === cardId);
   const bank = data.accounts.find((account) => account.id === card?.accountId)?.name;
   const connection = data.banks?.find((item) => card?.accountId && item.accountIds.includes(card.accountId));
+  const quiet = quietSince(connection);
   const invoice = data.invoices.find((item) => item.cardId === cardId && item.month === month);
   const year = month.slice(0, 4);
   const { purchases, costs, reload } = useBillData(data, cardId, month, commands);
@@ -132,7 +133,7 @@ export default function BillView({
                     </dl>
                     <p className="evo-source">
                       <Icon name="shield" size={14} />
-                      {connection?.bankUpdatedAt ? `Número do banco, atualizado ${bankMoment(connection.bankUpdatedAt)}` : "Número do banco"}
+                      {quiet ? `Número do banco. ${lastEntryText(quiet)}` : connection?.bankUpdatedAt ? `Número do banco, atualizado ${bankMoment(connection.bankUpdatedAt)}` : "Número do banco"}
                     </p>
                   </>
                 ) : (

@@ -8,7 +8,8 @@
   padding: 11px 16px;
   border: 1px solid var(--line);
   border-radius: 11px;
-  background: var(--accent-soft);
+  /* Opaco por baixo da cor: no tema escuro ela é transparente e o título da tela aparecia através. */
+  background: linear-gradient(var(--accent-soft) 0 0), var(--bg-raised);
   color: var(--accent);
   box-shadow: var(--shadow);
   font-size: .88rem;

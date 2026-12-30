@@ -28,6 +28,7 @@ export type EditModal =
   | { type: "investment-movement"; item?: never }
   | { type: "investment-plan"; item?: InvestmentPlan }
   | { type: "recurrence"; item?: Recurrence }
+  | { type: "detected"; item: Recurrence }
   | { type: "settle"; item: Invoice }
   | { type: "invoice-dates"; item: Invoice }
   | { type: "target"; item?: SavingsTarget; name?: string }
@@ -46,7 +47,7 @@ export type CommitmentMode = "monthly" | "subscription" | "installments" | "once
 
 export type OpenEditor = (modal: EditModal) => void;
 
-export type FinanceCommands = Pick<
+export type FinanceCommands = Pick<FinanceService, "notices"> & Pick<
   FinanceService,
   "history" | "entries" | "search" | "tags" | "expenseRecurrences" | "investmentMovements" | "investmentPlan" | "investmentPerformance" | "investmentHistory" | "mutate" | "confirmImport" | "saveProfile" | "changePassword" | "dashboard" | "invoices" | "analysis" | "bankConnections" | "assistant" | "push" | "summaries" | "subscriptions" | "charges" | "receipts" | "account"
 > & Pick<PanelService, "bankNumbers"> & { refresh: () => Promise<void>; assistantHistoryScope: string };

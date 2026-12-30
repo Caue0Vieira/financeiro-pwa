@@ -1,13 +1,16 @@
 import type { Account, Assistant, Card, Coverage, Dashboard, Entry, FinanceService, Investment, InvestmentMovement, InvestmentPlan, Invoice, MonthlySummary, Profile, Receipt, PushNotifications, PushPreferences, Recurrence, SavingsTarget, SubscriptionStatus, Valuation, ChargeAnswer, ChargeStore } from '../contracts';
 import { normalizePreferences } from '../notices.ts';
 import { buildSummary, fallbackText } from '../summary.ts';
-import { detectSubscriptions } from '../subscriptions.ts';
+import { detectSubscriptions, lookbackDays } from '../subscriptions.ts';
+import { detectedInMonth, detectSeries, linkedRules, withoutPaid, type PastEntry } from '../detected.ts';
+import { monthBudget } from '../budget.ts';
 import { prepareReceipt } from './receiptFile.ts';
 import { matchesSearch, normalizeTags, tagTotals } from '../search.ts';
 import { addDays, currentMonth, dateInMonth, invoiceDates, shiftMonth, todayInSaoPaulo } from '../date.ts';
 import { spendingWindow, summarizeSpending } from './spending.ts';
 import { autoRecordDate, chargeDate, chargeInvoiceMonth, chargesInInvoice } from '../recurring.ts';
 import { demoPortfolio } from './demoInvestments.ts';
+import { demoNotices } from './demoNotices.ts';
 
 export function createDemoService(): FinanceService {
   const month = currentMonth();
@@ -29,6 +32,8 @@ export function createDemoService(): FinanceService {
   ];
   const investmentMovements: InvestmentMovement[] = [...portfolio.movements];
   let investmentPlan: InvestmentPlan | null = null;
+  /** Confirmed as redeemed, kept for the undo. */
+  const redeemed = new Map<string, Investment>();
   const savedInstallmentProposals = new Set<string>();
   const recurrences: Recurrence[] = [
     { id: 'internet', description: 'Internet residencial', amount: -11990, kind: 'expense', category: 'Moradia', startMonth: month, day: 26 },
@@ -109,6 +114,8 @@ export function createDemoService(): FinanceService {
     seed(dateInMonth(period, 3), 'NETFLIX.COM', -1490, 'expense', 'Assinaturas');
     seed(dateInMonth(period, 15), 'PG *SMART FIT', -11990, 'expense', 'Saúde');
     if (index === -1) seed(dateInMonth(period, 4), 'Google Gemini', -9699, 'expense', 'Assinaturas');
+    // A water bill that changes every month and nobody typed: detected as a fixed bill.
+    seed(dateInMonth(period, 27), 'Saneamento Exemplo água', [-8420, -9180, -7960, -10240, -8890][index + 5], 'expense', 'Moradia');
   }
   // Yearly: last year and this month.
   seed(dateInMonth(shiftMonth(month, -12), 2), 'Registro de domínio', -6990, 'expense', 'Assinaturas');
@@ -124,6 +131,8 @@ export function createDemoService(): FinanceService {
   seed(thisMonthDay(3), 'NETFLIX.COM', -1599, 'expense', 'Assinaturas');
   seed(dateInMonth(month, 2), 'Registro de domínio', -6990, 'expense', 'Assinaturas');
   seed(thisMonthDay(15), 'PG *SMART FIT', -11990, 'expense', 'Saúde');
+  seed(thisMonthDay(5), 'Salário', 625000, 'income', 'Salário');
+  seed(thisMonthDay(7), 'Aluguel', -188000, 'expense', 'Moradia');
   seed(recentDate(1), 'Cafeteria', -450, 'expense', 'Alimentação');
   seed(recentDate(2), 'Starbucks', -575, 'expense', 'Alimentação');
   seed(recentDate(2), 'Uber', -1240, 'expense', 'Transporte');
@@ -234,7 +243,20 @@ export function createDemoService(): FinanceService {
     async invoices(period) { return invoices(period); },
     async dashboard(period): Promise<Dashboard> {
       recordDue(period);
-      const { all, confirmed, income, expenses } = monthly(period);
+      const { all, confirmed, expenses } = monthly(period);
+      // As if the bank had brought every confirmed entry: what repeats is detected, nothing is typed.
+      const now = todayInSaoPaulo();
+      const past: PastEntry[] = entries
+        .filter((entry) => entry.status === 'confirmed' && entry.date <= now && entry.date >= addDays(now, -lookbackDays))
+        .map((entry) => ({ ...entry, source: entry.source === 'recurrence' ? 'recurrence' : 'statement' }));
+      const detected = detectedInMonth({
+        series: detectSeries(past, subscriptionDecisions, now, recurrences), decisions: subscriptionDecisions, rules: recurrences,
+        linked: linkedRules(past),
+        monthEntries: all.map((entry) => entry.status === 'confirmed' && entry.source !== 'recurrence' ? { ...entry, source: 'statement' as const } : entry), month: period, today: now, cards: new Map(cards.map((card) => [card.id, card])),
+      });
+      all.splice(0, all.length, ...withoutPaid(all, detected), ...detected.planned);
+      const income = all.filter((entry) => entry.kind === 'income').reduce((sum, entry) => sum + entry.amount, 0);
+      const lastSet = [...budgets].filter(([set]) => set < period).sort(([a], [b]) => b.localeCompare(a))[0];
       const cash = confirmed.filter((entry) => !entry.cardId);
       const upcoming = all.filter((entry) => entry.status === 'planned').sort((a, b) => a.date.localeCompare(b.date));
       const categoryTotals = new Map<string, number>();
@@ -252,7 +274,10 @@ export function createDemoService(): FinanceService {
           + monthInvoices.reduce((sum, invoice) => sum + Math.max(0, invoice.total - invoice.paid), 0),
         projectedSurplus: income + all.filter(isExpense).reduce((sum, entry) => sum + entry.amount, 0),
         goal: goals.get(period) ?? 0,
-        budget: budgets.get(period) ?? 0,
+        ...monthBudget({
+          month: period, own: budgets.get(period), history: past, today: now,
+          lastSet: lastSet && { month: lastSet[0], amount: lastSet[1] },
+        }),
         targets: targets.map((target) => ({ ...target })),
         valuations: portfolioHistory(),
         saved: confirmed.filter((entry) => entry.kind === 'saving').reduce((sum, entry) => sum - entry.amount, 0),
@@ -270,7 +295,12 @@ export function createDemoService(): FinanceService {
           return { month: previous, income: received, expenses: summary.expenses };
         }),
         categories: Array.from(categoryTotals, ([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount),
-        accounts: [...accounts], cards: [...cards], investments: [...investments], recurrences: [...recurrences],
+        accounts: [...accounts], cards: [...cards], investments: [...investments],
+        recurrences: [...recurrences, ...detected.recurrences],
+        dismissedBills: detected.dismissed,
+        countedSubscriptions: detected.subscriptions,
+        together: detected.together,
+        redeemedInvestments: [...redeemed.values()].map(({ id, name }) => ({ id, name, redeemedOn: today })),
         invoices: monthInvoices, coverage: coverage.filter((item) => item.month === period),
         summary: dismissedSummaries.has(lastMonth()) ? null : summaryOf(lastMonth()),
         categoryBudgets: [...categoryBudgets].map(([category, amount]) => ({ category, amount }))
@@ -396,6 +426,23 @@ export function createDemoService(): FinanceService {
           for (const movement of investmentMovements.filter(({ investmentId }) => investmentId === action.id))
             remove(investmentMovements, movement.id);
           return;
+        case 'confirmInvestmentRedeemed': {
+          const held = investments.find(({ id }) => id === action.id);
+          if (!held?.bankSilentSince) {
+            if (redeemed.has(action.id)) return;
+            throw new Error('Este investimento não está esperando confirmação de resgate.');
+          }
+          redeemed.set(held.id, held);
+          remove(investments, held.id);
+          return;
+        }
+        case 'undoInvestmentRedeemed': {
+          const held = redeemed.get(action.id);
+          if (!held) throw new Error('Não há resgate recente para desfazer neste investimento.');
+          redeemed.delete(action.id);
+          put(investments, held);
+          return;
+        }
         case 'saveInvestmentMovement':
           if (!investments.some(({ id }) => id === action.movement.investmentId))
             throw new Error('Investimento não encontrado.');
@@ -554,6 +601,7 @@ export function createDemoService(): FinanceService {
       if (profile.avatarUrl) URL.revokeObjectURL(profile.avatarUrl);
       profile.avatarUrl = avatar ? URL.createObjectURL(avatar) : undefined;
     },
+    notices: demoNotices(),
     async changePassword() { throw new Error('A senha fica disponível na sua conta autenticada.'); },
     assistant: demoAssistant,
     push: demoPush(),

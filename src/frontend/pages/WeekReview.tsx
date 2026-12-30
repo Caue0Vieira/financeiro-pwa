@@ -89,7 +89,7 @@ export default function WeekReview({
             : dueDate === addDays(today, 1) ? "Fatura vence amanhã"
             : `Fatura vence ${dayName(dueDate)}`;
           return (
-            <button type="button" className="transaction card-row" key={`${cardId}:${month}`} data-opens="bill" onClick={() => openBill(cardId, month)}>
+            <button type="button" className="transaction card-row" key={`${cardId}:${month}`} onClick={() => openBill(cardId, month)}>
               <BankIcon bank={data.accounts.find(({ id }) => id === card?.accountId)?.name} />
               <span className="transaction-info"><strong>{card?.name ?? "Cartão"}</strong><span>{when}</span></span>
               <span className="transaction-amount">{money(remaining)}</span>

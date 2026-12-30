@@ -93,15 +93,16 @@ test('"lançar sozinho" records the charge once its day comes, in the current mo
 test('demo salary marked "lançar sozinho" becomes a confirmed entry once', async () => {
   const service = createDemoService();
   const month = currentMonth();
-  const recurrence = { description: 'Salário fixo', amount: 500000, kind: 'income', category: 'Salário', startMonth: month, day: 1 };
+  // Not the demo's salary, which the bank already shows this month and so is not expected twice.
+  const recurrence = { description: 'Mesada fixa', amount: 50000, kind: 'income', category: 'Outros', startMonth: month, day: 1 };
   await service.mutate({ type: 'saveRecurrence', recurrence });
   const before = await service.dashboard(month);
-  const rule = before.recurrences.find(({ description }) => description === 'Salário fixo');
+  const rule = before.recurrences.find(({ description }) => description === 'Mesada fixa');
   assert.ok(before.upcoming.some(({ recurrenceId }) => recurrenceId === rule.id));
   await service.mutate({ type: 'saveRecurrence', recurrence: { ...rule, autoRecord: true }, effectiveMonth: shiftMonth(month, 1) });
   const after = await service.dashboard(month);
-  assert.equal(after.recurrences.filter(({ description }) => description === 'Salário fixo').length, 1);
+  assert.equal(after.recurrences.filter(({ description }) => description === 'Mesada fixa').length, 1);
   assert.ok(!after.upcoming.some(({ recurrenceId }) => recurrenceId === rule.id));
-  assert.equal(after.received, before.received + 500000);
+  assert.equal(after.received, before.received + 50000);
   assert.equal((await service.dashboard(month)).received, after.received);
 });

@@ -37,7 +37,7 @@ export function ReviewCard({ entries, revision, visible, onOpen }: {
       {review.difference !== null && (
         <p><Difference value={review.difference} less="a menos que o normal" more="a mais que o normal" hidden={!visible} /></p>
       )}
-      <button type="button" className="text-button evo-link" data-opens="review" onClick={onOpen}>
+      <button type="button" className="text-button evo-link" onClick={onOpen}>
         Ver a revisão <Icon name="chevronRight" size={15} />
       </button>
     </section>

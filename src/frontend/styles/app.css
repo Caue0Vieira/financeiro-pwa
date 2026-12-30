@@ -17,18 +17,22 @@
   min-width: 0;
 }
 .main:focus, h1:focus { outline: none; }
+/* Out of sight until the keyboard reaches it: a shifted link could still show under the iPhone clock. */
 .skip-link {
   position: fixed;
   left: 1rem;
-  top: 1rem;
-  z-index: 10;
-  transform: translateY(-200%);
-  padding: .6rem 1rem;
+  top: max(1rem, env(safe-area-inset-top));
+  z-index: 50;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
   border-radius: 8px;
-  background: var(--surface);
+  background: var(--bg);
   color: var(--text);
 }
-.skip-link:focus { transform: none; }
+.skip-link:focus-visible { width: auto; height: auto; overflow: visible; clip-path: none; padding: .6rem 1rem; }
 
 .sidebar {
   background: var(--glass);
@@ -276,6 +280,10 @@
 .panel-head p { margin-top: 4px; font-size: .84rem; }
 .panel-head > .icon-button { margin: -7px -6px -7px 0; color: var(--accent); }
 .panel-head > .text-button { margin: -7px -7px -7px 0; }
+.panel-head > .button { margin-block: -7px; }
+.button.icon-only { width: 44px; flex: none; padding-inline: 0; }
+/* The bin is plainly red, also while blocked: the tap explains why. */
+.button.danger.icon-only { background: var(--trash-soft); color: var(--trash); }
 .glass-hero {
   isolation: isolate;
   position: relative;

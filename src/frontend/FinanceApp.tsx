@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LazyMotion, MotionConfig } from "motion/react";
-import type { Action, Invoice } from "../contracts";
+import type { Action, Invoice, Recurrence, SameBill, SubscriptionStatus } from "../contracts";
 import { paidQueue, withAnswered, type Answered } from "./paidConfirm";
 import type { PanelDashboard as DashboardData } from "../backend/panel";
 import { useMatchActions, undoMs } from "./useMatchActions";
@@ -10,6 +10,7 @@ import { Avatar, BackNavigation, Icon, MonthControl, PageHeading } from "./compo
 import { MobileNav, Sidebar } from "./components/Navigation";
 import { AssistantBubble } from "./components/AssistantBubble";
 import { PartError } from "./components/BankNumbers";
+import { linkTarget } from "../notices";
 import { ReviewCard } from "./components/ReviewCard";
 import { observeGoals } from "./nix/goals";
 import { PageSkeleton } from "./components/Skeleton";
@@ -19,6 +20,9 @@ import { lazyScreen, ScreenBoundary, ScreenReady, usePreloadScreens } from "./sc
 import { ThemeToggle } from "./components/ThemeToggle";
 import type { CommitmentView, EditModal, FinanceCommands, Page } from "./types";
 import { isSubscription } from "./commitments";
+import { isDetectedId } from "../detected";
+import { money } from "./format";
+import { DetectedSheet, detectedKind } from "./components/DetectedSheet";
 import "./styles/app.css";
 import "./styles/screens.css";
 import "./styles/dashboard.css";
@@ -29,7 +33,7 @@ import "./styles/screen-change.css";
 import "./styles/evo.css";
 import { useEntrance, useSpotlight } from "./motion/liquid";
 import { usePageGestures } from "./motion/gestures";
-import { prefersReducedMotion, useScreenChange, type Change } from "./motion/screens";
+import { changeBetween, prefersReducedMotion, useScreenChange, type Origin } from "./motion/screens";
 
 const motionFeatures = () => import("./motion/features").then((module) => module.default);
 
@@ -81,8 +85,6 @@ const toastVisibleMs = 1500;
 /** Pages of the phone tab bar, in order, for swiping between them. */
 const swipeTabs: Page[] = ["home", "analytics", "goals", "profile"];
 const toastExitMs = 180;
-/** Where a screen was opened from, to shrink back into it on leaving. */
-type Origin = { from: Page; opener?: number; scroll: number };
 /** Screens a link can open (`/?abrir=commitments`): push notifications and the manifest shortcuts. */
 const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "networth", "connections", "assistant", "profile", "subscriptions", "review", "stores", "charges", "installments"];
 export function pageFromLink(href: string): Page | undefined {
@@ -110,13 +112,16 @@ export default function FinanceApp({
   /** Invoices answered with "Já paguei" and not written yet: the screens show them as they will be. */
   const [answered, setAnswered] = useState<Answered>(() => new Map());
   const data = useMemo(() => withAnswered(panel, answered), [panel, answered]);
-  const [page, setPage] = useState<Page>(() => pageFromLink(window.location.href) ?? "home");
+  /** What the link that opened the app asks for beyond its screen (a notification's invoice or summaries). */
+  const [opened] = useState(() => linkTarget(window.location.href, data.cards));
+  const [page, setPage] = useState<Page>(() => (opened?.bill ? "bill" : pageFromLink(window.location.href) ?? "home"));
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
   const [activityMonth, setActivityMonth] = useState(data.month);
   const [commitmentView, setCommitmentView] = useState<CommitmentView>("fixed");
   /** Tab Orçamento e Análise opens on (the summary card goes straight to Análise). */
-  const [planningTab, setPlanningTab] = useState<"budget" | "analytics">("budget");
-  const trail = useRef<Page[]>([]);
+  const [planningTab, setPlanningTab] = useState<"budget" | "analytics">(opened?.summaries ? "analytics" : "budget");
+  // Back from an invoice opened by a link goes to Contas a pagar.
+  const trail = useRef<Page[]>(opened?.bill ? ["commitments"] : []);
   const [modal, setModal] = useState<EditModal>();
   const [notice, setNotice] = useState<Notice>();
   const [balanceVisible, setBalanceVisible] = useState(true);
@@ -132,37 +137,11 @@ export default function FinanceApp({
   useEntrance(shell);
   const screens = useScreenChange(page, focusHeading);
   const origins = useRef<Partial<Record<Page, Origin>>>({});
-  /** The `data-opens` element of the tap being handled. */
-  const tapped = useRef<{ page: string; index: number }>(undefined);
-  function rememberTap(target: EventTarget) {
-    const opener = (target as Element).closest<HTMLElement>("[data-opens]");
-    const name = opener?.dataset.opens;
-    const siblings = opener?.closest(".screen")?.querySelectorAll(`[data-opens="${name}"]`);
-    tapped.current = opener && name && siblings ? { page: name, index: [...siblings].indexOf(opener) } : undefined;
-    window.setTimeout(() => { tapped.current = undefined; });
-  }
-  /**
-   * How to go from one screen to the other. Tabs slide in the order of the tab bar; a screen opened by a
-   * card grows from it and shrinks back; the chat does so from the Nix bubble; the others slide, forward
-   * when opened and backward on leaving.
-   */
-  function changeBetween(from: Page, to: Page, back: boolean): Change | undefined {
+  /** How to go from one screen to the other; without animation they just switch. */
+  function slideTo(from: Page, to: Page, back: boolean) {
     if (from === to || prefersReducedMotion()) return undefined;
-    const [start, end] = [swipeTabs.indexOf(from), swipeTabs.indexOf(to)];
-    if (start >= 0 && end >= 0) return { from, to, kind: "push", direction: end > start ? 1 : -1 };
-    const origin = origins.current[from];
-    const returning = origin?.from === to && (back || to === "home");
-    if (returning && origin.opener !== undefined) return { from, to, kind: "grow", direction: -1, opener: origin.opener };
-    if (from === "assistant") return { from, to, kind: "grow", direction: -1 };
-    if (!back && tapped.current?.page === to) return { from, to, kind: "grow", direction: 1, opener: tapped.current.index };
-    if (to === "assistant") return { from, to, kind: "grow", direction: 1 };
-    return { from, to, kind: "push", direction: back || to === "home" ? -1 : 1 };
+    return changeBetween(from, to, back, swipeTabs, origins.current[from]);
   }
-  /** Shrinking back needs the screen where it was; the others open at the top. */
-  const scrollOf = (change: Change) => {
-    const origin = origins.current[change.from];
-    return change.kind === "grow" && change.direction === -1 && origin?.from === change.to ? origin.scroll : 0;
-  };
   const pullIndicator = useRef<HTMLDivElement>(null);
   const swipeIndicator = useRef<HTMLDivElement>(null);
   // Swiping sideways walks the tab bar on its pages and goes back everywhere else.
@@ -183,9 +162,9 @@ export default function FinanceApp({
     },
     onHold: (direction) => {
       const target = swipeTarget(direction);
-      const change = target && changeBetween(page, target === "back" ? trail.current.at(-1) ?? "home" : target, target === "back");
+      const change = target && slideTo(page, target === "back" ? trail.current.at(-1) ?? "home" : target, target === "back");
       if (!change) return false;
-      screens.hold(change, scrollOf(change));
+      screens.hold(change);
       return true;
     },
     onDrag: screens.drag,
@@ -208,15 +187,24 @@ export default function FinanceApp({
   // Goals are watched on every load, so a deposit made from any screen can cross its target.
   useEffect(() => { observeGoals(data.targets); }, [data.targets]);
 
+  /** Opens what a notification points to (`/?abrir=…`), tapped on the phone or in the list. */
+  function openLink(url: string) {
+    const target = pageFromLink(url);
+    if (!target) return;
+    const extra = linkTarget(url, data.cards);
+    if (extra?.bill) return openBill(extra.bill.cardId, extra.bill.month);
+    navigate(target);
+    if (extra?.summaries) setPlanningTab("analytics");
+  }
+
   // A tapped notification while the app is open: the service worker asks for the screen.
-  const navigateRef = useRef(navigate);
-  navigateRef.current = navigate;
+  const openLinkRef = useRef(openLink);
+  openLinkRef.current = openLink;
   useEffect(() => {
     const worker = navigator.serviceWorker;
     if (!worker) return;
     const onMessage = (event: MessageEvent) => {
-      const target = event.data?.type === "open" && typeof event.data.url === "string" ? pageFromLink(event.data.url) : undefined;
-      if (target) navigateRef.current(target);
+      if (event.data?.type === "open" && typeof event.data.url === "string") openLinkRef.current(event.data.url);
     };
     worker.addEventListener("message", onMessage);
     return () => worker.removeEventListener("message", onMessage);
@@ -228,6 +216,8 @@ export default function FinanceApp({
     const heading = main.current?.querySelector<HTMLElement>(`.screen[data-page="${page}"] h1`);
     if (!heading) return false;
     moveFocus.current = false;
+    // The person already touched something on the new screen: leave the focus there.
+    if (heading.closest(".screen")?.contains(document.activeElement)) return true;
     heading.focus({ preventScroll: true });
     return true;
   }
@@ -239,9 +229,9 @@ export default function FinanceApp({
   }
 
   function changeTo(next: Page, back = false) {
-    const change = changeBetween(page, next, back);
-    if (!back && next !== "home") origins.current[next] = { from: page, opener: change?.direction === 1 ? change.opener : undefined, scroll: window.scrollY };
-    screens.start(change, change ? scrollOf(change) : 0);
+    const change = slideTo(page, next, back);
+    if (!back && next !== "home") origins.current[next] = { from: page, scroll: window.scrollY };
+    screens.start(change);
     setPage(next);
   }
 
@@ -275,7 +265,7 @@ export default function FinanceApp({
   }
 
   /** "Fatura do banco" of one card and invoice month, opened from Bancos, Contas a pagar or Início. */
-  const [billRef, setBillRef] = useState<{ cardId: string; month: string }>();
+  const [billRef, setBillRef] = useState<{ cardId: string; month: string } | undefined>(opened?.bill);
   function openBill(cardId: string, billMonth: string) {
     setBillRef({ cardId, month: billMonth });
     if (billMonth !== month) onMonth(billMonth);
@@ -294,8 +284,51 @@ export default function FinanceApp({
 
   function openEditor(next: EditModal) {
     setEditorError("");
-    setModal(next);
+    // What was found in the history has nothing to edit: its sheet only says where it came from.
+    const found = next.type === "recurrence" ? next.item?.detected && next.item
+      : next.type === "entry" && isDetectedId(next.item?.recurrenceId)
+        ? data.recurrences.find((rule) => rule.id === next.item!.recurrenceId) : undefined;
+    setModal(found ? { type: "detected", item: found } : next);
   }
+
+  /** "Não é conta fixa" (ignored, remembered), "Cancelei" and the way back from them. */
+  async function decideDetected(key: string, status: SubscriptionStatus | null, message: string, undo?: () => void) {
+    const detector = commands.subscriptions;
+    if (!detector || busy) return;
+    setBusy(true);
+    try {
+      await detector.decide(key, status);
+    } catch {
+      showNotice(navigator.onLine ? "Não foi possível salvar. Tente de novo." : "Sem conexão. Tente quando a internet voltar.", "error");
+      setBusy(false);
+      return;
+    }
+    setModal(undefined);
+    showNotice(message, "success", undo);
+    try {
+      await commands.refresh();
+    } catch {
+      // The app shell exposes the refresh failure and retry.
+    } finally {
+      setBusy(false);
+    }
+  }
+  // The undo of a notice runs after later renders: it must not keep this one's busy flag.
+  const undoDetected = useRef(decideDetected);
+  undoDetected.current = decideDetected;
+  const restoreDetected = (key: string, name: string) => void undoDetected.current(key, null, `${name} voltou a ser contada.`);
+  const dismissDetected = (rule: Recurrence) => void decideDetected(
+    rule.detected!.key, "ignored", `${rule.description} não é mais contada como ${detectedKind(rule)}.`,
+    () => restoreDetected(rule.detected!.key, rule.description),
+  );
+  const separateDetected = (pair: SameBill) => void decideDetected(
+    `separada:${pair.key}`, "confirmed", `${pair.name} passou a ser contada à parte de ${pair.ruleName}.`,
+    () => void undoDetected.current(`separada:${pair.key}`, null, `${pair.name} e ${pair.ruleName} voltaram a contar uma vez.`),
+  );
+  const cancelDetected = (rule: Recurrence) => void decideDetected(
+    rule.detected!.key, "cancelled", `${rule.description} marcada como cancelada. Se cobrar de novo, o aviso aparece em Assinaturas.`,
+    () => void undoDetected.current(rule.detected!.key, "confirmed", `${rule.description} voltou a ser contada.`),
+  );
 
   async function mutate(action: Action, savedMonth?: string) {
     if (busy) return;
@@ -411,6 +444,7 @@ export default function FinanceApp({
       <Planning
         key={planningTab}
         initialTab={planningTab}
+        onRetry={commands.refresh}
         placeholder={monthPending}
         summaries={commands.summaries}
         analyticsTop={(
@@ -517,12 +551,16 @@ export default function FinanceApp({
       />
     ),
     "commitment-detail": (
-      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} refresh={commands.refresh} confirmPaid={paid.confirm} />
+      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} refresh={commands.refresh} confirmPaid={paid.confirm} onRestore={restoreDetected} onSeparate={separateDetected} />
     ),
-    investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} />,
+    investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} onChanged={commands.refresh} />,
     networth: <NetWorth data={data} navigate={navigate} />,
     goals: <Goals data={data} openEditor={openEditor} />,
-    subscriptions: <Subscriptions detector={commands.subscriptions} showNotice={showNotice} />,
+    subscriptions: (
+      <Subscriptions detector={commands.subscriptions} loadRules={commands.expenseRecurrences} rulesVersion={data.recurrences}
+        counted={data.countedSubscriptions} together={data.together} onEditRule={(item) => openEditor({ type: "recurrence", item })}
+        showNotice={showNotice} onChanged={commands.refresh} />
+    ),
     assistant: <Assistant data={data} commands={commands} showNotice={showNotice} />,
     import: (
       <>
@@ -552,7 +590,7 @@ export default function FinanceApp({
   return (
     <MotionConfig reducedMotion="user">
       <LazyMotion features={motionFeatures}>
-      <div className="app-shell" data-page={page} ref={shell} onClickCapture={(event) => rememberTap(event.target)}>
+      <div className="app-shell" data-page={page} ref={shell}>
         <a className="skip-link" href="#conteudo">
           Ir para o conteúdo
         </a>
@@ -623,7 +661,6 @@ export default function FinanceApp({
           )}
           <BackNavigation.Provider value={page === "home" ? null : goBack}>
             <div className="screens" ref={screens.stage} data-moving={screens.pages ? "" : undefined}>
-              <div className="screen-surface" ref={screens.surface} aria-hidden="true" inert />
               {(!screens.pages ? [page] : screens.pages.includes(page) ? screens.pages : [page, ...screens.pages]).map((name) => (
                 <div className="screen" data-page={name} key={name} inert={name !== page}>
                   <ScreenBoundary
@@ -682,6 +719,19 @@ export default function FinanceApp({
                   navigate("cards");
                 }}
                 save={mutate}
+              />
+            ) : modal?.type === "detected" ? (
+              <DetectedSheet
+                title={modal.item.description}
+                amount={`${modal.item.detected!.variable ? "Cerca de " : ""}${money(Math.abs(modal.item.amount))} por ${modal.item.detected!.cadence === "yearly" ? "ano" : "mês"}`}
+                note={`${modal.item.kind === "income" ? "Entra" : "Vence"} por volta do dia ${modal.item.day}. Achada no histórico do banco${modal.item.detected!.variable ? "; o valor muda de um mês para o outro" : ""}.`}
+                charges={modal.item.detected!.recent}
+                kind={detectedKind(modal.item)}
+                yearly={modal.item.detected!.cadence === "yearly"}
+                busy={busy}
+                onDismiss={() => dismissDetected(modal.item)}
+                onCancel={detectedKind(modal.item) === "assinatura" ? () => cancelDetected(modal.item) : undefined}
+                onClose={() => setModal(undefined)}
               />
             ) : modal && (
               <Editor

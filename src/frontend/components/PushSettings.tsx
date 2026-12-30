@@ -16,7 +16,8 @@ const switches: { key: Exclude<keyof PushPreferences, "largeExpenseMin">; label:
   { key: "budget", label: "Orçamento", detail: "Quando uma categoria ou o mês chega a 80% e a 100% do limite." },
   { key: "bankStopped", label: "Banco parado", detail: "Quando um banco pede nova autorização ou para de atualizar." },
   { key: "subscriptions", label: "Assinaturas", detail: "Quando aparece uma assinatura nova ou uma fica mais cara." },
-  { key: "investmentMaturity", label: "Vencimento de investimentos", detail: "Até sete dias antes de um vencimento registrado na carteira." },
+  { key: "contributionDay", label: "Dia de aporte", detail: "Na primeira segunda-feira do mês, para quem tem investimentos." },
+  { key: "maturityNotice", label: "Vencimento de investimentos", detail: "Até sete dias antes de um vencimento registrado na carteira." },
   { key: "monthlySummary", label: "Resumo mensal", detail: "No dia 1, quando o resumo do mês anterior fica pronto." },
 ];
 
@@ -211,7 +212,7 @@ export function PushSettings({
             >
               Enviar teste
             </button>
-            <button type="button" className="text-button" disabled={busy || !online} onClick={() => void deactivate()}>
+            <button type="button" className="button secondary" disabled={busy || !online} onClick={() => void deactivate()}>
               Desativar neste aparelho
             </button>
           </div>

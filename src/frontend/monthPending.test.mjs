@@ -99,7 +99,7 @@ test("orçamento e contas a pagar trocam os números pelo mesmo aviso", async ()
   const nothing = () => {};
   const matchActions = { hidden: new Set() };
   const screens = [
-    ["/src/frontend/pages/Planning.tsx", "default", { data, placeholder, monthControl, analyze: nothing, openEditor: nothing, onViewTransactions: nothing }],
+    ["/src/frontend/pages/Planning.tsx", "default", { data, placeholder, monthControl, analyze: nothing, openEditor: nothing }],
     ["/src/frontend/pages/Commitments.tsx", "default", { data, placeholder, monthControl, setModal: nothing, openView: nothing, matchActions, refresh: nothing }],
     ["/src/frontend/pages/Commitments.tsx", "CommitmentDetail", { view: "fixed", data, placeholder, monthControl, setModal: nothing, matchActions }],
   ];

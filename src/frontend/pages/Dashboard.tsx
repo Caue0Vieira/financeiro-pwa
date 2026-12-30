@@ -1,11 +1,12 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { PanelDashboard as DashboardData } from "../../backend/panel";
 import { MatchQuestion, OldDataNotice, PartError } from "../components/BankNumbers";
-import { failed, matchFor, missingText, oldBank, paidByItself, partialBanks, questions, toPayNow } from "../numbers";
+import { failed, matchFor, missingText, oldBank, paidByItself, partialBanks, questions, toPayNow, totalDoubts } from "../numbers";
 import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
 import { Avatar, Entries, EntryBadge, EntryRow, Icon, type IconName } from "../components/common";
 import { HomeCardArt } from "../components/HomeCardArt";
+import { bankConnected, dueSoon } from "../commitments";
 import { SummaryCard } from "../components/SummaryCard";
 import { addDays, todayInSaoPaulo } from "../../date";
 import { dateLabel, money } from "../format";
@@ -67,6 +68,9 @@ export default function Dashboard({
   const online = useOnline();
   const question = questions(data, matchActions.hidden)[0];
   const toPay = toPayNow(data);
+  const doubts = totalDoubts(data);
+  // The projected balance also counts what is to come in.
+  const balanceDoubts = totalDoubts(data, { income: true });
   const paidAlone = paidByItself(data);
   // Old data and no internet already have their own band on top: the line is only for a partial update.
   const partial = online && !oldBank(data.banks) ? partialBanks(data.banks) : [];
@@ -106,7 +110,7 @@ export default function Dashboard({
           <Icon name="bank" size={28} />
           <strong>Ainda não há números</strong>
           <span>Conecte um banco no Open Finance. Contas, faturas e gastos aparecem sozinhos.</span>
-          <button type="button" className="button evo-tap" data-opens="connections" onClick={() => navigate("connections")}>Conectar banco</button>
+          <button type="button" className="button evo-tap" onClick={() => navigate("connections")}>Conectar banco</button>
         </section>
       </>
     );
@@ -141,13 +145,14 @@ export default function Dashboard({
                   confirmado no mês
                 </p>
               )}
+              {balanceDoubts && <p className={balanceDoubts === doubts ? "home-doubt home-doubt-repeated" : "home-doubt"}>{balanceDoubts}</p>}
             </div>
             <HomeCardArt data={data} />
           </section>
           <div className="home-quick-actions" aria-label="Ações rápidas">
             {actions.map(({ icon, label, page }) => (
-              <button key={label} data-opens={page} onClick={() => navigate(page)}>
-                <span data-grows="">
+              <button key={label} onClick={() => navigate(page)}>
+                <span>
                   <Icon name={icon} size={22} />
                 </span>
                 {label}
@@ -155,7 +160,7 @@ export default function Dashboard({
             ))}
           </div>
           {partial.length > 0 && (
-            <button type="button" className="evo-fresh" data-opens="cards" onClick={() => navigate("cards")}>
+            <button type="button" className="evo-fresh" onClick={() => navigate("cards")}>
               <i aria-hidden="true" />
               <span>{partial.length === 1
                 ? `${partial[0].name}: ${missingText(partial[0].stale).toLocaleLowerCase("pt-BR")} nesta atualização`
@@ -180,8 +185,9 @@ export default function Dashboard({
               <dd>{toPay.incomplete ? "incompleto" : money(toPay.value)}</dd>
             </div>
           </dl>
+          {doubts && <small className="evo-warn">{doubts}</small>}
           {paidAlone > 0 && (
-            <button type="button" className="text-button evo-link" data-opens="commitments" onClick={() => navigate("commitments")}>
+            <button type="button" className="text-button evo-link" onClick={() => navigate("commitments")}>
               <Icon name="checkCircle" size={15} /> {paidAlone === 1 ? "1 conta paga sozinha" : `${paidAlone} contas pagas sozinhas`}
             </button>
           )}
@@ -227,7 +233,8 @@ export default function Dashboard({
                   />
                 ))
             ) : (
-              <Entries entries={[]} onEdit={editEntry} />
+              <Entries entries={[]} onEdit={editEntry}
+                empty={bankConnected(data) ? "Os lançamentos aparecem sozinhos quando o banco manda." : undefined} />
             )}
           </section>
         </div>
@@ -246,10 +253,10 @@ export default function Dashboard({
                 Ver contas a pagar <Icon name="arrowRight" size={15} />
               </button>
             </header>
-            {data.upcoming.slice(0, 3).map((entry) => (
+            {dueSoon(data.upcoming).slice(0, 3).map((entry) => (
               entry.recurrenceId && matchFor(data, { ruleId: entry.recurrenceId }, "suggested")
                 && !matchActions.hidden.has(matchFor(data, { ruleId: entry.recurrenceId }, "suggested")!.id) ? (
-                <button type="button" className="transaction card-row" key={entry.id} data-opens="commitments" onClick={() => navigate("commitments")}>
+                <button type="button" className="transaction card-row" key={entry.id} onClick={() => navigate("commitments")}>
                   <EntryBadge entry={entry} />
                   <span className="transaction-info">
                     <strong>{entry.description}</strong>
@@ -261,7 +268,7 @@ export default function Dashboard({
                 <EntryRow key={entry.id} entry={entry} onEdit={editEntry} />
               )
             ))}
-            {!data.upcoming.length && <p className="empty">Nenhuma conta prevista neste mês.</p>}
+            {!dueSoon(data.upcoming).length && <p className="empty">Nenhuma conta prevista neste mês.</p>}
           </section>
         </aside>
       </div>

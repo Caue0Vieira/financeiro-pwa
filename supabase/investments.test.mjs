@@ -2,9 +2,9 @@ import { PGlite } from '@electric-sql/pglite';
 import { readFile, readdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { syncInvestments } from '../src/worker/investments.ts';
 
-// Migration 20261221120000_investments_pluggy: imported investments, owner isolation and the public rate tables.
-test('imported investments are keyed by the Pluggy id, isolated per owner, and the rate tables are read-only for users', async () => {
+async function migrated() {
   const db = new PGlite();
   await db.exec(`
     create role anon; create role authenticated; create role service_role;
@@ -23,6 +23,12 @@ test('imported investments are keyed by the Pluggy id, isolated per owner, and t
     const sql = await readFile(new URL(filename, migrations), 'utf8');
     await db.exec(sql.replace('create extension if not exists pgcrypto;', ''));
   }
+  return db;
+}
+
+// Migration 20261221120000_investments_pluggy: imported investments, owner isolation and the public rate tables.
+test('imported investments are keyed by the Pluggy id, isolated per owner, and the rate tables are read-only for users', async () => {
+  const db = await migrated();
   const [ana, bia] = ['00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b2'];
   for (const id of [ana, bia]) await db.query('insert into auth.users(id) values ($1)', [id]);
   await db.query("insert into public.pluggy_items(user_id, item_id, connector_name) values ($1,'11111111-1111-4111-8111-111111111111','Banco Fictício')", [ana]);
@@ -96,4 +102,196 @@ test('imported investments are keyed by the Pluggy id, isolated per owner, and t
   assert.deepEqual((await db.query('select name from public.investments')).rows, [{ name: 'Poupança' }]);
   assert.equal((await db.query('select count(*)::int as n from public.investment_movements')).rows[0].n, 0);
   await db.close();
+});
+
+// Migration 20261229145000_investment_redeem_confirm: "já resgatei" and its undo, only by the owner of a marked position.
+test('the owner confirms a position the bank stopped informing as redeemed, and can undo it', async () => {
+  const db = await migrated();
+  const [ana, bia] = ['00000000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000000b2'];
+  for (const id of [ana, bia]) await db.query('insert into auth.users(id) values ($1)', [id]);
+  await db.query("insert into public.pluggy_items(user_id, item_id, connector_name) values ($1,'11111111-1111-4111-8111-111111111111','Banco Fictício')", [ana]);
+  const [{ id }] = (await db.query(`insert into public.investments(user_id, source, external_id, pluggy_item_id, name, institution, value_cents, gross_cents, contributed_cents, as_of)
+    values ($1,'pluggy','inv-cdb','11111111-1111-4111-8111-111111111111','CDB','Banco',100000,101000,90000,'2026-12-20') returning id`, [ana])).rows;
+  const as = (user) => db.exec(`reset role; select set_config('request.jwt.claim.sub','${user}',false); set role authenticated;`);
+  const row = async () => (await db.query('select closed, value_cents::int as value, gross_cents::int as gross, as_of::text as day, bank_silent_since::text as silent from public.investments where id = $1', [id])).rows[0];
+  const worth = async () => (await db.query('select investments_cents::int as n from public.net_worth_snapshots order by snapshot_on desc limit 1')).rows[0]?.n;
+  const history = async () => (await db.query('select snapshot_on::text as day, value_cents::int as value from public.investment_valuations order by 1')).rows;
+
+  await as(ana);
+  await assert.rejects(db.query('select public.confirm_investment_redeemed($1)', [id]), /não está esperando/, 'the bank still informs it');
+  await db.exec('reset role');
+  await db.query("update public.investments set bank_silent_since = '2026-12-25' where id = $1", [id]);
+  const before = await row();
+  await as(bia);
+  await assert.rejects(db.query('select public.confirm_investment_redeemed($1)', [id]), /não está esperando/);
+  await db.exec('reset role; set role anon;');
+  await assert.rejects(db.query('select public.confirm_investment_redeemed($1)', [id]), /permission denied/);
+
+  await as(ana);
+  await db.query('select public.confirm_investment_redeemed($1)', [id]);
+  await db.query('select public.confirm_investment_redeemed($1)', [id]);
+  const after = await row();
+  assert.deepEqual([after.closed, after.value, after.silent], [true, 0, null]);
+  assert.equal(await worth(), 0);
+  await as(bia);
+  await assert.rejects(db.query('select public.undo_investment_redeemed($1)', [id]), /Não há resgate/);
+
+  await as(ana);
+  await db.query('select public.undo_investment_redeemed($1)', [id]);
+  assert.deepEqual(await row(), before);
+  assert.equal(await worth(), 100000);
+  assert.deepEqual(await history(), [{ day: '2026-12-20', value: 100000 }]);
+  await assert.rejects(db.query('select public.undo_investment_redeemed($1)', [id]), /Não há resgate/);
+  await db.exec('reset role');
+});
+
+/** The part of the Supabase client the investments import uses, over the real database. */
+function workerClient(db) {
+  const parsers = { 20: Number, 1700: Number, 1082: (value) => value, 1184: (value) => value };
+  const run = async (sql, values) => (await db.query(sql, values, { parsers })).rows;
+  const from = (table) => {
+    const q = { action: 'select', columns: '*', filters: [], order: '', limit: '' };
+    const execute = async () => {
+      const values = [];
+      const bind = (value) => `$${values.push(value)}`;
+      const operators = { eq: '=', gte: '>=', lt: '<' };
+      const where = () => (q.filters.length ? ` where ${q.filters.map(([op, column, value]) => (op === 'in'
+        ? `${column} = any(${bind(value)})` : `${column} ${operators[op]} ${bind(value)}`)).join(' and ')}` : '');
+      if (q.action === 'upsert') {
+        const saved = [];
+        for (const row of q.payload) {
+          values.length = 0;
+          const columns = Object.keys(row);
+          saved.push(...await run(`insert into public.${table} (${columns}) values (${columns.map((column) => bind(row[column]))})
+            on conflict (${q.onConflict}) do update set ${columns.map((column) => `${column} = excluded.${column}`)} returning ${q.columns}`, values));
+        }
+        return saved;
+      }
+      if (q.action === 'update') {
+        const set = Object.entries(q.payload).map(([column, value]) => `${column} = ${bind(value)}`);
+        return run(`update public.${table} set ${set}${where()} returning ${q.columns}`, values);
+      }
+      return run(`select ${q.columns} from public.${table}${where()}${q.order}${q.limit}`, values);
+    };
+    const chain = {
+      select(columns) { q.columns = columns; return chain; },
+      upsert(payload, { onConflict }) { Object.assign(q, { action: 'upsert', payload, onConflict }); return chain; },
+      update(payload) { Object.assign(q, { action: 'update', payload }); return chain; },
+      eq(column, value) { q.filters.push(['eq', column, value]); return chain; },
+      in(column, value) { q.filters.push(['in', column, value]); return chain; },
+      gte(column, value) { q.filters.push(['gte', column, value]); return chain; },
+      lt(column, value) { q.filters.push(['lt', column, value]); return chain; },
+      order(column, { ascending }) { q.order = ` order by ${column} ${ascending ? 'asc' : 'desc'}`; return chain; },
+      limit(count) { q.limit = ` limit ${count}`; return chain; },
+      then(resolve, reject) { return execute().then((data) => ({ data, error: null }), (error) => ({ data: null, error })).then(resolve, reject); },
+    };
+    return chain;
+  };
+  return { from };
+}
+
+// Migration 20261229200000_investment_undo_replaced, with the Worker writing to the same database.
+test('undoing a confirmed redemption is refused once another position took its place, and still works otherwise', async () => {
+  const owner = '00000000-0000-0000-0000-0000000000a1';
+  const cdb = { id: 'inv-cdb', name: 'CDB Fictício', type: 'FIXED_INCOME', subtype: 'CDB', balance: 1_000, amount: 1_000, date: '2026-12-18', dueDate: '2030-01-10', status: 'ACTIVE' };
+  const share = { id: 'inv-acao', name: 'Ação Fictícia', code: 'XPTO3', type: 'EQUITY', subtype: 'STOCK', quantity: 10, balance: 500, amount: 500, date: '2026-12-18', status: 'ACTIVE' };
+  /** A connection with `before`, then only the share: the other one goes quiet and is confirmed as redeemed. */
+  async function confirmed(before = [cdb, share], kept = [share]) {
+    const db = await migrated();
+    await db.query('insert into auth.users(id) values ($1)', [owner]);
+    await db.query("insert into public.pluggy_items(user_id, item_id, connector_name, status) values ($1,'item-1','Banco Fictício','UPDATED'), ($1,'item-2','Banco Fictício','UPDATED')", [owner]);
+    const worker = workerClient(db);
+    const sync = async (list, itemId = 'item-1') => {
+      const result = await syncInvestments(worker, { investments: async () => list, investmentTransactions: async () => [], connector: async () => null },
+        owner, { id: itemId, status: 'UPDATED', products: ['INVESTMENTS'], connector: { id: 1, name: 'Banco Fictício' } });
+      assert.equal(result.status, 'synced');
+      return result;
+    };
+    const call = async (name) => {
+      const { id } = (await db.query("select id from public.investments where external_id = 'inv-cdb'")).rows[0];
+      await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
+      await db.exec('set role authenticated');
+      try { await db.query(`select public.${name}($1)`, [id]); } finally { await db.exec('reset role'); }
+    };
+    const open = async () => (await db.query('select external_id, value_cents::int as value from public.investments where not closed order by external_id')).rows
+      .map((row) => [row.external_id, row.value]);
+    await sync(before);
+    await sync(kept);
+    return { sync, open, confirm: () => call('confirm_investment_redeemed'), undo: () => call('undo_investment_redeemed') };
+  }
+  const refused = (error) => error.code === 'CT001' && /mesmo dinheiro duas vezes/.test(error.message);
+  const again = { ...cdb, id: 'inv-cdb-2', balance: 1_150, amount: 1_150 };
+
+  for (const itemId of ['item-1', 'item-2']) {
+    const bank = await confirmed();
+    assert.equal((await bank.sync([share, again], itemId)).held, 1, 'the new id waits');
+    await bank.confirm();
+    await bank.sync([share, again], itemId);
+    await assert.rejects(bank.undo(), refused, itemId);
+    await bank.sync([share, again], itemId);
+    assert.deepEqual(await bank.open(), [['inv-acao', 50_000], ['inv-cdb-2', 115_000]], itemId);
+  }
+
+  // Nothing took its place: the undo works, before and after the next sync.
+  const alone = await confirmed();
+  await alone.confirm();
+  await alone.undo();
+  await alone.sync([share]);
+  assert.deepEqual(await alone.open(), [['inv-acao', 50_000], ['inv-cdb', 100_000]]);
+
+  // A twin that was already there when the owner confirmed is not a replacement.
+  const twin = { ...cdb, id: 'inv-cdb-gemeo' };
+  const twins = await confirmed([cdb, twin, share], [twin, share]);
+  await twins.confirm();
+  await twins.sync([twin, share]);
+  await twins.undo();
+  assert.equal((await twins.open()).length, 3);
+
+  // Nor is something that cannot be it (another maturity).
+  const other = await confirmed();
+  await other.confirm();
+  await other.sync([share, { ...cdb, id: 'inv-outro', dueDate: '2031-05-20' }]);
+  await other.undo();
+  assert.equal((await other.open()).length, 3);
+});
+
+// Migration 20261229220000_investment_undo_reopened, with the Worker writing to the same database.
+test('a redemption undo does not come back after the bank informs the position again and then closes it', async () => {
+  const owner = '00000000-0000-0000-0000-0000000000a1';
+  const cdb = { id: 'inv-cdb', name: 'CDB Fictício', type: 'FIXED_INCOME', subtype: 'CDB', balance: 1_000, amount: 1_000, date: '2026-12-18', dueDate: '2030-01-10', status: 'ACTIVE' };
+  const share = { id: 'inv-acao', name: 'Ação Fictícia', code: 'XPTO3', type: 'EQUITY', subtype: 'STOCK', quantity: 10, balance: 500, amount: 500, date: '2026-12-18', status: 'ACTIVE' };
+  const paid = { id: 'tx-resgate', date: '2026-12-20', type: 'SELL', amount: 1_000, netAmount: 1_000 };
+  // The bank closes it either still listing it as withdrawn or by leaving it out of the list.
+  for (const closedList of [[{ ...cdb, status: 'TOTAL_WITHDRAWAL', balance: 0, amount: 0 }, share], [share]]) {
+    const db = await migrated();
+    await db.query('insert into auth.users(id) values ($1)', [owner]);
+    await db.query("insert into public.pluggy_items(user_id, item_id, connector_name, status) values ($1,'item-1','Banco Fictício','UPDATED')", [owner]);
+    const worker = workerClient(db);
+    const sync = async (list, movements = []) => {
+      const result = await syncInvestments(worker, { investments: async () => list, investmentTransactions: async (id) => (id === 'inv-cdb' ? movements : []), connector: async () => null },
+        owner, { id: 'item-1', status: 'UPDATED', products: ['INVESTMENTS'], connector: { id: 1, name: 'Banco Fictício' } });
+      assert.equal(result.status, 'synced');
+    };
+    const row = async () => (await db.query("select id, closed, value_cents::int as value, redeemed_undo is not null as undo from public.investments where external_id = 'inv-cdb'")).rows[0];
+    const call = async (name) => {
+      const { id } = await row();
+      await db.query("select set_config('request.jwt.claim.sub',$1,false)", [owner]);
+      await db.exec('set role authenticated');
+      try { await db.query(`select public.${name}($1)`, [id]); } finally { await db.exec('reset role'); }
+    };
+
+    await sync([cdb, share]);
+    await sync([share]);
+    await call('confirm_investment_redeemed');
+    // Still nothing from the bank: the undo stays.
+    await sync([share]);
+    assert.deepEqual([(await row()).closed, (await row()).undo], [true, true]);
+    // The bank informs it again, then redeems it.
+    await sync([cdb, share]);
+    assert.deepEqual([(await row()).closed, (await row()).value, (await row()).undo], [false, 100_000, false]);
+    await sync(closedList, [paid]);
+    assert.deepEqual([(await row()).closed, (await row()).value, (await row()).undo], [true, 0, false]);
+    await assert.rejects(call('undo_investment_redeemed'), /Não há resgate recente/);
+    assert.equal((await db.query('select coalesce(sum(value_cents),0)::int as total from public.investments where not closed')).rows[0].total, 50_000);
+  }
 });

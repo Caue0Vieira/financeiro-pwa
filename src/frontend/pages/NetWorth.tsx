@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { Dashboard, NetWorthPoint } from "../../contracts";
 import { shiftMonth, todayInSaoPaulo } from "../../date";
 import { netWorth, netWorthSeries, pointTotal } from "../../netWorth";
+import { staleLabel } from "../../investments/totals";
 import { HistoryChart } from "../components/HistoryChart";
 import { Icon, PageHeading, type IconName } from "../components/common";
 import { dateLabel, money } from "../format";
@@ -33,7 +34,7 @@ export default function NetWorth({ data, navigate }: { data: Dashboard; navigate
   const change = now.total - pointTotal(first);
   const parts: { icon: IconName; label: string; detail: string; value: number; before: number; page: Page }[] = [
     { icon: "bank", label: "Contas", detail: "Saldo informado pelos bancos", value: now.accounts, before: first.accounts, page: "cards" },
-    { icon: "chart", label: "Investimentos", detail: "Valor atual da carteira", value: now.investments, before: first.investments, page: "investments" },
+    { icon: "chart", label: "Investimentos", detail: staleLabel(data.investments, money, dateLabel) || "Valor atual da carteira", value: now.investments, before: first.investments, page: "investments" },
     { icon: "card", label: "Cartões", detail: "Já gasto e ainda não pago, com parcelas futuras", value: -now.cards, before: -first.cards, page: "cards" },
   ];
   const values = series.map((point: NetWorthPoint) => ({ date: point.date, value: pointTotal(point) }));
@@ -65,7 +66,7 @@ export default function NetWorth({ data, navigate }: { data: Dashboard; navigate
       <section className="panel screen-list networth-parts">
         <header className="panel-head"><h2>De onde vem</h2></header>
         {parts.map(({ icon, label, detail, value, before, page }) => (
-          <button className="transaction portfolio-row" key={label} data-opens={page} onClick={() => navigate(page)}>
+          <button className="transaction portfolio-row" key={label} onClick={() => navigate(page)}>
             <span className="transaction-icon"><Icon name={icon} /></span>
             <span className="transaction-info"><strong>{label}</strong><span>{detail}</span></span>
             <span className="portfolio-value">

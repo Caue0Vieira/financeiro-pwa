@@ -439,6 +439,7 @@ export default function App() {
     subscriptions: service.subscriptions,
     charges: service.charges,
     receipts: service.receipts,
+    notices: service.notices,
     account: service.account,
     bankNumbers: service.bankNumbers && {
       ...service.bankNumbers,

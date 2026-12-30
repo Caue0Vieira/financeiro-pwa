@@ -65,7 +65,7 @@ export default function InvoiceAlerts({
           : dueDate === tomorrow ? "Vence amanhã"
           : `Vence em ${dateLabel(dueDate)}`;
         return (
-          <button className="transaction card-row" key={`${cardId}:${month}`} data-opens="bill" onClick={() => onOpen(cardId, month)}>
+          <button className="transaction card-row" key={`${cardId}:${month}`} onClick={() => onOpen(cardId, month)}>
             <BankIcon bank={bank} />
             <span className="transaction-info">
               <strong>{card?.name || bank || "Cartão"}</strong>

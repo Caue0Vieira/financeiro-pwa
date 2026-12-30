@@ -40,6 +40,7 @@ export default function Planning({
   openEditor,
   sources,
   onAllStores,
+  onRetry,
   initialTab = "budget",
   summaries,
   analyticsTop,
@@ -56,6 +57,7 @@ export default function Planning({
   openEditor: OpenEditor;
   sources: InsightSources;
   onAllStores: () => void;
+  onRetry: () => Promise<void>;
 }) {
   const id = useId();
   const reduceMotion = useReducedMotion();
@@ -295,7 +297,7 @@ export default function Planning({
                 inert={selected !== tab}
               >
                 {placeholder ? null : tab === "budget" ? (
-                  <Budget data={data} openEditor={openEditor} />
+                  <Budget data={data} openEditor={openEditor} onRetry={onRetry} />
                 ) : openedAnalytics && (
                   <>
                     {analyticsTop}

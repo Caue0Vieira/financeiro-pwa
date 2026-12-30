@@ -26,7 +26,7 @@ const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 
 const base64url = (bytes) => Buffer.from(bytes).toString('base64url');
 
 /** Contas e cartões com `perAccount` lançamentos em 12 meses, 10 aplicações e, se pedido, faturas oficiais. */
-function fakePluggy(perAccount, { banks = 2, cards = 3, bills = 0, page = 500 } = {}) {
+function fakePluggy(perAccount, { banks = 2, cards = 3, bills = 0, page = 500, abroad = false } = {}) {
   const accounts = [
     ...Array.from({ length: banks }, (_, i) => i).map((i) => ({ id: `conta${i}`, type: 'BANK', name: `Conta ${i}`, balance: 1500 })),
     ...Array.from({ length: cards }, (_, i) => i).map((i) => ({ id: `cartao${i}`, type: 'CREDIT', name: `Cartao ${i}`, balance: 900,
@@ -35,7 +35,9 @@ function fakePluggy(perAccount, { banks = 2, cards = 3, bills = 0, page = 500 } 
   const added = new Map();
   const transactions = (id) => [...(added.get(id) ?? []), ...Array.from({ length: perAccount }, (_, i) => ({
     id: `${id}-${i}`, date: `${day(i % 360)}T15:00:00.000Z`, description: `LOJA FICTICIA ${id} ${i % 80}`,
-    amount: id.startsWith('cartao') ? 25 + (i % 40) : -(25 + (i % 40)), status: 'POSTED' }))];
+    amount: id.startsWith('cartao') ? 25 + (i % 40) : -(25 + (i % 40)), status: 'POSTED',
+    // Compras em outra moeda: uma gravação a mais por sincronização ("Cobrança estranha").
+    ...(abroad && id.startsWith('cartao') && i % 50 === 0 && { currencyCode: 'USD', amountInAccountCurrency: 5.5 * (25 + (i % 40)) }) }))];
   return {
     total: perAccount * accounts.length,
     add(id, row) { added.set(id, [...(added.get(id) ?? []), row]); },
@@ -74,7 +76,9 @@ async function environment({ perAccount = 600, ai = true, ...shape } = {}) {
   const realTimeout = globalThis.setTimeout;
   const waits = [];
   globalThis.setTimeout = (run, ms, ...rest) => {
-    if (ms >= 1000) waits.push(ms);
+    // O banco de teste (PGlite) arma relógios próprios do Postgres numa máquina carregada: não são espera do app.
+    const stack = ms >= 1000 ? new Error().stack : "";
+    if (ms >= 1000 && !stack.includes("__setitimer_js") && !stack.split("\n")[2]?.includes("pglite")) waits.push(ms);
     return realTimeout(run, ms, ...rest);
   };
   globalThis.fetch = async (input, init) => {
@@ -187,7 +191,7 @@ test('primeira conexão, Sincronizar, categorização e agendamentos ficam dentr
 
 for (const [banks, cards, perAccount] of [[1, 3, 1200], [2, 2, 2500]]) {
   test(`primeira leitura com faturas, ${banks} conta(s) e ${cards} cartões com ${perAccount} lançamentos, fica dentro de 50 chamadas`, async (t) => {
-    const env = await environment({ banks, cards, perAccount, bills: 6 });
+    const env = await environment({ banks, cards, perAccount, bills: 6, abroad: true });
     t.after(env.close);
     const first = await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } });
     env.within('primeira conexão', first);
@@ -197,6 +201,7 @@ for (const [banks, cards, perAccount] of [[1, 3, 1200], [2, 2, 2500]]) {
     assert.equal(await env.count('select count(*) as n from public.transactions'), env.pluggy.total);
     assert.equal(await env.count('select count(*) as n from public.cards where bills_read_at is not null'), cards);
     assert.ok(await env.count('select count(*) as n from public.card_bills') >= 5 * cards);
+    assert.ok(await env.count('select count(*) as n from public.foreign_charges') > 0);
   });
 }
 
@@ -229,6 +234,65 @@ test('sem IA e nas horas de avisos, com aparelho inscrito, o agendamento também
     env.within(`agendamento ímpar ${scheduled}`, odd);
     t.diagnostic(`agendamento ímpar ${scheduled}: ${odd.calls} chamadas`);
   }
+});
+
+test('na primeira segunda-feira do mês, com o aviso de aporte, o agendamento continua em 50 chamadas', async (t) => {
+  const env = await environment({ ai: false, perAccount: 300 });
+  t.after(env.close);
+  await vapid(env.env);
+  await device(env.supabase);
+  await drain(env, await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } }));
+  // 9h, 12h e 21h em São Paulo.
+  for (const scheduled of ['2027-01-04T12:00:00Z', '2027-01-04T15:00:00Z', '2027-01-05T00:00:00Z']) {
+    const result = await env.invoke('', { scheduled });
+    env.within(`agendamento ${scheduled}`, result);
+    t.diagnostic(`aporte ${scheduled}: ${result.calls} chamadas`);
+  }
+  assert.equal(await env.count("select count(*) as n from public.notification_log where kind='contribution_day'"), 1);
+});
+
+test('sininho sem aparelho: o banco sincroniza primeiro; às 9h e 19h a lista tem a vez dela', async (t) => {
+  const env = await environment({ ai: false, perAccount: 300 });
+  t.after(env.close);
+  await drain(env, await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } }));
+  await env.supabase.db.query(`insert into public.transactions(user_id,account_id,occurred_on,description,amount_cents,kind,category,status)
+    select $1, id, '2026-12-31', 'Energia ficticia', -100, 'expense', 'Casa', 'planned' from public.accounts limit 1`, [owner]);
+  const listed = () => env.count("select count(*) as n from public.notices where kind='bill_due' and title is not null");
+  const synced = (result) => result.list.includes('PATCH supabase/rest/v1/pluggy_items');
+  const positions = (result) => ({ audience: result.list.findIndex((call) => call.endsWith('/rpc/notice_audience')),
+    firstBank: result.list.findIndex((call) => call.startsWith('GET api/items/')), lastBank: result.list.findLastIndex((call) => call.startsWith('GET api/')) });
+
+  // 11h em São Paulo, com 10 aplicações: a sincronização usa quase tudo e a lista espera.
+  env.within('cotações pela primeira vez', await env.invoke('', { scheduled: '2026-12-30T14:00:00Z' }));
+  const heavy = await env.invoke('', { scheduled: '2026-12-30T16:00:00Z' });
+  env.within('ímpar com sincronização pesada', heavy);
+  assert.ok(synced(heavy));
+  assert.equal(positions(heavy).audience, -1);
+  assert.equal(await listed(), 0);
+  t.diagnostic(`ímpar sem aparelho, sincronização pesada: ${heavy.calls} chamadas, lista adiada`);
+
+  // 19h: a lista primeiro, e o banco ainda sincroniza com o que resta.
+  const turn = await env.invoke('', { scheduled: '2026-12-30T22:00:00Z' });
+  env.within('a vez da lista', turn);
+  const order = positions(turn);
+  assert.ok(order.audience >= 0 && order.audience < order.firstBank, turn.list.join('\n'));
+  assert.ok(synced(turn));
+  assert.equal(await listed(), 1);
+  assert.equal(await env.count("select count(*) as n from public.pluggy_items where investments_status = 'error'"), 0);
+  t.diagnostic(`ímpar sem aparelho, vez da lista: ${turn.calls} chamadas`);
+
+  // Sincronização leve: a lista usa o que sobrou, depois do banco. Com a folga de 4 chamadas do agendamento,
+  // "leve" é sem cartões e sem aplicações; com cartões a lista espera as 9h ou 19h.
+  const handle = env.pluggy.handle.bind(env.pluggy);
+  env.pluggy.handle = (url) => {
+    if (url.pathname === '/investments') return { totalPages: 1, results: [] };
+    const body = handle(url);
+    return url.pathname === '/accounts' ? { results: body.results.filter((account) => account.type === 'BANK') } : body;
+  };
+  const light = await env.invoke('', { scheduled: '2026-12-30T18:00:00Z' });
+  env.within('ímpar com sincronização leve', light);
+  assert.ok(positions(light).audience > positions(light).lastBank, light.list.join('\n'));
+  t.diagnostic(`ímpar sem aparelho, sincronização leve: ${light.calls} chamadas`);
 });
 
 test('o webhook cabe em 50 chamadas, mesmo trazendo a conexão inteira', async (t) => {
@@ -356,3 +420,113 @@ test('duas contas e sete cartões com posições zeradas: os investimentos não 
   }
   await env.close();
 });
+
+for (const accounts of [5, 6]) {
+  test(`conexão com ${accounts} contas e 6 cartões: o Sincronizar continua trazendo os investimentos, dentro de 50 chamadas`, async (t) => {
+    const env = await environment({ banks: accounts, cards: 6, perAccount: 100 });
+    t.after(env.close);
+    await drain(env, await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } }));
+    await env.supabase.db.query("update public.pluggy_items set investments_status = null");
+    const again = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+    env.within('sincronizar de novo', again);
+    t.diagnostic(`${accounts}+6: ${again.calls} chamadas`);
+    assert.equal(await env.count("select count(*) as n from public.pluggy_items where investments_status = 'synced'"), 1);
+  });
+}
+
+// Banco religado: os mesmos lançamentos voltam com ids novos. Quase tudo parece novo e a proteção lê as contas irmãs.
+for (const [banks, cards, perAccount] of [[6, 6, 100], [2, 0, 6000]]) {
+  test(`banco religado, ${banks} conta(s) e ${cards} cartões com ${perAccount} lançamentos: nada entra de novo, dentro de 50 chamadas`, async (t) => {
+    const env = await environment({ banks, cards, perAccount, ai: false });
+    t.after(env.close);
+    await drain(env, await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } }));
+    const total = () => env.count('select count(*) as n from public.transactions');
+    assert.equal(await total(), env.pluggy.total);
+    await env.supabase.query("update public.transactions set external_id = 'antigo-' || external_id");
+    // A conexão nova é registrada depois de tudo o que já está gravado.
+    await env.supabase.query('update public.pluggy_items set created_at = now()');
+    const run = async (label) => {
+      const first = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+      env.within(label, first);
+      const rounds = await drain(env, first);
+      assert.equal(await total(), env.pluggy.total, `${label}: nada repetido`);
+      t.diagnostic(`${label} ${banks}+${cards}x${perAccount}: ${first.calls} chamadas, ${rounds} execução(ões)`);
+    };
+    // A conexão que já tinha lido o histórico antes desta proteção: janela curta.
+    await run('já lida');
+    // A conexão nova, lendo o ano inteiro por cima do que já está.
+    await env.supabase.query('update public.pluggy_items set history_synced_at = null, last_synced_at = null');
+    await env.supabase.query('update public.pluggy_accounts set synced_at = null');
+    await run('primeira leitura');
+    const marked = await env.count('select count(*)::int n from public.pluggy_accounts where history_incomplete');
+    assert.equal(marked, 0, 'nenhuma conta ficou incompleta');
+  });
+}
+
+// Fora do orçamento do Worker ficam a conferência do diagnóstico do administrador (1 por agendamento) e a gravação de
+// sync_errors (1 por sincronização que falhou: duas tentativas da fila e a do horário). Aqui elas também são contadas.
+const evenHour = '2026-12-29T15:00:00Z'; // 12h em São Paulo
+const contributionHour = '2027-01-04T15:00:00Z'; // o mesmo, na primeira segunda-feira do mês (aviso de aporte)
+
+/** O agendamento como em produção com o administrador configurado e o diagnóstico já feito. */
+async function cronEnvironment(shape) {
+  const env = await environment(shape);
+  env.env.ADMIN_EMAILS = 'dono@example.test';
+  await env.supabase.query("insert into public.notification_log(user_id,kind,ref) values ($1,'diag_invest','000 inicio')", [owner]);
+  return env;
+}
+
+for (const [synced, when] of [[false, evenHour], [true, evenHour], [false, contributionHour], [true, contributionHour]]) {
+  test(`pior caso do agendamento em ${when.slice(0, 10)}, ${synced ? 'conexão já importada' : 'primeira importação'}: faturas falhando e duas tentativas na fila, TODAS as chamadas em 50 ou menos`, async (t) => {
+    const env = await cronEnvironment({ bills: 6, abroad: true });
+    t.after(env.close);
+    await env.supabase.db.query(`insert into public.pluggy_items(user_id,item_id,connector_name,own_app) values ($1,$2,'Banco Inter',true)`, [owner, items[0]]);
+    if (synced) await drain(env, await env.invoke(`/api/pluggy/items/${items[0]}/sync`));
+    const handle = env.pluggy.handle.bind(env.pluggy);
+    env.pluggy.handle = (url) => (url.pathname === '/bills' ? null : handle(url));
+    let worst = 0, errors = 0;
+    for (let run = 1; run <= 4; run++) {
+      for (const id of ['tentativa-1', 'tentativa-2']) {
+        await env.supabase.query(`insert into public.pluggy_event_retries(event_id,user_id,payload,attempts) values ($1,$2,$3,0)
+          on conflict (event_id) do nothing`, [`${id}-${run}`, owner, JSON.stringify({ event: 'item/updated', eventId: `${id}-${run}`, itemId: items[0] })]);
+      }
+      const result = await env.invoke('', { scheduled: when });
+      env.within(`agendamento ${run}`, result);
+      const outside = result.list.filter((call) => call.includes('/sync_errors') || call.includes('/notification_log')).length;
+      if (result.calls > worst) [worst, errors] = [result.calls, outside - 1];
+    }
+    t.diagnostic(`pior agendamento: ${worst} chamadas, ${errors} gravações de sync_errors`);
+    assert.ok(errors >= 1, `o teste precisa chegar às gravações fora da conta: ${errors}`);
+    assert.ok(await env.count('select count(*)::int n from public.foreign_charges') > 0, 'compras em outra moeda gravadas');
+  });
+}
+
+// O agendamento tem menos chamadas que o botão: o que não cabe numa rodada precisa terminar nas seguintes.
+for (const [name, shape, start] of [
+  ['primeira importação grande (75 páginas)', { perAccount: 1500, page: 100 }, 'cron'],
+  ['primeira importação com faturas, 2 contas e 2 cartões de 2500', { banks: 2, cards: 2, perAccount: 2500, bills: 6 }, 'cron'],
+  // Até aqui cabe. Com 6 contas e 6 cartões os investimentos só vêm pelo Sincronizar e pelo webhook, que têm 48.
+  ['5 contas e 5 cartões, investimentos', { banks: 5, cards: 5, perAccount: 100 }, 'app'],
+]) {
+  test(`só pelo agendamento: ${name} termina em rodadas seguintes`, async (t) => {
+    const env = await cronEnvironment(shape);
+    t.after(env.close);
+    if (start === 'app') {
+      await drain(env, await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } }));
+      await env.supabase.db.query('update public.pluggy_items set investments_status = null');
+    } else {
+      await env.supabase.db.query(`insert into public.pluggy_items(user_id,item_id,connector_name,own_app) values ($1,$2,'Banco Inter',true)`, [owner, items[0]]);
+    }
+    const done = async () => await env.count("select count(*) as n from public.pluggy_items where history_synced_at is not null and investments_status = 'synced'") === 1
+      && await env.count('select count(*) as n from public.transactions') === env.pluggy.total;
+    let runs = 0, worst = 0;
+    while (!await done()) {
+      assert.ok(++runs <= 10, 'o agendamento não termina');
+      const result = await env.invoke('', { scheduled: evenHour });
+      env.within(`agendamento ${runs}`, result);
+      worst = Math.max(worst, result.calls);
+    }
+    assert.equal(await env.count('select count(*)::int n from public.pluggy_accounts where history_incomplete'), 0);
+    t.diagnostic(`${name}: ${runs} rodada(s), pior ${worst} chamadas`);
+  });
+}

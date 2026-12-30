@@ -67,6 +67,9 @@ import {
   Info,
   Undo2,
   X,
+  Copy,
+  KeyRound,
+  Trash2,
 } from "lucide-react";
 import type { Entry, Profile } from "../../contracts";
 import { shiftMonth } from "../../date";
@@ -145,6 +148,9 @@ const icons = {
   more: Ellipsis,
   moreVertical: EllipsisVertical,
   check: Check,
+  copy: Copy,
+  key: KeyRound,
+  trash: Trash2,
   sparkles: Sparkles,
   moon: Moon,
   palette: Palette,
@@ -430,6 +436,11 @@ export function EntryRow({
       <div className="transaction-info">
         <strong>{entry.description}</strong>
         <span>{detail}</span>
+        {entry.maybePaid && (
+          <span className="evo-warn">
+            Talvez já {entry.kind === "income" ? "recebida" : "paga"}: {money(entry.maybePaid.amount)} em {dateLabel(entry.maybePaid.date)}
+          </span>
+        )}
       </div>
       <span className={`transaction-amount ${entry.amount > 0 ? "income" : ""}`}>{amountText}</span>
       <button

@@ -1,4 +1,5 @@
 import type { Dashboard, Recurrence } from "../contracts.ts";
+import { appliedTotal, staleLabel } from "../investments/totals.ts";
 import { invoiceMonthOf, shiftMonth, todayInSaoPaulo } from "../date.ts";
 import { installmentPlans } from "./commitments.ts";
 import { invoiceAmounts } from "./invoiceAmounts.ts";
@@ -62,6 +63,8 @@ export interface PurchaseSimulation {
   surplusMonths: number | null;
   targets: { name: string; remaining: number; monthsBefore: number | null; monthsAfter: number | null }[];
   invested: number;
+  /** Part of it the bank stopped informing, in words; empty when none. */
+  investedStale: string;
   /** Share of the investments a cash payment would take (0..1); null when nothing is invested. */
   investedShare: number | null;
   /** Card available limit and whether the whole purchase fits; null when unknown. */
@@ -70,7 +73,9 @@ export interface PurchaseSimulation {
   assumptions: string[];
 }
 
-const activeIn = (rule: Recurrence, month: string) => rule.startMonth <= month && (!rule.endMonth || rule.endMonth >= month);
+const activeIn = (rule: Recurrence, month: string) => rule.startMonth <= month && (!rule.endMonth || rule.endMonth >= month)
+  // A yearly charge found at the bank is in the month it renews, not in every month after it.
+  && (rule.detected?.cadence !== "yearly" || rule.startMonth === month);
 const mean = (values: number[]) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0);
 
 /** Averages of the closed months in the trend (the current one is still incomplete). */
@@ -110,9 +115,9 @@ function baselineOf(data: Dashboard) {
 function assumptionsOf(baseline: Baseline) {
   const notes = [
     baseline.usesRules
-      ? "Renda: receitas recorrentes cadastradas."
+      ? "Renda: receitas recorrentes (cadastradas ou achadas no banco)."
       : `Renda: média dos últimos ${baseline.history.months || 0} meses fechados.`,
-    "Gastos fixos: contas recorrentes cadastradas.",
+    "Gastos fixos: contas recorrentes (cadastradas ou achadas no banco).",
     "Parcelas: as que já estão em andamento, até a última.",
     `Gasto variável: média dos últimos ${baseline.history.months || 0} meses, sem fixos e parcelas.`,
   ];
@@ -151,6 +156,7 @@ export function simulatePurchase(data: Dashboard, input: PurchaseInput): Purchas
   const averageSurplus = Math.round(mean(months.map(({ surplus }) => surplus)));
   const averageAfter = Math.round(mean(months.map(({ after }) => after)));
   const invested = data.investments.reduce((sum, item) => sum + item.value, 0);
+  const investedStale = staleLabel(data.investments, brl, (day) => day);
 
   return {
     total,
@@ -178,6 +184,7 @@ export function simulatePurchase(data: Dashboard, input: PurchaseInput): Purchas
       return { name, remaining, monthsBefore: before, monthsAfter: after };
     }),
     invested,
+    investedStale,
     investedShare: invested > 0 ? total / invested : null,
     availableLimit: card?.availableLimit ?? null,
     fitsLimit: card?.availableLimit === undefined ? null : card.availableLimit >= total,
@@ -241,7 +248,7 @@ export function describeSimulation(sim: PurchaseSimulation) {
   lines.push(
     sim.investedShare === null
       ? `Investimentos: nenhum registrado.`
-      : `Investimentos: ${brl(sim.invested)}; a compra equivale a ${percent(sim.investedShare)} desse valor.`,
+      : `Investimentos: ${brl(sim.invested)}; a compra equivale a ${percent(sim.investedShare)} desse valor.${sim.investedStale ? ` Desse total, ${sim.investedStale}.` : ""}`,
   );
   if (sim.availableLimit !== null) {
     lines.push(`Limite disponível do cartão: ${brl(sim.availableLimit)}; ${sim.fitsLimit ? "a compra cabe" : "a compra NÃO cabe"} no limite.`);
@@ -257,12 +264,14 @@ export function financialSummary(data: Dashboard) {
   const fixed = data.recurrences.filter((rule) => rule.kind === "expense" && activeIn(rule, data.month));
   const income = data.recurrences.filter((rule) => rule.kind === "income" && activeIn(rule, data.month));
   const invested = data.investments.reduce((sum, item) => sum + item.value, 0);
-  const contributed = data.investments.reduce((sum, item) => sum + item.contributed, 0);
+  // Left out when part of it would be made up, or compared with a balance that is zero or old.
+  const contributed = appliedTotal(data.investments);
+  const stale = staleLabel(data.investments, brl, (day) => day);
   const openInvoices = data.invoices.filter((invoice) => invoiceAmounts(invoice).left > 0);
   const lines = [
     `RESUMO FINANCEIRO (mês ${data.month}, valores do app)`,
     `Recebido no mês: ${brl(data.received)} de ${brl(data.expectedIncome)} esperados. Gastos no mês: ${brl(data.expenses)}. Ainda a pagar: ${brl(data.toPay)}${failed(data, "invoices") ? " (sem as faturas)" : ""}. Sobra prevista: ${brl(data.projectedSurplus)}.`,
-    data.budget > 0 ? `Orçamento de gastos do mês: ${brl(data.budget)}.` : `Sem orçamento de gastos definido.`,
+    data.budget > 0 ? `Orçamento de gastos do mês: ${brl(data.budget)}${data.budgetSource?.kind === "estimate" ? " (referência calculada pelo app, não definida pelo usuário)" : ""}.` : `Sem orçamento de gastos definido.`,
     data.goal > 0 ? `Meta mensal de economia: ${brl(data.goal)}.` : `Sem meta mensal de economia.`,
     history.months
       ? `Média dos últimos ${history.months} meses fechados: renda ${brl(history.income)}, gastos ${brl(history.expenses)}.`
@@ -276,7 +285,7 @@ export function financialSummary(data: Dashboard) {
       : `Faturas em aberto: ${openInvoices.map((i) => `${data.cards.find((c) => c.id === i.cardId)?.name ?? "cartão"} ${i.month} ${brl(invoiceAmounts(i).left)}${i.dueDate ? ` vence ${i.dueDate}` : ""}`).join(", ") || "nenhuma"}.`,
     `Cartões: ${data.cards.filter((c) => !c.archived).map((c) => `${c.name}${c.availableLimit !== undefined ? ` limite disponível ${brl(c.availableLimit)}` : ""}${c.creditLimit !== undefined ? ` de ${brl(c.creditLimit)}` : ""}`).join(", ") || "nenhum"}.`,
     `Metas: ${data.targets.map((t) => `${t.name} ${brl(t.saved)} de ${brl(t.amount)}`).join(", ") || "nenhuma"}.`,
-    `Investimentos: ${brl(invested)} (aportado ${brl(contributed)}): ${data.investments.map((i) => `${i.name} ${brl(i.value)}`).join(", ") || "nenhum"}.`,
+    `Investimentos: ${brl(invested)}${contributed !== null ? ` (aportado ${brl(contributed)})` : ""}${stale ? ` (${stale})` : ""}: ${data.investments.map((i) => `${i.name} ${brl(i.value)}`).join(", ") || "nenhum"}.`,
   ];
   return lines.join("\n");
 }

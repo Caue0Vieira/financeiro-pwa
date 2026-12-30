@@ -1,10 +1,13 @@
 import type { Analysis, Flow, MonthlyReturn, Valuation as InvestmentValuation } from './investments/analysis.ts';
+import type { Position } from './investments/position.ts';
 
 export type EntryKind = 'income' | 'expense' | 'transfer' | 'card_payment' | 'investment' | 'saving' | 'refund' | 'uncategorized';
 export type EntryStatus = 'planned' | 'confirmed';
 export type Source = 'manual' | 'statement' | 'invoice' | 'installment' | 'recurrence' | 'pluggy';
 
 export interface Entry {
+  /** A planned bill the bank shows a payment that may be it: still to pay, only said. Positive cents. */
+  maybePaid?: { date: string; amount: number };
   id: string;
   date: string;
   description: string;
@@ -77,6 +80,14 @@ export interface Card {
 export type ClosingDaySource = 'bank' | 'bills' | 'payments' | 'estimate' | 'user';
 export interface Investment {
   id: string;
+  /**
+   * Day the bank stopped informing it without showing a redemption; `value` is the last one it sent.
+   * Only a position with this can be confirmed as redeemed (actions `confirmInvestmentRedeemed`, undo
+   * with `undoInvestmentRedeemed`).
+   */
+  bankSilentSince?: string | null;
+  /** An operation of this asset could not be saved: its movements don't add up to an average. */
+  historyGap?: boolean;
   institution: string;
   name: string;
   contributed: number;
@@ -95,6 +106,12 @@ export interface Investment {
   ratePct?: number | null;
   issuedOn?: string | null;
   quantity?: number | null;
+  /** Pluggy's type (EQUITY, ETF, FIXED_INCOME…): tells which assets have a price per unit. */
+  pluggyType?: string | null;
+  /** Cents the bank itself says were applied. */
+  bankCost?: number | null;
+  /** What it cost and its purchases and sales, for what came from Open Finance (src/investments/position.ts). */
+  position?: Position;
   /** Worked out by the app (src/investments/analysis.ts); `value` already is today's estimate when `analysis.estimated`. */
   analysis?: Analysis;
 }
@@ -128,6 +145,35 @@ export interface Recurrence {
   cardId?: string;
   /** Recorded as received/paid on its day, without confirming by hand (salary, automatic debit). Not for card charges. */
   autoRecord?: boolean;
+  /**
+   * Found in the bank's history, not typed (src/detected.ts): nothing is stored for it, it can't be
+   * edited or ended, only dismissed ("Não é conta fixa") by `key`.
+   */
+  detected?: {
+    key: string;
+    cadence: 'monthly' | 'yearly';
+    /** The value changes from month to month: `amount` is an estimate while not paid. */
+    variable: boolean;
+    /** Newest first. */
+    recent: { date: string; amount: number }[];
+  };
+}
+/** Where the month's budget came from when the user didn't set it for that month (src/budget.ts). */
+export type BudgetSource = { kind: 'carried'; month: string } | { kind: 'estimate'; months: number }
+  /** The user took the limit out (saved as zero) in this month or an earlier one. */
+  | { kind: 'removed'; month: string }
+  /** A month already gone with no value of its own, though one existed: what it showed isn't kept. */
+  | { kind: 'unrecorded' };
+/** A bill found at the bank counted once with a typed one, although the names don't say they are the same. */
+export interface SameBill {
+  /** The detected bill's key: "separada:<key>" remembers that they are two. */
+  key: string;
+  name: string;
+  amount: number;
+  ruleId: string;
+  ruleName: string;
+  income: boolean;
+  subscription: boolean;
 }
 export interface Invoice {
   cardId: string;
@@ -257,6 +303,16 @@ export interface Dashboard {
   projectedSurplus: number;
   goal: number;
   budget: number;
+  budgetSource?: BudgetSource;
+  /** Detected bills and incomes the user said are not ones (to bring back). */
+  dismissedBills?: { key: string; name: string; income: boolean }[];
+  /**
+   * Merchant keys of the subscriptions found at the bank that the bills count, so the subscriptions
+   * screen lists the same ones. Absent when the detection failed.
+   */
+  countedSubscriptions?: string[];
+  /** Typed and found bills counted once by value and day; said on the screen. */
+  together?: SameBill[];
   targets: SavingsTarget[];
   valuations: Valuation[];
   saved: number;
@@ -274,6 +330,8 @@ export interface Dashboard {
   accounts: Account[];
   cards: Card[];
   investments: Investment[];
+  /** Positions confirmed as redeemed that can still be undone (7 days). */
+  redeemedInvestments?: { id: string; name: string; redeemedOn: string }[];
   recurrences: Recurrence[];
   invoices: Invoice[];
   /** This month's installments the bank has not sent yet (current month or later). Not in `installments` nor in any total. */
@@ -286,7 +344,7 @@ export interface Dashboard {
   /** Parts that could not be read: show them as failed, never as empty, and don't total them. */
   failedParts?: DashboardPart[];
 }
-export type DashboardPart = 'invoices' | 'bills' | 'matches' | 'recurrences' | 'banks';
+export type DashboardPart = 'invoices' | 'bills' | 'matches' | 'recurrences' | 'banks' | 'detected' | 'budget';
 
 export interface MonthlySummaryNumbers {
   income: number;
@@ -324,6 +382,10 @@ export type Action =
   | { type: 'archiveCard'; id: string }
   | { type: 'saveInvestment'; investment: Omit<Investment, 'id'> & { id?: string } }
   | { type: 'deleteInvestment'; id: string }
+  /** "I already redeemed it": the position leaves the portfolio; fails if it has no `bankSilentSince`. */
+  | { type: 'confirmInvestmentRedeemed'; id: string }
+  /** Brings back a position just confirmed (up to 7 days), with the value it had. */
+  | { type: 'undoInvestmentRedeemed'; id: string }
   | { type: 'saveInvestmentMovement'; movement: InvestmentMovement }
   | { type: 'deleteInvestmentMovement'; id: string }
   | { type: 'saveInvestmentPlan'; plan: InvestmentPlan }
@@ -406,6 +468,8 @@ export interface FinanceService {
   charges?: ChargeStore;
   /** Photos and PDFs attached to entries (private storage in the real account). */
   receipts?: Receipts;
+  /** The list behind the home screen's bell; works without notices turned on in the device. */
+  notices?: Notices;
   /** Invites and account deletion; only with a real account. */
   account?: AccountAdmin;
   /** Sends a password reset e-mail (needs SMTP set up in Supabase). */
@@ -463,6 +527,8 @@ export interface DetectedSubscription {
   nextDate: string;
   /** Charges in the series. */
   charges: number;
+  /** The last of them, newest first: what the detection is based on. */
+  recent?: { date: string; amount: number }[];
   /** Started in the last two months and not reviewed yet. */
   isNew: boolean;
   status: SubscriptionStatus | 'suggested';
@@ -513,7 +579,13 @@ export interface PushPreferences {
   bankStopped: boolean;
   /** A new subscription was found or one got more expensive. */
   subscriptions: boolean;
-  investmentMaturity?: boolean;
+  /**
+   * An investment matures within 7 days. On unless turned off. Not the former `investmentMaturity`: the app
+   * saved that one as off without being asked, so a stored value of it is ignored.
+   */
+  maturityNotice: boolean;
+  /** "Dia de aporte": first Monday of the month, for accounts with an open investment. On unless turned off. */
+  contributionDay: boolean;
 }
 export interface PushSubscriptionKeys { endpoint: string; p256dh: string; auth: string }
 export interface PushNotifications {
@@ -525,6 +597,27 @@ export interface PushNotifications {
   remove(endpoint: string): Promise<void>;
   /** Sends a test notification to this device. */
   test(endpoint: string): Promise<void>;
+}
+
+/** One notice of the list behind the bell. The server writes the text; the app only marks it read. */
+export interface AppNotice {
+  id: string;
+  kind: import('./notices.ts').NoticeKind;
+  title: string;
+  body: string;
+  /** Where it leads, as the push sends it (`/?abrir=commitments&cartao=…&mes=…`): open it with FinanceApp's openLink. */
+  url: string;
+  /** When it entered the list (ISO timestamp). */
+  createdAt: string;
+  read: boolean;
+}
+export interface Notices {
+  /** Newest first, 30 at a time; "ver mais" passes the id of the last one shown. Empty while the server has no list. */
+  list(after?: string): Promise<{ items: AppNotice[]; more: boolean }>;
+  /** For the bell's badge: ask after the panel is on screen, never as part of opening the app. */
+  unread(): Promise<number>;
+  markRead(id: string): Promise<void>;
+  markAllRead(): Promise<void>;
 }
 
 export interface AssistantTurn { role: 'user' | 'assistant'; content: string }
@@ -545,6 +638,8 @@ export interface BankConnection {
   ownApp: boolean;
   /** When the bank last sent data; lastSyncedAt is only when the app read it (column bank_updated_at). */
   bankUpdatedAt?: string | null;
+  /** Day of the newest entry this connection has from its bank. */
+  lastEntryOn?: string | null;
   /** Pluggy executionStatus, e.g. SUCCESS or PARTIAL_SUCCESS (column execution_status). */
   executionStatus?: string | null;
   /** Products the last bank update did not bring (column stale_products). */
@@ -554,7 +649,13 @@ export interface BankConnection {
 }
 export type BankProduct = 'accounts' | 'creditCards' | 'transactions' | 'investments';
 /** The user's own Pluggy application, needed because Meu Pluggy only accepts the holder's accounts. */
-export interface PluggyApp { clientId: string; /** Whether the Worker created the webhook in that app. */ webhook: boolean }
+export interface PluggyApp {
+  clientId: string;
+  /** Whether the Worker created the webhook in that app. */
+  webhook: boolean;
+  /** Whether the webhook URL can be shown again (a sealed copy of its token is kept). */
+  urlStored: boolean;
+}
 export interface PluggyAppStatus {
   own: PluggyApp | null;
   /** Whether the server has its own Pluggy app (used when the user registered none). */
@@ -567,8 +668,10 @@ export interface BankConnections {
   /** Checks the credentials with Pluggy and creates the webhook there; the secret stays on the server. */
   saveApp(clientId: string, clientSecret: string): Promise<PluggyApp>;
   removeApp(): Promise<void>;
-  /** A new secret URL for a webhook created in the Pluggy Passport; shown once, the previous one stops working. */
+  /** A new secret URL for a webhook created in the Pluggy Passport; the previous one stops working. */
   webhookUrl(): Promise<string>;
+  /** The stored URL, fetched only when the owner asks to see or copy it. */
+  storedWebhookUrl(): Promise<string>;
   list(): Promise<BankConnection[]>;
   /** Stores a connection created in the Pluggy Passport and imports its transactions. */
   register(itemId: string): Promise<{ inserted: number; warning?: string; partial?: boolean }>;

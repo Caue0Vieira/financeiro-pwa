@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import { Brand } from "./common";
 import type { Page } from "../types";
-import { AssistantBubble } from "./AssistantBubble";
+import { AskNix, NixButton } from "./AskNix";
 
 type BoneProps = { w?: number | string; h?: number | string; r?: number | string; className?: string };
 
@@ -52,6 +52,19 @@ export function PageSkeleton({ label = "Carregando…", rows = 6 }: { label?: st
   );
 }
 
+/** A whole screen still on the way: its heading, with Nix already in his place, and the body. */
+export function ScreenSkeleton({ page }: { page: Page }) {
+  return (
+    <>
+      <header className="page-heading" aria-hidden="true">
+        <Bone w={170} h={24} r={10} />
+        {page !== "assistant" && <NixButton />}
+      </header>
+      <PageSkeleton />
+    </>
+  );
+}
+
 /** Spending analysis placeholder: total, bar chart and category list. */
 export function AnalyticsSkeleton() {
   const bars = [46, 72, 30, 88, 54, 64, 38];
@@ -72,14 +85,14 @@ export function AnalyticsSkeleton() {
 }
 
 /** Whole app shell placeholder shown while the dashboard is loading for the first time. */
-export function AppSkeleton({ bubble, covered = false }: {
-  /** While the app is opening: the page whose assistant bubble the Nix will land on. */
-  bubble?: Page;
+export function AppSkeleton({ page = "home", covered = false }: {
+  /** The screen that is about to open: while the app is opening, Nix lands on his place in it. */
+  page?: Page;
   /** The opening cover is on top and already says what is loading. */
   covered?: boolean;
 }) {
   return (
-    <div className="app-shell skeleton-shell" data-page="home" aria-busy="true">
+    <div className="app-shell skeleton-shell" data-page={page} aria-busy="true">
       <aside className="sidebar" aria-hidden="true">
         <span className="brand-link"><Brand /></span>
         <div className="skeleton-nav">
@@ -101,19 +114,25 @@ export function AppSkeleton({ bubble, covered = false }: {
         {!covered && <span className="skeleton-status" role="status">Carregando seu painel…</span>}
         <div className="topbar skeleton-topbar" aria-hidden="true">
           <Bone w={150} h={38} r={999} />
-          <Bone w={38} h={38} r={999} />
+          <Bone w={82} h={46} r={999} />
         </div>
         <div className="screens">
-        <div className="screen" data-page="home">
-        <header className="home-heading" aria-hidden="true">
-          <div className="skeleton-lines">
-            <Bone w={90} h={14} />
-            <Bone w={190} h={30} r={10} />
+        <div className="screen" data-page={page}>
+        {page !== "home" ? <ScreenSkeleton page={page} /> : <>
+        <header className="ic-top" aria-hidden="true">
+          <div className="ic-me">
+            <Bone h={44} w={44} r={999} className="skeleton-avatar" />
+            <span className="skeleton-lines">
+              <Bone w={70} h={11} />
+              <Bone w={150} h={18} />
+            </span>
           </div>
           <Bone w={150} h={38} r={999} className="skeleton-desktop" />
+          <Bone w={46} h={46} r={999} className="skeleton-phone" />
         </header>
         <div className="home-layout" aria-hidden="true">
           <div className="home-hero-stack">
+            <AskNix />
             <Bone h="var(--skeleton-hero-h)" r={19} className="skeleton-hero" />
             <div className="skeleton-actions">
               {Array.from({ length: 4 }, (_, index) => (
@@ -144,10 +163,10 @@ export function AppSkeleton({ bubble, covered = false }: {
             <PanelSkeleton rows={3} />
           </aside>
         </div>
+        </>}
         </div>
         </div>
       </main>
-      {bubble && <AssistantBubble page={bubble} />}
       <div className="tabbar skeleton-tabbar" aria-hidden="true">
         <div className="tabbar-row">
           {Array.from({ length: 5 }, (_, index) => (

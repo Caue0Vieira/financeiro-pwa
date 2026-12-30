@@ -24,6 +24,7 @@ export default function Analytics({
   sources,
   openEditor,
   onAllStores,
+  onSetGoal,
 }: {
   summaries?: Summaries;
   month: string;
@@ -32,6 +33,7 @@ export default function Analytics({
   sources: InsightSources;
   openEditor: (entry: Entry) => void;
   onAllStores: () => void;
+  onSetGoal: () => void;
 }) {
   const [period, setPeriod] = useState<AnalysisPeriod>("month");
   const [analysis, setAnalysis] = useState<SpendingAnalysis>();
@@ -182,7 +184,7 @@ export default function Analytics({
           ))}
         </section>
       )}
-      {summaries && <SummaryHistory summaries={summaries} />}
+      {summaries && <SummaryHistory summaries={summaries} onSetGoal={onSetGoal} />}
     </>
   );
 }

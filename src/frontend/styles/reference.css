@@ -146,20 +146,7 @@
     color: var(--page-ink);
   }
   .screen:is([data-page="activity"],[data-page="investments"]) {
-    padding-bottom: calc(16px + var(--nix-space) + max(14px, env(safe-area-inset-bottom)));
-  }
-  .screen:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) .page-heading {
-    min-height: 46px;
-    margin-bottom: 12px;
-  }
-  .screen:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) .page-heading h1 {
-    line-height: 1.15;
-    font-family: inherit;
-    font-size: 1.23rem;
-    font-weight: 780;
-  }
-  .screen:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) .page-heading .icon-button {
-    color: var(--page-ink);
+    padding-bottom: calc(16px + max(14px, env(safe-area-inset-bottom)));
   }
   .screen:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) h2,
   .app-shell:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) dialog h2 {
@@ -217,7 +204,6 @@
   .budget-layout .category-list strong { color: var(--page-muted); }
   .budget-layout .category-list li > span { color: var(--page-ink); }
 
-  [data-page="goals"] .screen-heading-action { background: transparent; color: var(--page-ink); }
   [data-page="goals"] .goals-banner { min-height: 153px; }
   [data-page="goals"] .goals-banner h2 { font-size: 1.52rem; color: #effcff; line-height: 1.04; }
   [data-page="goals"] .period-tabs { border: 0; padding: 0; background: transparent; gap: 8px; }
@@ -235,19 +221,6 @@
   [data-page="investments"] .portfolio-row { border-color: var(--ref-line); min-height: 68px; }
   [data-page="investments"] .portfolio-row .income { color: var(--ref-positive); }
 
-  .screen[data-page="profile"] {
-    padding-bottom: calc(80px + var(--nix-space) + max(14px, env(safe-area-inset-bottom)));
-  }
-  .screen[data-page="profile"] .page-heading {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
   [data-page="profile"] .profile-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   [data-page="profile"] .profile-side,
   [data-page="profile"] .profile-main { gap: 10px; }

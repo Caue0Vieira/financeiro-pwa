@@ -1,0 +1,38 @@
+/* Notificações: the list behind the bell. Icon tiles (.ic-tile) are in home.css. */
+.ic-col { display: flex; flex-direction: column; gap: 13px; }
+.ic-col > * { margin: 0; }
+
+.ic-bar { display: grid; grid-template-columns: 1.35fr 1fr; gap: 8px; }
+.ic-bar .button { justify-content: center; gap: 6px; min-height: 46px; margin: 0; padding-inline: 8px; font-size: .82rem; white-space: nowrap; }
+@media (max-width: 355px) { .ic-bar { grid-template-columns: minmax(0, 1fr); } }
+.ic-day { padding: 4px 4px 0; color: var(--muted); font-family: inherit; font-size: .8rem; font-weight: 800; letter-spacing: 0; }
+.panel.ic-feed { margin: 0; padding: 4px; overflow: hidden; }
+.ic-notice { display: grid; grid-template-columns: 40px 1fr 10px; align-items: start; gap: 11px; width: 100%; min-height: 66px; padding: 11px 10px; border-radius: 14px; background: transparent; color: var(--text); text-align: left; }
+.ic-notice + .ic-notice { margin-top: 2px; }
+.ic-notice > span:nth-child(2) { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.ic-notice strong { font-size: .91rem; font-weight: 600; line-height: 1.3; }
+.ic-notice small { color: var(--muted); font-size: .8rem; line-height: 1.4; }
+.ic-notice time { color: var(--muted); font-size: .72rem; font-weight: 650; }
+.ic-notice[data-unread] { background: var(--accent-soft); }
+.ic-notice[data-unread] strong { font-weight: 800; }
+.ic-notice[data-unread]::after { content: ""; grid-column: 3; width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: var(--accent); }
+:root[data-theme="dark"] .ic-notice[data-unread]::after { background: var(--a-300); }
+.ic-notice:active { opacity: .84; }
+@media (hover: hover) and (pointer: fine) { .ic-notice:not([data-unread]):hover { background: color-mix(in srgb, var(--muted) 8%, transparent); } }
+.panel.ic-state { display: grid; justify-items: center; gap: 10px; padding: 30px 22px; text-align: center; }
+.ic-state .nix { width: 92px; }
+.ic-state strong { font-size: 1.05rem; }
+.ic-state > span { max-width: 30ch; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+.ic-state .button { min-height: 46px; margin-top: 4px; }
+.button.ic-wide { justify-content: center; width: 100%; min-height: 48px; margin: 0; }
+.ic-skel { display: grid; grid-template-columns: 40px 1fr; gap: 11px; padding: 13px 10px; }
+.ic-skel i, .ic-skel b, .ic-skel s { display: block; border-radius: 8px; background: color-mix(in srgb, var(--muted) 18%, transparent); animation: ic-pulse 1.1s ease-in-out infinite alternate; }
+.ic-skel i { width: 40px; height: 40px; border-radius: 12px; }
+.ic-skel b { width: 62%; height: 12px; margin: 5px 0 9px; }
+.ic-skel s { width: 92%; height: 10px; }
+@keyframes ic-pulse { to { opacity: .45; } }
+.ic-band { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; background: var(--warning-soft); color: var(--warning); font-size: .84rem; font-weight: 700; }
+.ic-band > svg { flex: none; }
+.ic-band > span { flex: 1; }
+.ic-band .text-button { flex: none; min-height: 44px; margin: -6px 0; color: inherit; }
+@media (prefers-reduced-motion: reduce) { .ic-skel i, .ic-skel b, .ic-skel s { animation: none; } }

@@ -133,8 +133,8 @@ export default function Commitments({
       <PageHeading
         title="Contas a pagar"
         action={connected ? undefined : (
-          <button className="button" disabled={!online} onClick={() => setModal({ type: "commitment" })}>
-            <Icon name="plus" size={16} /> Nova conta
+          <button className="button screen-heading-action" disabled={!online} onClick={() => setModal({ type: "commitment" })} aria-label="Nova conta">
+            <Icon name="plus" size={16} /> <span>Nova conta</span>
           </button>
         )}
       />

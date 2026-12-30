@@ -23,7 +23,8 @@ function counter() {
   };
 }
 
-/* One Nix per screen: while a scene shows its Nix, the assistant bubble steps aside. */
+/* One Nix per screen: while a scene shows its Nix, the one that opens the chat (the "bubble": the
+   circle of the field on Início, the button in the heading elsewhere) steps aside. */
 const bubble = counter();
 export const hideBubble = () => bubble.hold();
 
@@ -35,6 +36,7 @@ export function useBubbleHidden(): boolean {
 const cover = counter();
 const lists = counter();
 export const raiseCover = () => cover.hold();
+export const isCovered = () => cover.held;
 
 export function useCovered(): boolean {
   return useSyncExternalStore(subscribe, () => cover.held, () => false);
@@ -50,7 +52,7 @@ export function useCoverWaiting(): boolean {
   return useSyncExternalStore(subscribe, () => cover.held && lists.held, () => false);
 }
 
-/* When the opening cover's Nix started flying to the bubble (performance.now(), 0 = not flying). */
+/* When the opening cover's Nix started flying to his place (performance.now(), 0 = not flying). */
 let flight = 0;
 
 export function flyToBubble() {
@@ -64,7 +66,7 @@ export function useBubbleFlight(): number {
   return useSyncExternalStore(subscribe, () => flight, () => 0);
 }
 
-/** Hides the assistant bubble while `active` is true, from the very first frame of the scene. */
+/** Hides the Nix that opens the chat while `active` is true, from the very first frame of the scene. */
 export function useHideBubble(active = true) {
   useLayoutEffect(() => (active ? hideBubble() : undefined), [active]);
 }

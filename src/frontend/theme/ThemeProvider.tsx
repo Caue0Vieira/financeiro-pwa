@@ -10,6 +10,8 @@ import {
   type ReactNode,
 } from "react";
 
+import { paintThemeColor } from "./themeColor";
+
 type ColorScheme = "light" | "dark";
 type Theme = ColorScheme | "system";
 type ThemeSettings = {
@@ -80,10 +82,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [theme]);
 
   useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.dataset.theme = resolvedTheme;
-    const background = getComputedStyle(root).backgroundColor;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", background);
+    document.documentElement.dataset.theme = resolvedTheme;
+    paintThemeColor();
   }, [resolvedTheme]);
 
   return <ThemeContext value={{ theme, resolvedTheme, setTheme }}>{children}</ThemeContext>;

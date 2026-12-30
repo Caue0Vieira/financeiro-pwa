@@ -1,6 +1,7 @@
 import * as m from "motion/react-m";
 import type { Profile } from "../../contracts";
 import { brandName } from "../brand";
+import { sectionOf, tabOf } from "../sections";
 import type { Page } from "../types";
 import { useGlassLens } from "../motion/lens";
 import { iosSpring } from "../motion/liquid";
@@ -32,8 +33,7 @@ export function Sidebar({
   profile,
   preview,
 }: NavigationProps & { profile: Profile; preview: boolean }) {
-  // Screens opened from another one still belong to it.
-  const current = page === "commitment-detail" ? "commitments" : page === "networth" ? "home" : page === "bill" ? "cards" : ["review", "stores", "charges", "installments"].includes(page) ? "analytics" : page;
+  const current = sectionOf(page);
   const render = ({ id, label, icon }: { id: Page; label: string; icon: IconName }) => (
     <button key={id} aria-current={current === id ? "page" : undefined} onClick={() => navigate(id)}>
       {current === id && (
@@ -86,7 +86,7 @@ export function MobileNav({
   navigate,
   onAdd,
 }: NavigationProps & { onAdd: () => void }) {
-  const activeSlot = tabSlots.findIndex((slot) => slot !== "add" && slot.id === page);
+  const activeSlot = tabSlots.findIndex((slot) => slot !== "add" && slot.id === tabOf(page));
   const { refs, handlers } = useGlassLens({
     activeSlot,
     isTab: (index) => tabSlots[index] !== "add",
@@ -131,7 +131,7 @@ export function MobileNav({
               key={slot.id}
               type="button"
               className="tabbar-item"
-              aria-current={page === slot.id ? "page" : undefined}
+              aria-current={tabOf(page) === slot.id ? "page" : undefined}
               onClick={() => navigate(slot.id)}
             >
               {content(slot)}

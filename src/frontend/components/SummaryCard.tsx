@@ -60,39 +60,34 @@ function SummaryDetails({ summary, onSetGoal }: { summary: MonthlySummary; onSet
   );
 }
 
-/** Home screen card for last month's summary, until dismissed. */
-export function SummaryCard({
-  summary,
-  onDismiss,
-  onHistory,
-  onSetGoal,
-}: {
+/** Last month's summary in one line on the home screen, until dismissed; the whole of it is in Análise. */
+export function SummaryLine({ summary, visible, onOpen, onDismiss }: {
   summary: MonthlySummary;
+  /** False while the amounts are hidden. */
+  visible: boolean;
+  onOpen: () => void;
   onDismiss: () => void;
-  onHistory: () => void;
-  onSetGoal: () => void;
 }) {
+  const month = monthOnly(summary.month);
   return (
-    <section className="panel summary-card" aria-labelledby="summary-card-title">
-      <header className="panel-head">
-        <div>
-          <p>Resumo mensal</p>
-          <h2 id="summary-card-title">Seu {monthLabel(summary.month)}</h2>
-        </div>
-        <button type="button" className="icon-button" onClick={onDismiss} aria-label={`Dispensar resumo de ${monthOnly(summary.month)}`}>
-          <Icon name="close" size={17} />
-        </button>
-      </header>
-      <SummaryDetails summary={summary} onSetGoal={onSetGoal} />
-      <button type="button" className="text-button" onClick={onHistory}>
-        Ver resumos anteriores <Icon name="arrowRight" size={15} />
+    <section className="panel ic-resumo" aria-label={`Resumo de ${month}`}>
+      <button type="button" className="ic-resumo-open" onClick={onOpen}>
+        <span className="ic-tile"><Icon name="calendar" /></span>
+        <span>
+          <strong>Seu resumo de {month}</strong>
+          <small>{visible ? `${summary.balance < 0 ? "Faltou" : "Sobrou"} ${money(Math.abs(summary.balance))}` : "Valor oculto"}</small>
+        </span>
+        <Icon name="chevronRight" size={17} />
+      </button>
+      <button type="button" className="ic-x" onClick={onDismiss} aria-label={`Dispensar resumo de ${month}`}>
+        <Icon name="close" size={18} />
       </button>
     </section>
   );
 }
 
 /** Análise → history of the monthly summaries. */
-export function SummaryHistory({ summaries }: { summaries: Summaries }) {
+export function SummaryHistory({ summaries, onSetGoal }: { summaries: Summaries; onSetGoal?: () => void }) {
   const [items, setItems] = useState<MonthlySummary[]>();
   const [state, setState] = useState<"loading" | "ready" | "failed" | "generating">("loading");
   const [attempt, setAttempt] = useState(0);
@@ -158,7 +153,7 @@ export function SummaryHistory({ summaries }: { summaries: Summaries }) {
             <span className={summary.balance < 0 ? "negative" : "income"}>{money(summary.balance)}</span>
             <Icon name="chevronRight" size={16} />
           </summary>
-          <SummaryDetails summary={summary} />
+          <SummaryDetails summary={summary} onSetGoal={index === 0 ? onSetGoal : undefined} />
         </details>
       ))}
     </section>

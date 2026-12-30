@@ -55,4 +55,8 @@
   .skeleton-shell { --skeleton-hero-h: 137px; }
   .skeleton-desktop { display: none; }
 }
+@media (min-width: 821px) {
+  .skeleton-phone { display: none; }
+  .skeleton-avatar { width: 56px !important; height: 56px !important; }
+}
 

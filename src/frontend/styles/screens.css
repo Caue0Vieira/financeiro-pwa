@@ -460,17 +460,14 @@
   /* The side padding belongs to each screen, so it slides edge to edge. */
   .main { padding: max(12px, env(safe-area-inset-top)) 0 0; }
   .main > :not(.screens) { margin-inline: 19px; }
-  .screen { padding: 0 16px calc(80px + var(--nix-space) + max(14px, env(safe-area-inset-bottom))); color: var(--text); }
+  .screen { padding: 0 16px calc(80px + max(14px, env(safe-area-inset-bottom))); color: var(--text); }
   .topbar { display: none; }
   .topbar:has(.demo-label) { display: flex; min-height: 0; margin-bottom: 6px; }
   .topbar .top-actions { display: none; }
   .demo-label { font-size: .69rem; }
   .demo-label i { width: 6px; height: 6px; }
-  .mobile-back { display: grid; margin-left: -8px; }
-  .page-heading { margin-bottom: 12px; }
-  .page-heading h1 { font-size: 1.53rem; }
+  .mobile-back { display: grid; }
   .page-heading-title p { font-size: .79rem; }
-  .screen-heading-action { width: 44px; padding-inline: 0; }
   .screen-heading-action span { display: none; }
   .analytics-layout { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .panel.screen-list { border: 0; border-radius: 0; background: transparent; box-shadow: none; padding: 0; }

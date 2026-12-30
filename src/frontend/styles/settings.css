@@ -1,7 +1,8 @@
 /* Perfil and the screens opened from it (classes cfg-*). */
 
 .cfg-col { display: flex; flex-direction: column; gap: 13px; }
-.cfg-col > * { margin: 0; }
+/* A modal dialog is left out: its auto margin is what centres it. */
+.cfg-col > :not(dialog) { margin: 0; }
 .cfg-hint { color: var(--muted); font-size: .84rem; line-height: 1.45; text-align: center; }
 .cfg-wide.button { width: 100%; min-height: 48px; }
 

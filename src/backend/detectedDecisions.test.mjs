@@ -5,6 +5,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { day, month, shiftMonth, withPanel } from './fakePanel.mjs';
 import { totalDoubts } from '../frontend/numbers.ts';
+import { recurringGroups } from '../frontend/commitments.ts';
+
+const { financialSummary } = await import('../frontend/purchase.ts');
+const reais = (cents) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(cents / 100);
 
 const next = shiftMonth(month, 1);
 const past = [5, 4, 3, 2, 1];
@@ -130,17 +134,25 @@ row('A5', 'salary not in yet, another credit from the employer',
   maybe(0, 260000, 0));
 
 // ---------- salário: cadastrado contra o banco (receita prevista do mês atual e do seguinte) ----------
-function income(id, title, steps, expected) {
+function income(id, title, steps, expected, rewrite) {
   test(`${id} ${title}`, async () => {
     await withPanel(async (tools) => { for (const step of steps) await step(tools); }, async ({ service }) => {
       const panel = await service.dashboard(month);
+      // Every screen with the number: what rows show as pending is what balance, lists and Nix add.
+      const sum = (values) => values.reduce((total, value) => total + value, 0);
+      const pending = sum(panel.upcoming.filter((entry) => entry.kind === 'income').map((entry) => entry.amount));
+      assert.equal(panel.expectedIncome, panel.received + pending, 'total');
+      assert.equal(panel.projectedSurplus, panel.expectedIncome - panel.expenses - panel.toPay, 'saldo previsto');
+      assert.equal(sum(recurringGroups(panel, month).income.map((item) => item.pending?.amount ?? 0)), pending, 'receitas fixas');
+      assert.ok(financialSummary(panel).includes(`de ${reais(expected.now)} esperados`), 'Nix');
       const seen = {
         now: panel.expectedIncome,
         maybe: panel.upcoming.flatMap((entry) => entry.maybePaid ? [entry.maybePaid.amount] : []),
         next: (await service.dashboard(next)).expectedIncome,
       };
       assert.deepEqual(seen, { maybe: [], ...expected }, JSON.stringify(panel.upcoming.map((e) => [e.description, e.amount])));
-    });
+      if (seen.maybe.length) assert.match(totalDoubts(panel, { income: true }), /talvez já recebida: entra só o que falta/);
+    }, rewrite);
   });
 }
 const wage = 'SALARIO EMPRESA EXEMPLO';
@@ -154,9 +166,9 @@ income('C15', 'salary typed whole, an advance of a fifth and the rest', [salary(
   { now: 500000, next: 500000 });
 income('C16', 'typed gross 6000, the bank brings 4000, not in yet this month',
   [salary(600000), bank(wage, 400000, 10, 'Salário')], { now: 600000, next: 600000 });
-// This month shows both (what came and what was typed), said as "maybe received": D4.
+// Said as "maybe received", and only what is left counts: 4000 + 2000.
 income('C16', 'typed gross 6000, the 4000 came in this month',
-  [salary(600000), bank(wage, 400000, 1, 'Salário'), now(wage, 400000, 'Salário')], { now: 1000000, maybe: [400000], next: 600000 });
+  [salary(600000), bank(wage, 400000, 1, 'Salário'), now(wage, 400000, 'Salário')], { now: 600000, maybe: [400000], next: 600000 });
 income('C17', 'two employers: the typed one and another are two incomes',
   [salary(500000), bank(wage, 500000, 1, 'Salário'), now(wage, 500000, 'Salário'),
     bank('SALARIO ESCOLA EXEMPLO', 150000, 1, 'Salário'), now('SALARIO ESCOLA EXEMPLO', 150000, 'Salário')],
@@ -184,11 +196,45 @@ row('D16', 'varying tuition paid out of the usual: only maybe',
   [school, now('COLEGIO EXEMPLO', -155000, 'Educação')], maybe(150000, 155000, 150000));
 const variablePay = varying(wage, [400000, 520000, 410000, 600000, 430000], 'Salário');
 income('D14', 'varying salary not in yet, a refund from the employer: still to receive',
-  [variablePay, now(wage, 290000, 'Salário')], { now: 720000, maybe: [290000], next: 430000 });
+  [variablePay, now(wage, 290000, 'Salário')], { now: 430000, maybe: [290000], next: 430000 });
 income('D15', 'varying salary in, in the usual range: received', [variablePay, now(wage, 450000, 'Salário')],
   { now: 450000, next: 450000 });
 income('D16', 'varying salary in, out of the usual: only maybe', [variablePay, now(wage, 620000, 'Salário')],
-  { now: 1220000, maybe: [620000], next: 600000 });
+  { now: 620000, maybe: [620000], next: 600000 });
+
+// ---------- receita em dúvida: o mês nunca soma mais do que pode entrar ----------
+income('R1', 'typed 6000, 6200 came: nothing left', [salary(600000), bank(wage, 620000, 1, 'Salário'), now(wage, 620000, 'Salário')],
+  { now: 620000, next: 600000 });
+income('R2', 'typed 4300, a refund of 2900 and no history: 1400 left',
+  [salary(430000), now(wage, 290000, 'Salário')], { now: 430000, maybe: [290000], next: 430000 });
+// Two fixed days, so the history splits them; both current ones are already past on day 1.
+const halves = [bank(wage, 300000, 4, 'Salário'), bank(wage, 200000, 10, 'Salário')];
+for (const [label, came] of [['both came', [300000, 200000]], ['only the larger came', [300000]],
+  ['only the smaller came', [200000]], ['none came', []]]) {
+  income('R3', `typed 5000 paid in 3000 + 2000, ${label}`,
+    [salary(500000), ...halves, ...came.map((cents) => now(wage, cents, 'Salário'))], { now: 500000, next: 500000 });
+}
+income('R4', 'first month at a job, 3000 + 2000 and no history',
+  [salary(500000), now(wage, 300000, 'Salário'), now(wage, 200000, 'Salário')], { now: 500000, maybe: [500000], next: 500000 });
+income('R4', 'first month at a job, only the 2000 came', [salary(500000), now(wage, 200000, 'Salário')],
+  { now: 500000, maybe: [200000], next: 500000 });
+income('R5', 'one receipt takes from one expected income only',
+  [salary(600000), typed('Salário extra', 500000, 5, 'Salário'), now(wage, 400000, 'Salário')],
+  { now: 1100000, maybe: [400000], next: 1100000 });
+income('R6', 'other income than pay: only what is left',
+  [typed('Aluguel do quarto', 150000, 5, 'Receitas'), now('PIX RECEBIDO ALUGUEL QUARTO', 100000, 'Receitas')],
+  { now: 150000, maybe: [100000], next: 150000 });
+
+// The app's own question ("Parece recebida") is doubt too; the fake database can't join it.
+let questioned;
+income('R7', 'a receipt the app is asking about is not added again', [async ({ rule, enter }) => {
+  questioned = await rule('Salário', 600000, 5, 'Salário');
+  await enter(day(0, 1), wage, 450000, 'Salário');
+}], { now: 600000, next: 600000 }, (target, request, answer) => (target.pathname === '/rest/v1/bank_matches' && request.method === 'GET'
+  ? Response.json([{ id: 'pergunta', kind: 'recurrence', status: 'suggested', transaction_id: 'lancamento', card_id: null,
+    recurring_rule_id: questioned, month: `${month}-01`, reason: 'name', confirmed_at: null, created_at: `${month}-01T12:00:00Z`,
+    transactions: { occurred_on: day(0, 1), description: wage, amount_cents: 450000, account_id: 'conta' } }])
+  : answer()));
 
 test('a month that ended with a limit carried from before does not show a calculated one', async () => {
   await withPanel(async ({ enter, budget }) => {

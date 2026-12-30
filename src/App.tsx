@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Dashboard, FinanceService, Session } from './contracts';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { Session } from './contracts';
+import { serverDidNotAnswer, type PanelDashboard as Dashboard, type PanelService as FinanceService } from './backend/panel';
+import { withScene } from './backend/demoScenes';
+import { shortDay } from './frontend/numbers';
 import { currentMonth } from './date';
 import { configuredBackend, createDemoService } from './backend';
+import { deviceStore, forgetLastPanel, readLastPanel, saveLastPanel } from './backend/lastPanel';
+import { forgetMarketData } from './backend/investmentData';
+import { rememberMonths, rememberedFor } from './backend/monthMemory';
+import { watchWrites } from './backend/writes';
 import FinanceApp, { pageFromLink } from './frontend/FinanceApp';
 import { Brand } from './frontend/components/common';
 import { AppSkeleton } from './frontend/components/Skeleton';
@@ -14,20 +21,29 @@ import Login, { SetPassword } from './frontend/pages/Login';
 import Welcome from './frontend/pages/Welcome';
 import { lazyScreen } from './frontend/screen';
 import { forgetDevice } from './frontend/signOut';
+import { updatedAtLabel } from './frontend/updatedAt';
 import type { FinanceCommands } from './frontend/types';
 
 const ImportView = lazyScreen(() => import('./frontend/pages/ImportView').then((module) => module.default));
 const backend = configuredBackend();
+const loadFailed = 'Não foi possível carregar o painel. Tente novamente em instantes.';
+/** How long the session may take to answer before the panel kept on this device is shown. */
+const slowSession = 3000;
 const previewAllowed = import.meta.env.DEV || import.meta.env.MODE === 'demo';
 /**
  * Preview only (dev and demo builds; never production): `?nix-sim=gate:1200,out,fail:1,offline`
  * replays the session check, the offline screen and load errors with fake data, to check the Nix.
  */
 const sim = previewAllowed && !backend ? previewSimulation(location.search) : null;
+/** Preview only: `?cena=numeros` shows the states of the numbers recognised from the bank, with fake data. */
+const scene = previewAllowed && !backend ? new URLSearchParams(location.search).get('cena') : null;
+const demoService = () => withScene(createDemoService(), scene);
+const serverDown = { title: 'O servidor não respondeu', text: 'Você continua conectado e nada foi perdido.' };
+const serverDownMessage = `${serverDown.title}. ${serverDown.text}`;
 
 export default function App() {
   const [demo, setDemo] = useState<FinanceService | null>(() =>
-    previewAllowed && !backend && !sim?.signedOut ? simulatedService(createDemoService(), sim?.failures ?? 0) : null);
+    previewAllowed && !backend && !sim?.signedOut ? simulatedService(demoService(), sim?.failures ?? 0) : null);
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(!backend && sim?.gate === undefined);
   const [gate, setGate] = useState(Boolean(backend) || sim?.gate !== undefined);
@@ -53,13 +69,29 @@ export default function App() {
   const [month, setMonth] = useState(currentMonth);
   const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState('');
+  const [unanswered, setUnanswered] = useState(false);
+  // The session kept on this device while the server can't confirm it: still signed in.
+  const unconfirmed = useRef(false);
+  // When `data` was read from the server, and whether it is still the copy kept on this device.
+  const [shown, setShown] = useState({ at: 0, fromDevice: false });
+  // Offline on the first days of a month, the kept panel is last month's: go back once connected.
+  const monthFromDevice = useRef(false);
+  const signingOut = useRef(false);
   const [passwordSetup, setPasswordSetup] = useState(() => backend?.pendingPassword?.() ?? null);
   const [linkError] = useState(() => backend?.authLinkError?.() ?? null);
   const [welcomeSeen, setWelcomeSeen] = useState(() => localStorage.getItem('finance-welcome-seen') === 'yes');
   const request = useRef(0);
   const sessionOwner = useRef<string | undefined>(undefined);
-  const service = demo ?? (session ? backend : null);
+  const source = demo ?? (session ? backend : null);
   const accountScope = demo ? 'demo' : session?.id ?? 'signed-out';
+  // Anything saved makes the panel kept on this device old, whatever month is on screen. The months
+  // seen belong to one account: another session starts with an empty memory.
+  const written = useRef(0);
+  const memory = useMemo(() => source && rememberMonths(watchWrites(source, () => {
+    written.current++;
+    forgetLastPanel(deviceStore());
+  })), [source, accountScope]);
+  const service = memory?.service ?? null;
 
   useEffect(() => {
     if (sim?.gate === undefined) return;
@@ -71,17 +103,43 @@ export default function App() {
     if (!backend) return;
     let active = true;
     let eventReceived = false;
+    let answered = false;
+    /** The account still stored on this device, only if it is the one the kept panel belongs to. */
+    const keptSession = () => {
+      const kept = backend.storedSession?.() ?? null;
+      return kept && readLastPanel(deviceStore(), kept.id) ? kept : null;
+    };
     const receiveSession = (next: Session | null) => {
-      if (sessionOwner.current !== next?.id) {
+      answered = true;
+      // No session is not always a sign-out: without internet, or with the server down, an expired
+      // one can't be renewed but stays stored on this device. Signing out removes it.
+      // Signing out, or a session the server refused, removes it from the device; still there means
+      // the server didn't answer.
+      const user = next ?? keptSession() ?? backend.storedSession?.() ?? null;
+      unconfirmed.current = Boolean(user && !next);
+      if (!user) forgetLastPanel(deviceStore());
+      if (!user || (sessionOwner.current && sessionOwner.current !== user.id)) forgetMarketData();
+      if (sessionOwner.current !== user?.id) {
         request.current++;
-        sessionOwner.current = next?.id;
-        setData(null);
+        sessionOwner.current = user?.id;
+        // Only now that the owner is known; another account's panel is deleted by the read.
+        const kept = user ? readLastPanel(deviceStore(), user.id) : null;
+        const usable = kept && (kept.data.month === currentMonth() || !navigator.onLine) ? kept : null;
+        monthFromDevice.current = Boolean(usable && usable.data.month !== currentMonth());
+        setData(usable?.data ?? null);
+        setShown({ at: usable?.at ?? 0, fromDevice: Boolean(usable) });
+        setMonth(usable?.data.month ?? currentMonth());
         setError('');
         setRetry('idle');
       }
-      setSession(next);
-      setPasswordSetup(next ? backend.pendingPassword?.() ?? null : null);
+      setSession(user);
+      setPasswordSetup(user ? backend.pendingPassword?.() ?? null : null);
       answer();
+    };
+    /** Without internet, or while the server takes too long: show what this device has. */
+    const showKept = () => {
+      const kept = answered ? null : keptSession();
+      if (kept) receiveSession(kept);
     };
     const unsubscribe = backend.onSessionChange((next) => {
       eventReceived = true;
@@ -92,40 +150,74 @@ export default function App() {
         receiveSession(next);
       }
     }).catch(() => {
-      if (active && !eventReceived) answer();
+      if (active && !eventReceived) receiveSession(null);
     });
+    if (!navigator.onLine) showKept();
+    const slow = setTimeout(showKept, slowSession);
+    window.addEventListener('offline', showKept);
     return () => {
       active = false;
+      clearTimeout(slow);
+      window.removeEventListener('offline', showKept);
       unsubscribe();
     };
   }, []);
 
   // `settle` (retry only) holds the result until the arrow has turned for a moment, so the
   // dashboard and the success cover appear together.
-  const refresh = useCallback(async (settle?: Promise<unknown>) => {
-    if (!service) return;
+  const load = useCallback(async (settle?: Promise<unknown>) => {
+    if (!service || !memory) return;
     const id = ++request.current;
     setError('');
+    // A month already seen shows at once; if it was read a while ago, it is read again behind.
+    const seen = memory.month(month);
+    if (seen) {
+      setData(seen.data);
+      setShown({ at: seen.at, fromDevice: false });
+      if (Date.now() - seen.at < rememberedFor) return;
+    }
+    const writtenBefore = written.current;
     try {
       const result = await service.dashboard(month);
       await settle;
       if (request.current !== id) return;
       setData(result);
+      setShown({ at: Date.now(), fromDevice: false });
       setRetry((state) => retryAfter(state, true));
+      // The app opens on the current month, so only that one is kept (whole, never with a part that
+      // failed to load), only while this account is still the one signed in on this device, and only
+      // if nothing was saved while it was being read.
+      if (!demo && !signingOut.current && !result.failedParts?.length && result.month === currentMonth()
+        && written.current === writtenBefore
+        && backend?.storedSession?.()?.id === accountScope) {
+        saveLastPanel(deviceStore(), accountScope, result);
+      }
     } catch (failure) {
       await settle;
       if (request.current === id) {
-        setError('Não foi possível carregar o painel. Tente novamente em instantes.');
+        const down = unconfirmed.current || serverDidNotAnswer(failure);
+        setUnanswered(down);
+        setError(down ? serverDownMessage : loadFailed);
         setRetry((state) => retryAfter(state, false));
       }
       throw failure;
     }
-  }, [service, month, accountScope]);
+  }, [memory, month]);
+
+  // Never changes: a sync or a save that takes a while holds on to it, and it must act on the month
+  // chosen (and its memory) when it ends, not on the one chosen when it began.
+  const latest = useRef({ load, memory });
+  latest.current = { load, memory };
+  /** Something changed (or the person asked): what was remembered may be old. */
+  const refresh = useCallback((settle?: Promise<unknown>) => {
+    latest.current.memory?.forget();
+    return latest.current.load(settle);
+  }, []);
 
   useEffect(() => {
-    void refresh().catch(() => {});
+    void load().catch(() => {});
     return () => { request.current++; };
-  }, [refresh]);
+  }, [load]);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -137,16 +229,34 @@ export default function App() {
     };
   }, []);
 
+  // Connected again: what is on screen may be the kept panel, or a load that failed.
+  const disconnected = useRef(!navigator.onLine);
+  useEffect(() => {
+    if (!online) { disconnected.current = true; return; }
+    if (!disconnected.current) return;
+    disconnected.current = false;
+    if (monthFromDevice.current) {
+      monthFromDevice.current = false;
+      setMonth(currentMonth());
+    } else void refresh().catch(() => {});
+  }, [online]);
+
   // The offline scene stays 0.7 s after the connection is back (the app already loads below), then fades.
+  // With a panel to show, the app stays up without the scene (a notice says it is offline).
+  const offlineScene = !online && offlineMatters && !data;
   useEffect(() => {
     // Dropping again mid-fade removes "Conexão de volta.": its timer is gone with the effect.
-    if (!online && offlineMatters) { wasOffline.current = true; setConnectionBack(false); return; }
+    if (!online && offlineMatters) {
+      if (offlineScene) wasOffline.current = true;
+      setConnectionBack(false);
+      return;
+    }
     if (!wasOffline.current) return;
     wasOffline.current = false;
     setConnectionBack(true);
     const timer = setTimeout(() => setConnectionBack(false), ConnectionScene.backFor * 1000);
     return () => clearTimeout(timer);
-  }, [online, offlineMatters]);
+  }, [online, offlineMatters, offlineScene]);
 
   // Time for the hop (0.2 s) and the welcome page to fade off the login (done at 0.3 s).
   useEffect(() => {
@@ -168,6 +278,21 @@ export default function App() {
 
   async function signOut() {
     if (!service) return;
+    // First: the kept panel goes, and nothing still loading may save it again.
+    signingOut.current = true;
+    request.current++;
+    forgetLastPanel(deviceStore());
+    forgetMarketData();
+    try {
+      await leave(service);
+    } finally {
+      // Again: a panel still loading while signing out may have asked for them.
+      forgetMarketData();
+      signingOut.current = false;
+    }
+  }
+
+  async function leave(service: FinanceService) {
     // Before the session goes: the push row can only be deleted while signed in (RLS).
     await forgetDevice({
       storage: globalThis.localStorage,
@@ -179,15 +304,25 @@ export default function App() {
     if (demo) setDemo(null);
     else setSession(null);
     request.current++;
+    sessionOwner.current = undefined;
     setData(null);
     setError('');
     setRetry('idle');
     setMonth(currentMonth());
   }
 
+  /** While the panel is the kept copy, nothing is written: an edit would be made over old values. */
+  function onFreshData<A extends unknown[], R>(write: (...args: A) => Promise<R>) {
+    if (!shown.fromDevice) return write;
+    const why = !online ? 'Sem internet: não dá para salvar agora.'
+      : error ? 'O painel ainda não foi atualizado. Tente atualizar antes de salvar.'
+      : 'O painel ainda está atualizando. Tente salvar de novo em instantes.';
+    return async (..._args: A): Promise<R> => { throw new Error(why); };
+  }
+
   // What the opening cover is waiting on; it only reads the app, never changes it.
   const cover: GateState = !ready ? 'checking'
-    : !online && offlineMatters ? 'offline'
+    : offlineScene ? 'offline'
     : !service ? 'signed-out'
     : (session && passwordSetup && backend?.setNewPassword) || (!data && error) ? 'direct'
     : data && screenUp && !listPending ? 'panel' : 'loading';
@@ -209,6 +344,7 @@ export default function App() {
           state={cover}
           answeredAfter={(checkAnswered.current - checkStarted.current) / 1000}
           changedAfter={coverSince.current.at}
+          brief={shown.fromDevice}
           onDone={() => setGate(false)}
         />
       )}
@@ -216,7 +352,7 @@ export default function App() {
   );
 
   function renderScreen(): ReactNode {
-  if (!online && offlineMatters) return <ConnectionScene back={false} />;
+  if (offlineScene) return <ConnectionScene back={false} />;
   if (!service) {
     if (!backend && !previewAllowed) {
       return <Status>O acesso será liberado quando a conta for configurada.</Status>;
@@ -235,7 +371,7 @@ export default function App() {
           throw new Error('Não foi possível entrar. Confira o e-mail e a senha.');
         }
       }}
-      onPreview={previewAllowed ? () => setDemo(createDemoService()) : undefined}
+      onPreview={previewAllowed ? () => setDemo(demoService()) : undefined}
       onResetPassword={backend?.requestPasswordReset
         ? async (email) => {
           try { await backend.requestPasswordReset!(email); }
@@ -258,7 +394,24 @@ export default function App() {
     />;
   }
   if (!data) {
-    if (error || retry === 'trying' || retry === 'failed') return <LoadErrorScene retry={retry} message={error} onRetry={retryLoad} />;
+    if (error || retry === 'trying' || retry === 'failed') {
+      const kept = session && !demo ? readLastPanel(deviceStore(), session.id) : null;
+      return <LoadErrorScene
+        retry={retry}
+        title={unanswered ? serverDown.title : undefined}
+        message={unanswered && retry !== 'trying' ? serverDown.text : error}
+        onRetry={retryLoad}
+        kept={kept ? {
+          label: `Ver os números de ${shortDay(new Date(kept.at).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }))}`,
+          onOpen: () => {
+            monthFromDevice.current = kept.data.month !== currentMonth();
+            setData(kept.data);
+            setShown({ at: kept.at, fromDevice: true });
+            setMonth(kept.data.month);
+          },
+        } : undefined}
+      />;
+    }
     return <AppSkeleton bubble={opening ? openingPage : undefined} covered={gate} />;
   }
   const commands: FinanceCommands = {
@@ -272,9 +425,9 @@ export default function App() {
     investmentPlan: service.investmentPlan,
     investmentPerformance: service.investmentPerformance,
     investmentHistory: service.investmentHistory,
-    mutate: service.mutate,
-    confirmImport: service.confirmImport,
-    saveProfile: service.saveProfile,
+    mutate: onFreshData(service.mutate),
+    confirmImport: onFreshData(service.confirmImport),
+    saveProfile: onFreshData(service.saveProfile),
     changePassword: service.changePassword,
     dashboard: service.dashboard,
     invoices: service.invoices,
@@ -286,18 +439,40 @@ export default function App() {
     subscriptions: service.subscriptions,
     receipts: service.receipts,
     account: service.account,
+    bankNumbers: service.bankNumbers && {
+      ...service.bankNumbers,
+      acceptMatch: onFreshData(service.bankNumbers.acceptMatch),
+      rejectMatch: onFreshData(service.bankNumbers.rejectMatch),
+      confirmClosingDay: onFreshData(service.bankNumbers.confirmClosingDay),
+      syncBank: onFreshData(service.bankNumbers.syncBank),
+    },
     refresh,
   };
   return (
     <>
-      {error && <div role="alert" className="connection-notice">{error}</div>}
+      {!online && offlineMatters ? (
+        <div role="status" className="connection-notice">Sem internet. Painel atualizado {updatedAtLabel(shown.at)}.</div>
+      ) : error && ((error !== loadFailed && error !== serverDownMessage) || data.month === month) && (
+        // A failed load of another month is explained where its numbers would be.
+        <div role="alert" className="connection-notice">
+          {shown.fromDevice ? <>Não foi possível atualizar. Este é o painel atualizado {updatedAtLabel(shown.at)}. </> : error}
+          {shown.fromDevice && <button type="button" className="text-button" onClick={() => void refresh().catch(() => {})}>Tentar de novo</button>}
+        </div>
+      )}
       <FinanceApp
         key={commands.assistantHistoryScope}
         data={data}
         selectedMonth={month}
-        onMonth={(next) => { if (/^\d{4}-(0[1-9]|1[0-2])$/.test(next)) setMonth(next); }}
+        onMonth={(next) => {
+          if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(next)) return;
+          // A failure of the month left behind says nothing about this one.
+          setError('');
+          setMonth(next);
+        }}
+        monthProblem={!online && offlineMatters ? 'offline' : error ? 'failed' : undefined}
         commands={commands}
         onScreenReady={() => setScreenUp(true)}
+        updating={shown.fromDevice && online && !error ? `Atualizado ${updatedAtLabel(shown.at)} · atualizando…` : undefined}
         preview={Boolean(demo)}
         email={session?.email ?? ''}
         onSignOut={async () => {
@@ -347,7 +522,7 @@ function simulatedService(service: FinanceService, failures: number): FinanceSer
     ...service,
     dashboard: async (month) => {
       await new Promise((resolve) => setTimeout(resolve, 400));
-      if (left-- > 0) throw new Error('simulated');
+      if (left-- > 0) throw new TypeError('Failed to fetch');
       return service.dashboard(month);
     },
   };

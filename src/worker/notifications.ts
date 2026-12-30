@@ -21,17 +21,30 @@ class BudgetExceeded extends Error {}
 /** Counts subrequests (Supabase and push services) and refuses past the limit. */
 export class SubrequestBudget {
   used = 0;
+  /** Kept aside for the last writes of a task; see hold(). */
+  held = 0;
+  /** A request was refused for lack of room. */
+  refused = false;
   readonly limit: number;
-  constructor(limit: number) {
+  private readonly base: typeof fetch;
+  /** `base` lets a smaller budget count against the invocation's too. */
+  constructor(limit: number, base: typeof fetch = (input, init) => fetch(input, init)) {
     this.limit = limit;
+    this.base = base;
   }
   get left() {
-    return this.limit - this.used;
+    return this.limit - this.held - this.used;
+  }
+  hold(count: number) {
+    this.held = count;
   }
   readonly fetch: typeof fetch = (input, init) => {
-    if (this.used >= this.limit) return Promise.reject(new BudgetExceeded("subrequest budget"));
+    if (this.left <= 0) {
+      this.refused = true;
+      return Promise.reject(new BudgetExceeded("subrequest budget"));
+    }
     this.used++;
-    return fetch(input, init);
+    return this.base(input, init);
   };
 }
 
@@ -186,7 +199,7 @@ async function loadItems(db: SupabaseClient, devices: Device[], kinds: NoticeKin
     const wanting = usersWanting("large_expense");
     const min = Math.min(...devices.filter(({ prefs }) => prefs.largeExpense).map(({ prefs }) => prefs.largeExpenseMin));
     const rows = await db.from("transactions").select("id, user_id, description, amount_cents, occurred_on")
-      .in("user_id", wanting).eq("source", "pluggy").eq("kind", "expense").lte("amount_cents", -min)
+      .in("user_id", wanting).eq("source", "pluggy").eq("kind", "expense").eq("status", "confirmed").lte("amount_cents", -min)
       .gte("created_at", new Date(now.getTime() - 26 * 3_600_000).toISOString())
       .order("amount_cents").limit(100);
     fail(rows.error);
@@ -333,8 +346,8 @@ export async function runNotices(
 
 /** Old log rows are no longer needed to avoid repeats (dates and months have passed). */
 export async function pruneLog(db: SupabaseClient, now = new Date()) {
-  // The diagnostics' rows stay: without them they would run again.
-  const { error } = await db.from("notification_log").delete().neq("kind", "diag_faturas").neq("kind", "diag_invest")
+  // The diagnostic's rows stay: without them it would run again.
+  const { error } = await db.from("notification_log").delete().neq("kind", "diag_invest")
     .lt("sent_at", new Date(now.getTime() - 120 * 86_400_000).toISOString());
   if (error) console.error("notification log prune", error.message);
 }

@@ -45,7 +45,15 @@ const timelines: Record<RetryState, Timeline<string>> = {
  * Load error: helpful, no alarm. "Tentar novamente" keeps this screen with the arrow turning
  * until the dashboard arrives (a check, then it fades over the app) or fails again (he shrugs).
  */
-export function LoadErrorScene({ retry, message, onRetry }: { retry: RetryState; message?: string; onRetry: () => void }) {
+export function LoadErrorScene({ retry, title, message, onRetry, kept }: {
+  retry: RetryState;
+  /** Set when the server did not answer: it says so instead of only "could not load". */
+  title?: string;
+  message?: string;
+  onRetry: () => void;
+  /** The panel kept on this device, when there is one to fall back on. */
+  kept?: { label: string; onOpen: () => void };
+}) {
   const phase = useSceneTimeline(timelines[retry], retry);
   const text = retry === "trying" ? "Tentando de novo…" : retry === "ok" ? "" : message;
   return (
@@ -53,8 +61,10 @@ export function LoadErrorScene({ retry, message, onRetry }: { retry: RetryState;
       <Brand />
       <ErrorArt />
       <div className="boot-message">
+        {title && retry !== "ok" && <h1>{title}</h1>}
         <p role="status">{text}</p>
         <button className="button" onClick={onRetry} disabled={retry === "trying" || retry === "ok"}>Tentar novamente</button>
+        {kept && retry !== "ok" && <button type="button" className="text-button" onClick={kept.onOpen}>{kept.label}</button>}
       </div>
     </main>
   );

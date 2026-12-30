@@ -1,4 +1,5 @@
 import type { Card, CategoryBudget, Entry, EntryKind, FinanceService, Investment, InvestmentPlan, Invoice, Recurrence, SavingsTarget } from "../contracts";
+import type { PanelService } from "../backend/panel";
 
 export type Page =
   | "home"
@@ -7,6 +8,8 @@ export type Page =
   | "cards"
   | "commitments"
   | "commitment-detail"
+  | "bill"
+  | "review"
   | "investments"
   | "networth"
   | "goals"
@@ -43,4 +46,4 @@ export type OpenEditor = (modal: EditModal) => void;
 export type FinanceCommands = Pick<
   FinanceService,
   "history" | "entries" | "search" | "tags" | "expenseRecurrences" | "investmentMovements" | "investmentPlan" | "investmentPerformance" | "investmentHistory" | "mutate" | "confirmImport" | "saveProfile" | "changePassword" | "dashboard" | "invoices" | "analysis" | "bankConnections" | "assistant" | "push" | "summaries" | "subscriptions" | "receipts" | "account"
-> & { refresh: () => Promise<void>; assistantHistoryScope: string };
+> & Pick<PanelService, "bankNumbers"> & { refresh: () => Promise<void>; assistantHistoryScope: string };

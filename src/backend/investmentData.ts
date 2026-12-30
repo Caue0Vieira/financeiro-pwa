@@ -5,6 +5,7 @@ import { addDays } from "../date.ts";
 import { isTradable, positionOf, type PositionMovement } from "../investments/position.ts";
 import { emptyRates, ratesFromRows, type RateRow, type Rates } from "../investments/rates.ts";
 import type { TreasuryPrice } from "../investments/treasury.ts";
+import { deviceStore } from "./lastPanel.ts";
 
 /** CDI, Selic, IPCA and the Treasury's prices (public tables the Worker keeps fresh). */
 export type MarketData = { rates: Rates; treasury: TreasuryPrice[] };
@@ -27,16 +28,63 @@ export async function allRows<T>(read: (from: number, to: number) => PromiseLike
   return rows;
 }
 
-let cached: { since: string; at: number; data: MarketData } | undefined;
+let cached: { db: SupabaseClient; since: string; at: number; data: MarketData } | undefined;
 const cacheMs = 10 * 60_000;
+/** Also kept on the device between openings: the public series change once a day. */
+export const ratesKey = "cintila-cotacoes";
+const deviceMs = 6 * 3_600_000;
+/** Older than this, rates kept on the device no longer stand in for a read that failed. */
+const reserveMs = 24 * 3_600_000;
+// Grows on each sign-out: a read still on its way must not write the rates back.
+let forgotten = 0;
+
+type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type Kept = { since: string; at: number; rates: RateRow[]; treasury: TreasuryPrice[] };
+
+const marketFrom = ({ rates, treasury }: Pick<Kept, "rates" | "treasury">): MarketData => ({
+  rates: ratesFromRows(rates),
+  treasury: treasury.map((row) => ({ ...row, buy_pu: row.buy_pu == null ? null : Number(row.buy_pu),
+    sell_pu: row.sell_pu == null ? null : Number(row.sell_pu), sell_rate: row.sell_rate == null ? null : Number(row.sell_rate) })),
+});
+
+function readKept(store: Store | null): Kept | null {
+  try {
+    const kept = JSON.parse(store?.getItem(ratesKey) ?? "null") as Kept | null;
+    return kept && typeof kept.since === "string" && Array.isArray(kept.rates) && Array.isArray(kept.treasury) ? kept : null;
+  } catch {
+    return null;
+  }
+}
+
+/** On sign-out. The series are public, but where they start tells about the person's portfolio. */
+export function forgetMarketData(store: Store | null = deviceStore()) {
+  forgotten++;
+  cached = undefined;
+  try {
+    store?.removeItem(ratesKey);
+  } catch {
+    // Storage blocked: nothing was kept.
+  }
+}
+
+/** From which date the rates kept on this device start, to ask for them ahead of the portfolio. */
+export const keptRatesSince = (store: Store | null = deviceStore()) => readKept(store)?.since;
 
 /**
- * The rates from `since` on and the latest Treasury prices. Kept for ten minutes, because the
- * dashboard is read on every month change. Before the migration exists the tables are missing:
+ * The rates from `since` on and the latest Treasury prices. Kept for ten minutes in memory,
+ * because the dashboard is read on every month change, and for six hours on the device; when the
+ * read fails, the ones kept stand in for up to a day. Before the migration exists the tables are missing:
  * there is simply nothing to work out from, and the reported balances are shown as they are.
  */
-export async function loadMarketData(db: SupabaseClient, since: string): Promise<MarketData> {
-  if (cached && cached.since <= since && Date.now() - cached.at < cacheMs) return cached.data;
+export async function loadMarketData(db: SupabaseClient, since: string, store: Store | null = deviceStore(), now = Date.now()): Promise<MarketData> {
+  if (cached && cached.db === db && cached.since <= since && now - cached.at < cacheMs) return cached.data;
+  const kept = readKept(store);
+  const covers = kept && kept.since <= since ? kept : null;
+  if (covers && now - covers.at < deviceMs) {
+    cached = { db, since: covers.since, at: now, data: marketFrom(covers) };
+    return cached.data;
+  }
+  const asked = forgotten;
   try {
     const [rates, treasury] = await Promise.all([
       allRows<RateRow>((from, to) => db.from("market_rates").select("series, ref_date, value")
@@ -44,15 +92,18 @@ export async function loadMarketData(db: SupabaseClient, since: string): Promise
       allRows<TreasuryPrice>((from, to) => db.from("treasury_prices")
         .select("bond, matures_on, ref_date, buy_pu, sell_pu, sell_rate").order("ref_date").range(from, to)),
     ]);
-    const data = {
-      rates: ratesFromRows(rates),
-      treasury: treasury.map((row) => ({ ...row, buy_pu: row.buy_pu == null ? null : Number(row.buy_pu),
-        sell_pu: row.sell_pu == null ? null : Number(row.sell_pu), sell_rate: row.sell_rate == null ? null : Number(row.sell_rate) })),
-    };
-    cached = { since, at: Date.now(), data };
+    const data = marketFrom({ rates, treasury });
+    if (asked !== forgotten) return data;
+    cached = { db, since, at: now, data };
+    try {
+      // Empty tables are not worth keeping: the next read may already have them.
+      if (rates.length) store?.setItem(ratesKey, JSON.stringify({ since, at: now, rates, treasury } satisfies Kept));
+    } catch {
+      // Full or blocked storage: the next opening reads them again.
+    }
     return data;
   } catch {
-    return noMarketData();
+    return covers && now - covers.at <= reserveMs ? marketFrom(covers) : noMarketData();
   }
 }
 

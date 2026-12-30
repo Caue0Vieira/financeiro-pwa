@@ -1,4 +1,6 @@
+import type { BankFeeKind } from "../contracts.ts";
 import { dateInMonth, dayInSaoPaulo, invoiceMonthOf, shiftMonth } from "../date.ts";
+import type { PluggyBill } from "./pluggy.ts";
 
 /** Pure mapping of Pluggy accounts and transactions to app rows. No I/O, so it is unit tested. */
 
@@ -46,7 +48,8 @@ export type TransactionRow = {
   amount_cents: number;
   kind: "income" | "expense" | "card_payment" | "investment" | "refund" | "transfer";
   category: string;
-  status: "confirmed";
+  /** "planned": an installment the bank already announces for a later day. */
+  status: "confirmed" | "planned";
   source: "pluggy";
   external_id: string;
   installment_number: number | null;
@@ -99,9 +102,16 @@ export function bankNameFor(connectorName: string, accounts: readonly Pick<Plugg
   return "Meu Pluggy";
 }
 
-export const dayOf =(iso?: string | null) => (iso ? Number(saoPauloDate(iso).slice(8, 10)) || null : null);
+/**
+ * A calendar date the bank sends (due or closing date). Midnight UTC is how a plain date is written,
+ * so it keeps that day instead of moving to the previous one in São Paulo.
+ */
+export const calendarDay = (iso: string) => (/T00:00:00(\.0+)?Z?$/.test(iso) ? iso.slice(0, 10) : saoPauloDate(iso));
+
+export const dayOf = (iso?: string | null) => (iso ? Number(calendarDay(iso).slice(8, 10)) || null : null);
 
 const isCardPayment = (tx: PluggyTransaction) =>
+  tx.operationType === "PAGAMENTO_FATURA" ||
   /credit card payment/i.test(tx.category ?? "") ||
   /pagamento\s+(de\s+)?fatura|pgto\.?\s*fatura|fatura\s+(do\s+)?cart/i.test(tx.description);
 
@@ -170,9 +180,9 @@ const isYield = (tx: PluggyTransaction) =>
 
 /**
  * One Pluggy transaction as an app row, or null when it must not be imported: a pending bank
- * transaction, a future card installment (the app projects those itself) or a card-side bill
- * payment (the bank side records it). Purchases of the open card invoice arrive PENDING and keep
- * their id once posted, so they are imported.
+ * transaction, a future pending charge that is not an installment, or a card-side bill payment (the
+ * bank side records it). Purchases of the open card invoice arrive PENDING and keep their id once
+ * posted, so they are imported; installments the bank sends ahead come in as planned.
  */
 export function mapTransaction(
   tx: PluggyTransaction,
@@ -187,9 +197,11 @@ export function mapTransaction(
   },
 ): TransactionRow | null {
   if (!tx.amount) return null;
+  let ahead = false;
   if (tx.status === "PENDING") {
     if (account.type !== "CREDIT") return null;
-    if (saoPauloDate(tx.date) > (context.today ?? saoPauloDate(new Date().toISOString()))) return null;
+    ahead = saoPauloDate(tx.date) > (context.today ?? saoPauloDate(new Date().toISOString()));
+    if (ahead && (tx.creditCardMetadata?.totalInstallments ?? 1) < 2) return null;
   }
   const cents = Math.round(Math.abs(tx.amount) * 100);
   if (!cents) return null;
@@ -197,7 +209,7 @@ export function mapTransaction(
   const base = {
     occurred_on: occurredOn,
     description: tx.description.trim() || "Lançamento",
-    status: "confirmed" as const,
+    status: ahead ? "planned" as const : "confirmed" as const,
     source: "pluggy" as const,
     external_id: tx.id,
     installment_number: tx.creditCardMetadata?.installmentNumber ?? null,
@@ -235,13 +247,125 @@ export function mapTransaction(
   };
 }
 
+/** Operations the bank itself classifies as a charge of its own. */
+const feeOperations = new Set(["TARIFA", "PACOTE_TARIFA_SERVICOS", "TARIFA_SERVICOS_AVULSOS", "ENCARGOS_JUROS_CHEQUE_ESPECIAL"]);
+
+/** Interest, IOF, late fee or bank fee: only when the bank says it is a charge; the text only tells which. */
+export function bankFeeOf(tx: Pick<PluggyTransaction, "operationType" | "description">): BankFeeKind | null {
+  if (!feeOperations.has(tx.operationType ?? "")) return null;
+  const text = plain(tx.description);
+  if (/\biof\b/.test(text)) return "iof";
+  if (/\bmulta\b/.test(text)) return "late_fee";
+  if (tx.operationType === "ENCARGOS_JUROS_CHEQUE_ESPECIAL" || /\b(juros|encargos?|rotativo|mora)\b/.test(text)) return "interest";
+  return "fee";
+}
+
+const chargeKinds: Record<string, BankFeeKind> = {
+  LATE_PAYMENT_REMUNERATIVE_INTEREST: "interest",
+  LATE_PAYMENT_INTEREST: "interest",
+  LATE_PAYMENT_FEE: "late_fee",
+  IOF: "iof",
+};
+
+/** OTHER lines may be a balance or a total of lines already listed, not a charge (Pluggy warns about it). */
+function chargeKind(charge: { type?: string; additionalInfo?: string | null }): BankFeeKind | null {
+  const known = chargeKinds[charge.type ?? ""];
+  if (known) return known;
+  const text = plain(charge.additionalInfo ?? "");
+  if (/\b(saldo|divida|total|parcelamento|financiado)\b/.test(text)) return null;
+  return /\b(tarifa|anuidade|taxa|seguro)\b/.test(text) ? "fee" : "other";
+}
+
+const daysAfter = (date: string, days: number) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
+
+/**
+ * The due day the last three official bills agree on, when it is one day off the card's. A bank
+ * postpones a date that falls on a day off and never brings it forward, so a later day only counts
+ * when at least two of those bills could have been due the day before (Monday to Friday).
+ * Null: keep the card's day.
+ */
+export function billsDueDay(bills: readonly PluggyBill[], current: number | null) {
+  const dues = [...new Set(bills.map((bill) => calendarDay(bill.dueDate)))].sort().slice(-3);
+  if (current === null || dues.length < 3) return null;
+  const day = Number(dues[0].slice(8));
+  if (Math.abs(day - current) !== 1 || dues.some((due) => Number(due.slice(8)) !== day)) return null;
+  const workday = (date: string) => new Date(date).getUTCDay() % 6 !== 0;
+  return day < current || dues.filter((due) => workday(daysAfter(due, -1))).length >= 2 ? day : null;
+}
+
+/** A longer gap than this between two due dates means a bill is missing from the list. */
+const maxBillGapDays = 45;
+
+/**
+ * The bank's bills as they are stored (cents). Pluggy lists the payments that settle a bill on the
+ * next one (docs.pluggy.ai, Credit Card Bills), where payments made ahead of that next one also go,
+ * so they are told apart by date: what was paid towards a bill is what was paid after it closed and
+ * up to the next closing. A stored amount is never cleared, so it is only said when it can't be
+ * wrong: the total, when the payments cover it, or a part of it when nothing was paid ahead of the
+ * bill (its total might already be net of that). Otherwise null, the bank didn't say: never zero,
+ * never more than the total.
+ */
+export function officialBills(bills: readonly PluggyBill[]) {
+  const cents = (value: number | null | undefined) => (typeof value === "number" ? Math.round(value * 100) : null);
+  const dated = bills.map((bill) => {
+    const due = calendarDay(bill.dueDate);
+    const closing = bill.billClosingDate ? calendarDay(bill.billClosingDate) : null;
+    return { bill, due, closing, from: closing ?? daysAfter(due, -10), total: cents(bill.totalAmount) };
+  }).sort((a, b) => a.due.localeCompare(b.due));
+  const payments = new Map<string, { date: string; cents: number }>();
+  for (const { bill } of dated) {
+    for (const payment of bill.payments ?? []) {
+      if (!payment.paymentDate || !payment.amount) continue;
+      const date = calendarDay(payment.paymentDate);
+      payments.set(payment.id ?? `${date}:${payment.amount}`, { date, cents: Math.abs(cents(payment.amount)!) });
+    }
+  }
+  const paidBetween = (after: string, until: string) => [...payments.values()]
+    .reduce((sum, payment) => (payment.date > after && payment.date <= until ? sum + payment.cents : sum), 0);
+  const follows = (earlier: { due: string }, later: { due: string }) => later.due <= daysAfter(earlier.due, maxBillGapDays);
+  // Paid before the bill closed and not taken by the ones before it.
+  let ahead = 0;
+  return dated.map(({ bill, due, closing, from, total }, index) => {
+    const previous = dated[index - 1];
+    const next = dated[index + 1];
+    ahead = previous && follows(previous, { due })
+      ? Math.max(0, ahead + paidBetween(previous.from, from) - (previous.total ?? 0))
+      // The first one, or the one after a gap: any payment before it closed may be for it.
+      : paidBetween(previous ? daysAfter(previous.due, 25) : "", from);
+    const since = paidBetween(from, next && follows({ due }, next) ? next.from : daysAfter(due, 25));
+    return {
+      id: bill.id,
+      due,
+      closing,
+      total,
+      minimum: cents(bill.minimumPaymentAmount),
+      charges: Array.isArray(bill.financeCharges)
+        ? bill.financeCharges.flatMap((charge) => {
+          const kind = chargeKind(charge);
+          const amount = cents(charge.amount);
+          return kind && amount ? [{ kind, amount }] : [];
+        })
+        : null,
+      paid: total === null || total <= 0 || !since ? null : since >= total ? total : ahead ? null : since,
+    };
+  });
+}
+
+const monthsAfter = (date: string, months: number) => dateInMonth(shiftMonth(date.slice(0, 7), months), Number(date.slice(8, 10)));
+
 /**
  * Some cards send every installment of a purchase at once, all on the purchase date (Duo Gourmet
  * in 12x came as 12 rows on 05/11), so they would all land in one invoice. Installments of the
- * same purchase on the same day move to their own month: number n goes n - first months later.
- * Purchases whose installments already come one per month are left as they are.
+ * same purchase on the same day move to their own month: number n goes n - 1 months later, also when
+ * only some of them arrived.
+ * Purchases whose installments already come one per month are left as they are, and so are the
+ * ones paid ahead (charged together later, an earlier one being on another day): the bank charges
+ * those in the current invoice. `stored` are installments imported before.
  */
-export function spreadInstallments<T extends Pick<TransactionRow, "occurred_on" | "description" | "installment_number" | "installment_count" | "invoice_month">>(rows: T[]): T[] {
+export function spreadInstallments<T extends Pick<TransactionRow, "occurred_on" | "description" | "installment_number" | "installment_count" | "invoice_month">>(
+  rows: T[],
+  stored: readonly Pick<TransactionRow, "occurred_on" | "description" | "installment_number" | "installment_count">[] = [],
+): T[] {
   const groups = new Map<string, T[]>();
   for (const row of rows) {
     if ((row.installment_count ?? 1) < 2 || !row.installment_number) continue;
@@ -251,14 +375,18 @@ export function spreadInstallments<T extends Pick<TransactionRow, "occurred_on" 
   const moved = new Map<T, T>();
   for (const group of groups.values()) {
     if (new Set(group.map((row) => row.installment_number)).size < 2) continue;
+    const [{ description, installment_count, occurred_on }] = group;
     const first = Math.min(...group.map((row) => row.installment_number!));
+    // An earlier one that isn't where spreading this purchase would have put it.
+    const paidAhead = [...stored, ...rows].some((other) => other.description === description && other.installment_count === installment_count
+      && other.installment_number! < first && other.occurred_on !== monthsAfter(occurred_on, other.installment_number! - 1));
+    if (paidAhead) continue;
     for (const row of group) {
-      const months = row.installment_number! - first;
+      const months = row.installment_number! - 1;
       if (!months) continue;
-      const day = Number(row.occurred_on.slice(8, 10));
       moved.set(row, {
         ...row,
-        occurred_on: dateInMonth(shiftMonth(row.occurred_on.slice(0, 7), months), day),
+        occurred_on: monthsAfter(row.occurred_on, months),
         invoice_month: row.invoice_month && `${shiftMonth(row.invoice_month.slice(0, 7), months)}-01`,
       });
     }

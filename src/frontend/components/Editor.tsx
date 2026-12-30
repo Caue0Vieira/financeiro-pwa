@@ -10,8 +10,9 @@ import type {
   InvestmentPlan,
   Receipts,
 } from "../../contracts";
-import { addDays, invoiceDates, todayInSaoPaulo } from "../../date";
+import { datesCross, invoiceDates, todayInSaoPaulo } from "../../date";
 import { Icon } from "./common";
+import { invoiceAmounts, linkable } from "../invoiceAmounts";
 import { BankIcon, bankSuggestions, findBank } from "./BankIcon";
 import { CardModelPicker } from "./HomeCardArt";
 import { Field } from "./Field";
@@ -184,12 +185,20 @@ export default function Editor({
   const usualDates = type === "invoice-dates"
     ? invoiceDates(item.month, invoiceCard?.closingDay ?? null, invoiceCard?.dueDay ?? null)
     : undefined;
+  // The bank's due date stands on its own: saving it back must not turn it into the person's adjustment.
+  const bankDue = type === "invoice-dates" ? item.bill?.dueDate : undefined;
   const [closingDate, setClosingDate] = useState(type === "invoice-dates" ? (item.closingDate ?? "") : "");
+  const [dueDate, setDueDate] = useState(type === "invoice-dates" ? (item.dueDate ?? "") : "");
+  const datesCrossed = type === "invoice-dates" && datesCross(closingDate, dueDate, bankDue);
+  // Dates that already came crossed (the bank due before the card's closing day) only warn: saving
+  // them untouched stores nothing new.
+  const datesBlocked = datesCrossed && (closingDate !== (item.closingDate ?? "") || dueDate !== (item.dueDate ?? ""));
   const amount = (n: number | undefined) => (n == null ? undefined : Math.abs(n));
   const read = (f: FormData, k: string) => String(f.get(k) || "").trim();
   const cents = (f: FormData, k: string) => parseBrazilianAmount(read(f, k));
   const submit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (datesBlocked) return;
     const f = new FormData(e.currentTarget);
     if (type === "entry") {
       const raw = cents(f, "amount");
@@ -320,7 +329,7 @@ export default function Editor({
         cardId: item.cardId,
         month: item.month,
         closingDate: differs(read(f, "closingDate"), usualDates?.closingDate),
-        dueDate: differs(read(f, "dueDate"), usualDates?.dueDate),
+        dueDate: differs(read(f, "dueDate"), bankDue ?? usualDates?.dueDate),
       });
     }
   };
@@ -425,8 +434,8 @@ export default function Editor({
               {item?.status === "planned" && (
                 // One tap instead of opening "Data, categoria e situação"; saves the entry as it was.
                 <p className="planned-confirm full">
-                  <span>Previsto para {dateLabel(item.date)}</span>
-                  <button
+                  <span>Previsto para {dateLabel(item.date)}{item.source === "pluggy" && ". O banco confirma quando cobrar."}</span>
+                  {item.source !== "pluggy" && <button
                     type="button"
                     className="button secondary"
                     disabled={busy}
@@ -434,7 +443,7 @@ export default function Editor({
                   >
                     <Icon name="check" size={16} />
                     {item.amount > 0 ? "Confirmar recebimento" : "Confirmar pagamento"}
-                  </button>
+                  </button>}
                 </p>
               )}
               <Field
@@ -561,7 +570,7 @@ export default function Editor({
                   />
                   <Field label="Situação">
                     <Select name="status" defaultValue={item?.status || "confirmed"}>
-                      <option value="confirmed">Confirmado</option>
+                      {!(item?.status === "planned" && item.source === "pluggy") && <option value="confirmed">Confirmado</option>}
                       <option value="planned">Previsto</option>
                     </Select>
                   </Field>
@@ -842,7 +851,7 @@ export default function Editor({
             <>
               <p className="form-hint full">
                 Selecione um pagamento de cartão para associar à fatura de {monthName(item.month)}. Valor
-                restante: {money(item.total - item.paid)}.
+                que falta: {money(invoiceAmounts(item).left || invoiceAmounts(item).unconfirmed)}.
               </p>
               <Field label="Mês do pagamento" full>
                 <input
@@ -868,7 +877,8 @@ export default function Editor({
                     setPaymentId(id);
                     const available = selected ? -selected.amount - (selected.allocatedAmount ?? 0) : 0;
                     setSettlementAmount(
-                      selected ? Math.max(0, Math.min(available, item.total - item.paid)) : undefined,
+                      // At most what is still to pay, and what the server accepts.
+                      selected ? Math.max(0, Math.min(available, invoiceAmounts(item).left || invoiceAmounts(item).unconfirmed, linkable(item))) : undefined,
                     );
                   }}
                 >
@@ -923,10 +933,18 @@ export default function Editor({
                 <input
                   type="date"
                   name="dueDate"
-                  defaultValue={item.dueDate ?? ""}
-                  min={closingDate ? addDays(closingDate, 1) : undefined}
+                  value={dueDate}
+                  onChange={(event) => setDueDate(event.target.value)}
                 />
               </Field>
+              {datesCrossed && (
+                <p role="alert" className="inline-error full">
+                  O fechamento precisa vir antes do vencimento ({dateLabel(dueDate)}).
+                </p>
+              )}
+              {bankDue && (
+                <p className="form-hint full">O banco informou vencimento em {dateLabel(bankDue)}. Vale essa data se você não mudar.</p>
+              )}
               {usualDates && (usualDates.closingDate || usualDates.dueDate) && (
                 <p className="form-hint full">
                   Padrão do cartão:{" "}
@@ -948,7 +966,7 @@ export default function Editor({
           </p>
         )}
         <div className="form-actions">
-          <button className="button" disabled={busy}>
+          <button className="button" disabled={busy || datesBlocked}>
             {busy ? "Salvando…" : "Salvar"}
           </button>
           <button type="button" className="button secondary" onClick={close}>
@@ -972,7 +990,7 @@ export default function Editor({
                 void mutate({ type: "saveInvoiceDates", cardId: item.cardId, month: item.month, closingDate: null, dueDate: null })
               }
             >
-              Voltar ao padrão do cartão
+              {bankDue ? "Desfazer meu ajuste" : "Voltar ao padrão do cartão"}
             </button>
           )}
           {removeAction && !remove && (

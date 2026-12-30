@@ -369,6 +369,7 @@ progress::-moz-progress-bar { border-radius: 99px; background: var(--primary); }
 .transaction-info strong { overflow-wrap: anywhere; font-size: .9rem; }
 .transaction-info span { color: var(--muted); overflow-wrap: anywhere; font-size: .75rem; }
 .transaction-amount { flex: none; font-size: .87rem; font-weight: 740; font-variant-numeric: tabular-nums; }
+.transaction-amount small { display: block; margin-top: 2px; color: var(--muted); font-size: .72rem; font-weight: 500; text-align: right; }
 .row-edit { width: 44px; margin-right: -5px; }
 .empty { color: var(--muted); font-size: .9rem; padding: 18px 0; line-height: 1.5; }
 .upcoming-panel { margin-bottom: 16px; }

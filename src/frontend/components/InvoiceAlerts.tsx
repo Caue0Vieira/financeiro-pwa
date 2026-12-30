@@ -4,6 +4,7 @@ import { addDays, todayInSaoPaulo } from "../../date";
 import { dateLabel, money } from "../format";
 import { invoiceAlertMonths, selectInvoiceAlerts, type InvoiceAlert } from "../invoiceAlerts";
 import { BankIcon } from "./BankIcon";
+import { LeftOfTotal } from "./common";
 
 export function useInvoiceAlerts(data: Dashboard, loadInvoices: FinanceService["invoices"]) {
   const [today, setToday] = useState(todayInSaoPaulo);
@@ -20,7 +21,8 @@ export function useInvoiceAlerts(data: Dashboard, loadInvoices: FinanceService["
   }, []);
 
   useEffect(() => {
-    if (!data.cards.some(({ dueDay }) => dueDay !== null)) return;
+    // A card without a usual day can still get its due date from the bank, in a month not on screen.
+    if (!data.cards.length) return;
     const months = invoiceAlertMonths(today).filter((month) => month !== data.month);
     if (!months.length) return;
     let active = true;
@@ -33,6 +35,8 @@ export function useInvoiceAlerts(data: Dashboard, loadInvoices: FinanceService["
   }, [data, loadInvoices, today]);
 
   const extras = extra?.data === data && extra.today === today ? extra.invoices : [];
+  // Invoices that did not load: no reminder, rather than one that may be already paid.
+  if (data.failedParts?.includes("invoices")) return [];
   return selectInvoiceAlerts([...data.invoices, ...extras], today);
 }
 
@@ -43,7 +47,7 @@ export default function InvoiceAlerts({
 }: {
   alerts: InvoiceAlert[];
   data: Dashboard;
-  onOpen: (month: string) => void;
+  onOpen: (cardId: string, month: string) => void;
 }) {
   if (alerts.length === 0) return null;
   const today = todayInSaoPaulo();
@@ -52,21 +56,22 @@ export default function InvoiceAlerts({
   return (
     <section className="panel invoice-alerts" aria-label="Alertas de fatura">
       <header className="panel-head"><h2>Faturas a pagar</h2></header>
-      {alerts.map(({ cardId, month, dueDate, remaining }) => {
+      {alerts.map(({ cardId, month, dueDate, remaining, total, paid, unsure }) => {
         const card = data.cards.find(({ id }) => id === cardId);
         const bank = data.accounts.find(({ id }) => id === card?.accountId)?.name;
-        const when = dueDate < today ? `Venceu em ${dateLabel(dueDate)}`
+        const when = unsure ? "Sem confirmação"
+          : dueDate < today ? `Venceu em ${dateLabel(dueDate)}`
           : dueDate === today ? "Vence hoje"
           : dueDate === tomorrow ? "Vence amanhã"
           : `Vence em ${dateLabel(dueDate)}`;
         return (
-          <button className="transaction card-row" key={`${cardId}:${month}`} onClick={() => onOpen(month)}>
+          <button className="transaction card-row" key={`${cardId}:${month}`} onClick={() => onOpen(cardId, month)}>
             <BankIcon bank={bank} />
             <span className="transaction-info">
               <strong>{card?.name || bank || "Cartão"}</strong>
-              <span>{when}</span>
+              <span>{when}{paid > 0 && ` · ${money(paid)} já pago`}</span>
             </span>
-            <span className="transaction-amount">{money(remaining)}</span>
+            <LeftOfTotal left={remaining} total={total} />
           </button>
         );
       })}

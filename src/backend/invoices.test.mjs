@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createDemoService } from './demo.ts';
-import { buildInvoices, cardDaysOf, loadInvoices, pendingCardCharges } from './invoices.ts';
+import { buildInvoices, cardDaysOf, invoicesToPay, loadBills, loadInvoices, loadProjected, pendingCardCharges, readBills } from './invoices.ts';
 import { currentMonth, shiftMonth } from '../date.ts';
 
 /** Answers each table with fixed rows, whatever the filters, and keeps the filters used. */
@@ -9,6 +9,8 @@ function fakeDb(tables) {
   const calls = [];
   return {
     calls,
+    // The server function of the newest migration is not there: the app falls back to the purchases.
+    rpc: async () => ({ data: null, error: { code: 'PGRST202' } }),
     from(table) {
       const queue = tables[table];
       const result = Array.isArray(queue?.[0]) ? queue.shift() : queue;
@@ -29,6 +31,55 @@ const cards = [
 ];
 const rule = (id, card_id, day_of_month, extra) => ({
   id, card_id, day_of_month, starts_on: '2026-01-01', ends_on: null, kind: 'expense', amount_cents: '-5000', ...extra,
+});
+
+const billRow = (id, card_id, due_on, extra) => ({ id, card_id, month: `${due_on.slice(0, 7)}-01`, due_on, closing_on: null,
+  total_cents: '12345', minimum_cents: null, finance_charges: null, paid_cents: null, ...extra });
+
+test("the bank's official bill goes on its card's month, the latest due one; unread bills are not an empty list", async () => {
+  const db = fakeDb({
+    cards,
+    card_bills: [billRow('early', 'nu', '2027-01-05'), billRow('late', 'nu', '2027-01-20', { minimum_cents: 100, finance_charges: [{ kind: 'iof', amount: 7 }] }),
+      billRow('other-month', 'inter', '2027-02-10')],
+  });
+  const [nu, inter] = await loadInvoices(db, '2027-01');
+  assert.deepEqual(nu.bill, { id: 'late', cardId: 'nu', month: '2027-01', dueDate: '2027-01-20', closingDate: null, total: 12345,
+    minimumPayment: 100, financeCharges: [{ kind: 'iof', amount: 7 }], paid: null });
+  assert.equal(inter.bill, undefined);
+  const refused = (code) => Object.assign(new Error('recusado'), { code });
+  for (const code of ['42P01', 'PGRST205']) assert.equal(await loadBills(fakeDb({ card_bills: refused(code) })), null);
+});
+
+test('bills that fail to be read are a part that did not come, not a month without bills', async () => {
+  const refused = (code) => Object.assign(new Error('recusado'), { code });
+  await assert.rejects(loadBills(fakeDb({ card_bills: refused('57014') })));
+  await assert.rejects(loadInvoices(fakeDb({ cards, card_bills: new Error('fetch failed') }), '2027-01'));
+  assert.deepEqual(await readBills(fakeDb({ card_bills: refused('42501') })), { bills: null, failed: ['invoices', 'bills'] });
+  assert.deepEqual(await readBills(fakeDb({ card_bills: refused('42P01') })), { bills: null, failed: [] });
+});
+
+test('to pay counts the greater of what the app linked and what the bank says was paid, never both', () => {
+  const invoice = (paid, bill) => ({ cardId: 'c', month: '2027-01', total: 90000, paid, ...(bill && { bill }) });
+  const toPay = (paid, total, bank) => invoicesToPay([invoice(paid, { total, paid: bank })]);
+  // O total oficial difere do calculado (o pagamento nem foi sugerido) e o banco diz que foi pago.
+  assert.equal(toPay(0, 100000, 100000), 0);
+  // Paga em duas vezes, nenhuma ligada no app.
+  assert.equal(toPay(0, 90000, 90000), 0);
+  assert.equal(toPay(45000, 90000, 90000), 0);
+  assert.equal(toPay(45000, 100000, 90000), 10000, 'o maior, não a soma');
+  assert.equal(toPay(90000, 90000, null), 0);
+  assert.equal(invoicesToPay([invoice(0), invoice(100000)]), 90000);
+});
+
+test('installments not sent yet stand beside the invoice, outside its total; past months read none', async () => {
+  const next = shiftMonth(currentMonth(), 1);
+  const row = { id: 't1', card_id: 'nu', occurred_on: `${currentMonth()}-02`, description: 'LOJA 2/5', amount_cents: '-3000', kind: 'expense',
+    category: 'Compras', status: 'confirmed', installment_number: 2, installment_count: 5, invoice_month: `${currentMonth()}-01` };
+  // The first read of transactions is the month's charges, then the recorded recurring ones, then the installments.
+  const db = () => fakeDb({ cards, transactions: [[], [], [row]] });
+  const [nu] = await loadInvoices(db(), next);
+  assert.deepEqual([Math.abs(nu.total), nu.projected], [0, 3000]);
+  assert.deepEqual(await loadProjected(fakeDb({ transactions: [row] }), shiftMonth(currentMonth(), -1)), []);
 });
 
 test('a month of invoices adds purchases, refunds, recurring charges still to come and payments', async () => {
@@ -57,7 +108,9 @@ test('a month of invoices adds purchases, refunds, recurring charges still to co
     { cardId: 'nu', month: '2027-01', closingDate: '2026-12-28', dueDate: '2027-01-05', adjusted: false, total: 13000, paid: 1500 },
     { cardId: 'inter', month: '2027-01', closingDate: '2027-01-03', dueDate: '2027-01-12', adjusted: true, total: 700, paid: 0 },
   ]);
-  const filters = db.calls.filter(([, name]) => ['or', 'eq', 'gte', 'lt'].includes(name)).map((call) => call.join(' '));
+  // The read of installments ahead only happens for the current month or later: it has its own test.
+  const filters = db.calls.filter(([, name]) => ['or', 'eq', 'gte', 'lt'].includes(name)).map((call) => call.join(' '))
+    .filter((call) => !/source pluggy|gte invoice_month/.test(call));
   assert.deepEqual(filters.sort(), [
     'card_invoice_dates eq month 2027-01-01',
     'invoices eq month 2027-01-01',

@@ -33,16 +33,22 @@ type Drag = {
 
 export default function Planning({
   data,
+  placeholder,
   monthControl,
   analyze,
   openEditor,
   onViewTransactions,
   initialTab = "budget",
   summaries,
+  analyticsTop,
 }: {
+  /** Rows that open their own screen, above the analysis. */
+  analyticsTop?: ReactNode;
   initialTab?: Tab;
   summaries?: Summaries;
   data: Dashboard;
+  /** Set while `data` is not the month chosen: shown in place of its numbers. */
+  placeholder?: ReactNode;
   monthControl: ReactNode;
   analyze: FinanceService["analysis"];
   openEditor: OpenEditor;
@@ -159,143 +165,150 @@ export default function Planning({
           </HeaderMenu>
         }
       />
-      <div
-        className="planning-tabs"
-        role="tablist"
-        aria-label="Orçamento e análise"
-        onKeyDown={(event) => {
-          let next: Tab;
-          switch (event.key) {
-            case "ArrowLeft":
-            case "ArrowRight":
-              next = selected === "budget" ? "analytics" : "budget";
-              break;
-            case "Home":
-              next = "budget";
-              break;
-            case "End":
-              next = "analytics";
-              break;
-            default:
-              return;
-          }
-          event.preventDefault();
-          selectTab(next, true);
-        }}
-      >
-        {tabs.map(({ id: tab, label }) => (
-          <button
-            key={tab}
-            ref={(element) => { tabButtons.current[tab] = element; }}
-            type="button"
-            role="tab"
-            id={tabId(tab)}
-            aria-selected={selected === tab}
-            aria-controls={panelId(tab)}
-            tabIndex={selected === tab ? 0 : -1}
-            onClick={() => selectTab(tab)}
-          >
-            {label}
-            {selected === tab && (
-              <motion.span className="planning-tab-indicator" layoutId={`${id}-tab-indicator`} transition={iosSpring} aria-hidden="true" />
-            )}
-          </button>
-        ))}
-      </div>
-      <div
-        ref={viewport}
-        className="planning-panels"
-        data-moving={moving || undefined}
-        onPointerDown={(event) => {
-          swiped.current = false;
-          if (!event.isPrimary || event.pointerType === "mouse") {
-            drag.current = undefined;
-            return;
-          }
-          drag.current = {
-            pointer: event.pointerId,
-            x: event.clientX,
-            y: event.clientY,
-            locked: false,
-            base: 0,
-            lastX: event.clientX,
-            lastT: event.timeStamp,
-            velocity: 0,
-          };
-        }}
-        onPointerMove={(event) => {
-          const current = drag.current;
-          if (current?.pointer !== event.pointerId) return;
-          const dx = event.clientX - current.x;
-          if (!current.locked) {
-            const dy = event.clientY - current.y;
-            if (Math.max(Math.abs(dx), Math.abs(dy)) < slop) return;
-            if (Math.abs(dx) < Math.abs(dy)) {
+      {placeholder}
+      {/* Hidden, not removed: the chosen tab and the carousel stay while a month loads. */}
+      <div style={{ display: placeholder ? "none" : "contents" }}>
+        <div
+          className="planning-tabs"
+          role="tablist"
+          aria-label="Orçamento e análise"
+          onKeyDown={(event) => {
+            let next: Tab;
+            switch (event.key) {
+              case "ArrowLeft":
+              case "ArrowRight":
+                next = selected === "budget" ? "analytics" : "budget";
+                break;
+              case "Home":
+                next = "budget";
+                break;
+              case "End":
+                next = "analytics";
+                break;
+              default:
+                return;
+            }
+            event.preventDefault();
+            selectTab(next, true);
+          }}
+        >
+          {tabs.map(({ id: tab, label }) => (
+            <button
+              key={tab}
+              ref={(element) => { tabButtons.current[tab] = element; }}
+              type="button"
+              role="tab"
+              id={tabId(tab)}
+              aria-selected={selected === tab}
+              aria-controls={panelId(tab)}
+              tabIndex={selected === tab ? 0 : -1}
+              onClick={() => selectTab(tab)}
+            >
+              {label}
+              {selected === tab && (
+                <motion.span className="planning-tab-indicator" layoutId={`${id}-tab-indicator`} transition={iosSpring} aria-hidden="true" />
+              )}
+            </button>
+          ))}
+        </div>
+        <div
+          ref={viewport}
+          className="planning-panels"
+          data-moving={moving || undefined}
+          onPointerDown={(event) => {
+            swiped.current = false;
+            if (!event.isPrimary || event.pointerType === "mouse") {
               drag.current = undefined;
               return;
             }
-            current.locked = true;
-            current.base = x.get() - dx;
-            slide.current?.stop();
-            slide.current = undefined;
-            try {
-              event.currentTarget.setPointerCapture(event.pointerId);
-            } catch {
-              // The pointer may already be gone; the drag still works without capture.
+            drag.current = {
+              pointer: event.pointerId,
+              x: event.clientX,
+              y: event.clientY,
+              locked: false,
+              base: 0,
+              lastX: event.clientX,
+              lastT: event.timeStamp,
+              velocity: 0,
+            };
+          }}
+          onPointerMove={(event) => {
+            const current = drag.current;
+            if (current?.pointer !== event.pointerId) return;
+            const dx = event.clientX - current.x;
+            if (!current.locked) {
+              const dy = event.clientY - current.y;
+              if (Math.max(Math.abs(dx), Math.abs(dy)) < slop) return;
+              if (Math.abs(dx) < Math.abs(dy)) {
+                drag.current = undefined;
+                return;
+              }
+              current.locked = true;
+              current.base = x.get() - dx;
+              slide.current?.stop();
+              slide.current = undefined;
+              try {
+                event.currentTarget.setPointerCapture(event.pointerId);
+              } catch {
+                // The pointer may already be gone; the drag still works without capture.
+              }
+              setOpenedAnalytics(true);
+              setMoving(true);
             }
-            setOpenedAnalytics(true);
-            setMoving(true);
-          }
-          const elapsed = event.timeStamp - current.lastT;
-          if (elapsed > 0) {
-            const instant = (event.clientX - current.lastX) / elapsed;
-            current.velocity = current.velocity * 0.3 + instant * 0.7;
-          }
-          current.lastX = event.clientX;
-          current.lastT = event.timeStamp;
-          // Follows the finger; resists past the first and last tab.
-          const min = -step();
-          let next = current.base + dx;
-          if (next > 0) next *= 0.35;
-          else if (next < min) next = min + (next - min) * 0.35;
-          x.set(next);
-        }}
-        onPointerUp={release}
-        onPointerCancel={release}
-        onClickCapture={(event) => {
-          if (!swiped.current || event.detail === 0) return;
-          swiped.current = false;
-          event.preventDefault();
-          event.stopPropagation();
-        }}
-      >
-        <motion.div ref={track} className="planning-track" style={{ x }}>
-          {tabs.map(({ id: tab }) => (
-            <div
-              key={tab}
-              className="planning-panel"
-              data-tab={tab}
-              data-active={selected === tab || undefined}
-              role="tabpanel"
-              id={panelId(tab)}
-              aria-labelledby={tabId(tab)}
-              tabIndex={selected === tab ? 0 : -1}
-              inert={selected !== tab}
-            >
-              {tab === "budget" ? (
-                <Budget data={data} openEditor={openEditor} />
-              ) : openedAnalytics && (
-                <Analytics
-                  month={data.month}
-                  revision={data}
-                  analyze={analyze}
-                  summaries={summaries}
-                  onViewTransactions={onViewTransactions}
-                />
-              )}
-            </div>
-          ))}
-        </motion.div>
+            const elapsed = event.timeStamp - current.lastT;
+            if (elapsed > 0) {
+              const instant = (event.clientX - current.lastX) / elapsed;
+              current.velocity = current.velocity * 0.3 + instant * 0.7;
+            }
+            current.lastX = event.clientX;
+            current.lastT = event.timeStamp;
+            // Follows the finger; resists past the first and last tab.
+            const min = -step();
+            let next = current.base + dx;
+            if (next > 0) next *= 0.35;
+            else if (next < min) next = min + (next - min) * 0.35;
+            x.set(next);
+          }}
+          onPointerUp={release}
+          onPointerCancel={release}
+          onClickCapture={(event) => {
+            if (!swiped.current || event.detail === 0) return;
+            swiped.current = false;
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+        >
+          <motion.div ref={track} className="planning-track" style={{ x }}>
+            {tabs.map(({ id: tab }) => (
+              <div
+                key={tab}
+                className="planning-panel"
+                data-tab={tab}
+                data-active={selected === tab || undefined}
+                role="tabpanel"
+                id={panelId(tab)}
+                aria-labelledby={tabId(tab)}
+                tabIndex={selected === tab ? 0 : -1}
+                inert={selected !== tab}
+              >
+                {placeholder ? null : tab === "budget" ? (
+                  <Budget data={data} openEditor={openEditor} />
+                ) : openedAnalytics && (
+                  <>
+                    {analyticsTop}
+                    <Analytics
+                      month={data.month}
+                      revision={data}
+                      analyze={analyze}
+                      summaries={summaries}
+                      onViewTransactions={onViewTransactions}
+                    />
+                  </>
+                )}
+              </div>
+            ))}
+          </motion.div>
+        </div>
       </div>
     </>
   );

@@ -4,6 +4,9 @@ import { shiftMonth } from "../date.ts";
 import { mentionedMonth, parseMoney } from "./assistantActions.ts";
 import { termsLabel } from "../investments/labels.ts";
 import { money } from "./format.ts";
+import { invoiceAmounts } from "./invoiceAmounts.ts";
+import { balanceDated, failed, invoicesNotLoaded } from "./numbers.ts";
+import type { PanelDashboard } from "../backend/panel.ts";
 
 export type AssistantTopic = "portfolio" | "budget" | "bills" | "goals" | "accounts" | "entries";
 
@@ -230,12 +233,14 @@ function rows<T>(list: readonly T[], render: (value: T) => string) {
 export function assistantFacts(data: Dashboard, topics: readonly AssistantTopic[]) {
   const sections: Record<AssistantTopic, () => string> = {
     budget: () => "Orçamento " + data.month + ": recebido " + money(data.received) +
-      ", gastos " + money(data.expenses) + ", a pagar " + money(data.toPay) +
+      ", gastos " + money(data.expenses) + ", a pagar " + money(data.toPay) + (failed(data, "invoices") ? " (sem as faturas)" : "") +
       ", sobra prevista " + money(data.projectedSurplus) + ", limite " + money(data.budget) +
       ". Categorias: " + rows(data.categories, (item) => item.name + " " + money(item.amount)),
-    bills: () => "Faturas " + data.month + ": " + rows(data.invoices.filter((item) => item.total > item.paid),
-      (item) => (data.cards.find((card) => card.id === item.cardId)?.name ?? "cartão") + " " +
-        money(item.total - item.paid) + (item.dueDate ? " vence " + item.dueDate : "")) +
+    bills: () => "Faturas " + data.month + ": " + (failed(data, "invoices") ? invoicesNotLoaded
+      : rows(data.invoices.filter((item) => invoiceAmounts(item).left > 0 || invoiceAmounts(item).unconfirmed > 0),
+        (item) => (data.cards.find((card) => card.id === item.cardId)?.name ?? "cartão") + " " +
+          (invoiceAmounts(item).unconfirmed ? money(invoiceAmounts(item).unconfirmed) + " sem confirmação de pagamento"
+            : money(invoiceAmounts(item).left) + (item.dueDate ? " vence " + item.dueDate : "")))) +
       ". Parcelas: " + rows(data.installments, (item) => item.description + " " + money(Math.abs(item.amount)) +
         " (" + (item.installmentNumber ?? "?") + "/" + (item.installmentCount ?? "?") + ")") +
       ". Recorrências de despesa ativas: " + rows(data.recurrences.filter((item) => item.kind === "expense" &&
@@ -253,9 +258,12 @@ export function assistantFacts(data: Dashboard, topics: readonly AssistantTopic[
         (item.assetCode ? ", código " + item.assetCode : "") +
         (item.maturesOn ? ", vence em " + item.maturesOn : "") + importedDetail(item) +
         (item.liquidityDays != null ? ", resgate em " + item.liquidityDays + " dias úteis" : ", liquidez não informada") + ")"),
-    accounts: () => "Contas: " + rows(data.accounts, (item) => item.name + " " +
-      (item.balance === undefined ? "sem saldo sincronizado" : money(item.balance) +
-        (item.balanceSyncedAt ? " em " + item.balanceSyncedAt.slice(0, 10) : ""))),
+    accounts: () => "Contas: " + rows(data.accounts, (item) => {
+      if (item.balance === undefined) return item.name + " sem saldo sincronizado";
+      const bank = (data as PanelDashboard).banks?.find((entry) => entry.accountIds.includes(item.id));
+      const dated = failed(data, "banks") ? "data do banco não carregou" : balanceDated(bank, item.balanceSyncedAt);
+      return item.name + " " + money(item.balance) + (dated ? " (" + dated + ")" : "");
+    }),
     entries: () => "Movimentações recentes de " + data.month + ": " +
       rows(data.recent, (item) => item.date + " " + item.description + " " + money(item.amount)),
   };

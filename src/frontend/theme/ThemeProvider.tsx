@@ -11,7 +11,8 @@ import {
 } from "react";
 
 type ColorScheme = "light" | "dark";
-type Theme = ColorScheme | "system";
+export type Theme = ColorScheme | "system";
+export const themeLabels: Record<Theme, string> = { system: "Automático", light: "Claro", dark: "Escuro" };
 type ThemeSettings = {
   theme: Theme;
   resolvedTheme: ColorScheme;

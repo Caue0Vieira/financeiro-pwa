@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FinanceService } from "../../contracts";
+import { Icon } from "./common";
 
 const sampleSize = 20;
 
@@ -47,20 +48,16 @@ export function ApiTiming({
   }
 
   return (
-    <section className="panel" aria-labelledby="api-timing-heading">
-      <div className="panel-head">
-        <div>
-          <h2 id="api-timing-heading">Tempo de resposta</h2>
-          <p>Rode uma vez em Wi-Fi e outra em 4G. A meta é 500 ms no p95.</p>
-        </div>
-      </div>
+    <section className="panel cfg-card" aria-labelledby="api-timing-heading">
+      <h2 id="api-timing-heading">Tempo de resposta</h2>
+      <p>Rode uma vez em Wi-Fi e outra em 4G. A meta é 500 ms no p95.</p>
       <button
         type="button"
         className="button secondary"
         disabled={completed !== undefined}
         onClick={() => void measure()}
       >
-        Medir API do painel
+        <Icon name="gauge" size={17} /> Medir API do painel
       </button>
       {completed !== undefined && (
         <p>

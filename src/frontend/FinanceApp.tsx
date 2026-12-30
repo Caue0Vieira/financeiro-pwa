@@ -18,7 +18,7 @@ import type { ActivityFilter } from "./pages/Activity";
 import Dashboard from "./pages/Dashboard";
 import { lazyScreen, ScreenBoundary, ScreenReady, usePreloadScreens } from "./screen";
 import { ThemeToggle } from "./components/ThemeToggle";
-import type { CommitmentView, EditModal, FinanceCommands, Page } from "./types";
+import type { CommitmentView, EditModal, FinanceCommands, Page, SettingsPage } from "./types";
 import { isSubscription } from "./commitments";
 import { isDetectedId } from "../detected";
 import { money } from "./format";
@@ -43,6 +43,7 @@ const Editor = lazyScreen(() => import("./components/Editor").then((module) => m
 const Planning = lazyScreen(() => import("./pages/Planning").then((module) => module.default));
 const Goals = lazyScreen(() => import("./pages/Goals").then((module) => module.default));
 const Profile = lazyScreen(() => import("./pages/Profile").then((module) => module.default));
+const Settings = lazyScreen(() => import("./pages/Settings").then((module) => module.default));
 const Activity = lazyScreen(() => import("./pages/Activity").then((module) => module.default));
 const Commitments = lazyScreen(() => import("./pages/Commitments").then((module) => module.default));
 const CommitmentDetail = lazyScreen(() => import("./pages/Commitments").then((module) => module.CommitmentDetail));
@@ -252,6 +253,13 @@ export default function FinanceApp({
 
   function navigate(next: Page, filter: ActivityFilter = "all") {
     if (page === next) return;
+    // From a settings screen, the Perfil tab goes back to it.
+    if (next === "profile" && page.startsWith("settings-")) {
+      trail.current = trail.current.slice(0, Math.max(0, trail.current.lastIndexOf("profile")));
+      moveFocus.current = true;
+      setNotice(undefined);
+      return changeTo(next, true);
+    }
     if (next === "home") trail.current = [];
     if (next === "analytics") setPlanningTab("budget");
     else trail.current.push(page);
@@ -395,6 +403,10 @@ export default function FinanceApp({
       data={data}
       onOpen={openBill}
     />
+  );
+  const settings = (screen: SettingsPage) => (
+    <Settings screen={screen} data={data} month={month} commands={commands} preview={preview} email={email}
+      showNotice={showNotice} navigate={navigate} goBack={goBack} />
   );
   const pages: Record<Page, ReactNode> = {
     home: (
@@ -574,8 +586,6 @@ export default function FinanceApp({
     profile: (
       <Profile
         data={data}
-        invoiceReminders={invoiceReminders}
-        month={month}
         commands={commands}
         preview={preview}
         email={email}
@@ -585,6 +595,16 @@ export default function FinanceApp({
       />
     ),
     more: <More navigate={navigate} />,
+    "settings-personal": settings("settings-personal"),
+    "settings-security": settings("settings-security"),
+    "settings-delete": settings("settings-delete"),
+    "settings-invite": settings("settings-invite"),
+    "settings-appearance": settings("settings-appearance"),
+    "settings-alerts": settings("settings-alerts"),
+    "settings-export": settings("settings-export"),
+    "settings-help": settings("settings-help"),
+    "settings-guide": settings("settings-guide"),
+    "settings-problems": settings("settings-problems"),
   };
 
   return (

@@ -1,27 +1,39 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import type { PushNotifications, PushPreferences } from "../../contracts";
 import { defaultPreferences } from "../../notices";
 import { currentDevice, demoEndpoint, isAppleMobile, pushSupport, subscribe, subscriptionKeys, workerRegistration } from "../push";
 import MoneyField from "./MoneyField";
+import { Icon } from "./common";
 import { useOnline } from "../useOnline";
 
 type State =
   | { status: "loading" | "install" | "unsupported" | "denied" | "unavailable" | "off" }
   | { status: "on"; endpoint: string; preferences: PushPreferences };
 
-const switches: { key: Exclude<keyof PushPreferences, "largeExpenseMin">; label: string; detail: string }[] = [
-  { key: "billDue", label: "Conta vencendo amanhã", detail: "Contas fora do cartão que vencem no dia seguinte." },
-  { key: "invoiceClosing", label: "Fatura fechando", detail: "Dois dias antes do fechamento de cada cartão." },
-  { key: "largeExpense", label: "Gasto alto", detail: "Compras pelo Open Finance a partir do valor escolhido." },
-  { key: "budget", label: "Orçamento", detail: "Quando uma categoria ou o mês chega a 80% e a 100% do limite." },
-  { key: "bankStopped", label: "Banco parado", detail: "Quando um banco pede nova autorização ou para de atualizar." },
-  { key: "subscriptions", label: "Assinaturas", detail: "Quando aparece uma assinatura nova ou uma fica mais cara." },
-  { key: "contributionDay", label: "Dia de aporte", detail: "Na primeira segunda-feira do mês, para quem tem investimentos." },
-  { key: "maturityNotice", label: "Vencimento de investimentos", detail: "Até sete dias antes de um vencimento registrado na carteira." },
-  { key: "monthlySummary", label: "Resumo mensal", detail: "No dia 1, quando o resumo do mês anterior fica pronto." },
+type Key = Exclude<keyof PushPreferences, "largeExpenseMin">;
+const groups: { title: string; switches: { key: Key; label: string; detail: string }[] }[] = [
+  {
+    title: "Contas e gastos",
+    switches: [
+      { key: "billDue", label: "Conta vencendo amanhã", detail: "Contas fora do cartão." },
+      { key: "invoiceClosing", label: "Fatura fechando", detail: "Dois dias antes do fechamento." },
+      { key: "largeExpense", label: "Gasto alto", detail: "Compras que chegam pelo Open Finance." },
+      { key: "budget", label: "Orçamento", detail: "Quando chega a 80% e a 100% do limite." },
+    ],
+  },
+  {
+    title: "Acompanhamento",
+    switches: [
+      { key: "bankStopped", label: "Banco parado", detail: "Pede autorização ou para de atualizar." },
+      { key: "subscriptions", label: "Assinaturas", detail: "Assinatura nova ou mais cara." },
+      { key: "contributionDay", label: "Dia de aporte", detail: "Na primeira segunda-feira do mês, para quem tem investimentos." },
+      { key: "maturityNotice", label: "Vencimento de investimentos", detail: "Até sete dias antes." },
+      { key: "monthlySummary", label: "Resumo mensal", detail: "No dia 1, com o mês anterior." },
+    ],
+  },
 ];
 
-/** Profile → Notificações: turns Web Push on for this device and picks the notices it gets. */
+/** Perfil → Notificações: turns Web Push on for this device and picks the notices it gets. */
 export function PushSettings({
   push,
   preview,
@@ -36,7 +48,6 @@ export function PushSettings({
   const online = useOnline();
   /** What is typed in the minimum amount; saved once it is a valid amount. */
   const [minimum, setMinimum] = useState<number>();
-  const minimumId = useId();
   const saveTimer = useRef<number>(undefined);
   const apple = isAppleMobile(currentDevice());
 
@@ -130,45 +141,88 @@ export function PushSettings({
     }, delay);
   }
 
-  if (state.status === "loading") return <p className="subtle push-settings">Verificando as notificações deste aparelho…</p>;
+  const device = (content: ReactNode) => (
+    <section className="panel cfg-card">
+      <h2>Neste aparelho</h2>
+      {content}
+    </section>
+  );
+
+  if (state.status === "loading") return device(<p>Verificando as notificações deste aparelho…</p>);
+  if (state.status === "install") {
+    return device(
+      <p>
+        No iPhone, os avisos no celular só funcionam com o Cintila na tela de início. No Safari, toque em{" "}
+        <strong>Compartilhar → Adicionar à Tela de Início</strong>, abra pelo ícone e volte aqui.
+      </p>,
+    );
+  }
+  if (state.status === "unsupported") return device(<p>Este navegador não recebe notificações.</p>);
+  if (state.status === "denied") {
+    return device(
+      <p>
+        As notificações estão bloqueadas para o Cintila. Libere {apple
+          ? <>em <strong>Ajustes → Notificações → Cintila</strong></>
+          : "nas configurações do navegador"} e volte aqui.
+      </p>,
+    );
+  }
+  if (state.status === "unavailable") {
+    return device(
+      <p>
+        {online
+          ? "O servidor ainda não está pronto para enviar notificações. Tente mais tarde."
+          : "Sem conexão. Conecte-se à internet para ativar as notificações."}
+      </p>,
+    );
+  }
+  if (state.status !== "on") {
+    return device(
+      <>
+        <p>
+          Receba avisos de contas, faturas, gastos altos e orçamento no celular, mesmo com o app fechado. A lista do sininho
+          continua funcionando sem isso.
+        </p>
+        <button type="button" className="button" disabled={busy || !online} onClick={() => void activate()}>
+          {busy ? "Ativando…" : "Ativar notificações"}
+        </button>
+        {!online && <p>Conecte-se à internet para ativar.</p>}
+      </>,
+    );
+  }
   return (
-    <div className="push-settings">
-      {state.status === "install" && (
-        <p className="push-callout">
-          No iPhone e no iPad, as notificações só funcionam com o Cintila instalado na tela de início. No Safari,
-          toque em <strong>Compartilhar → Adicionar à Tela de Início</strong>, abra o app pelo ícone e volte aqui
-          para ativar.
-        </p>
-      )}
-      {state.status === "unsupported" && <p className="push-callout">Este navegador não recebe notificações.</p>}
-      {state.status === "denied" && (
-        <p className="push-callout">
-          As notificações estão bloqueadas para o Cintila. Libere nas configurações do navegador
-          {apple ? " (Ajustes → Notificações → Cintila)" : ""} e volte aqui.
-        </p>
-      )}
-      {state.status === "unavailable" && (
-        <p className="push-callout">
-          {online
-            ? "O servidor ainda não está pronto para enviar notificações. Tente mais tarde."
-            : "Sem conexão. Conecte-se à internet para ativar as notificações."}
-        </p>
-      )}
-      {state.status === "off" && (
-        <>
-          <p className="subtle">Receba avisos de contas, faturas, gastos altos e orçamento mesmo com o app fechado.</p>
-          <button type="button" className="button" disabled={busy || !online} onClick={() => void activate()}>
-            {busy ? "Ativando…" : "Ativar notificações"}
+    <>
+      <section className="panel cfg-card">
+        <div className="cfg-device">
+          <span><Icon name="smartphone" size={20} /></span>
+          <div>
+            <h2>Avisos neste aparelho</h2>
+            <p>Ativados</p>
+          </div>
+        </div>
+        <div className="cfg-two">
+          <button
+            type="button"
+            className="button secondary"
+            disabled={busy || !online}
+            onClick={() => void run(async () => {
+              await push.test(state.endpoint);
+              showNotice("Notificação de teste enviada.");
+            }, "Não foi possível enviar o teste.")}
+          >
+            Enviar teste
           </button>
-          {!online && <p className="subtle">Conecte-se à internet para ativar.</p>}
-        </>
-      )}
-      {state.status === "on" && (
-        <>
-          <fieldset className="push-switches" disabled={!online}>
-            <legend>Avisos neste aparelho</legend>
-            {switches.map(({ key, label, detail }) => (
-              <label className="switch-row" key={key}>
+          <button type="button" className="button secondary" disabled={busy || !online} onClick={() => void deactivate()}>
+            Desativar
+          </button>
+        </div>
+      </section>
+      {groups.map(({ title, switches }) => (
+        <fieldset className="panel cfg-switches" key={title} disabled={!online} aria-label={title}>
+          <h2>{title}</h2>
+          {switches.map(({ key, label, detail }) => (
+            <Fragment key={key}>
+              <label className="switch-row">
                 <span>
                   <strong>{label}</strong>
                   <small>{detail}</small>
@@ -181,43 +235,25 @@ export function PushSettings({
                   onChange={(event) => change({ ...state.preferences, [key]: event.target.checked })}
                 />
               </label>
-            ))}
-            {state.preferences.largeExpense && (
-              <div className="push-minimum">
-                <MoneyField
-                  label="Avisar gastos a partir de (R$)"
-                  name="largeExpenseMin"
-                  min={100}
-                  value={minimum ?? state.preferences.largeExpenseMin}
-                  aria-describedby={minimumId}
-                  onValueChange={(cents) => {
-                    setMinimum(cents);
-                    if (cents && cents >= 100) change({ ...state.preferences, largeExpenseMin: cents }, 800);
-                  }}
-                />
-                <small id={minimumId} className="subtle">Vale para compras que chegam pelo Open Finance.</small>
-              </div>
-            )}
-          </fieldset>
-          {!online && <p className="subtle">Sem conexão: as mudanças ficam disponíveis quando a internet voltar.</p>}
-          <div className="push-actions">
-            <button
-              type="button"
-              className="button secondary"
-              disabled={busy || !online}
-              onClick={() => void run(async () => {
-                await push.test(state.endpoint);
-                showNotice("Notificação de teste enviada.");
-              }, "Não foi possível enviar o teste.")}
-            >
-              Enviar teste
-            </button>
-            <button type="button" className="button secondary" disabled={busy || !online} onClick={() => void deactivate()}>
-              Desativar neste aparelho
-            </button>
-          </div>
-        </>
-      )}
-    </div>
+              {key === "largeExpense" && state.preferences.largeExpense && (
+                <div className="cfg-min">
+                  <MoneyField
+                    label="A partir de"
+                    name="largeExpenseMin"
+                    min={100}
+                    value={minimum ?? state.preferences.largeExpenseMin}
+                    onValueChange={(cents) => {
+                      setMinimum(cents);
+                      if (cents && cents >= 100) change({ ...state.preferences, largeExpenseMin: cents }, 800);
+                    }}
+                  />
+                </div>
+              )}
+            </Fragment>
+          ))}
+        </fieldset>
+      ))}
+      {!online && <p className="cfg-hint">Sem conexão: as mudanças ficam disponíveis quando a internet voltar.</p>}
+    </>
   );
 }

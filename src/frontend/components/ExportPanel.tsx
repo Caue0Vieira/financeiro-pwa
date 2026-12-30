@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import type { Dashboard, FinanceService } from "../../contracts";
 import { currentMonth, dateInMonth, todayInSaoPaulo } from "../../date";
 import { entriesCsv, monthPdf, saveFile } from "../exports";
+import { Icon } from "./common";
 import { Field } from "./Field";
 import { useOnline } from "../useOnline";
 
@@ -46,38 +47,40 @@ export function ExportPanel({
   });
 
   return (
-    <div className="export-panel">
-      <p className="subtle" id={hintId}>Para o imposto de renda e para backup. Os arquivos são gerados no seu aparelho.</p>
+    <>
       <form
+        className="panel cfg-card"
         onSubmit={(event) => {
           event.preventDefault();
           void csv();
         }}
       >
-        <strong className="export-title">Planilha (CSV) de um período</strong>
-        <div className="form-grid">
+        <h2>Planilha (CSV) de um período</h2>
+        <div className="cfg-two">
           <Field label="De" type="date" value={from} max={to} required onChange={(event) => setFrom(event.target.value)} />
           <Field label="Até" type="date" value={to} min={from} required onChange={(event) => setTo(event.target.value)} />
         </div>
-        <button className="button secondary" disabled={Boolean(busy) || !online || !from || !to || from > to} aria-describedby={hintId}>
-          {busy === "csv" ? "Gerando…" : "Baixar CSV"}
+        <button className="button" disabled={Boolean(busy) || !online || !from || !to || from > to} aria-describedby={hintId}>
+          <Icon name="fileSheet" size={17} /> {busy === "csv" ? "Gerando…" : "Baixar CSV"}
         </button>
       </form>
       <form
+        className="panel cfg-card"
         onSubmit={(event) => {
           event.preventDefault();
           void pdf();
         }}
       >
-        <strong className="export-title">Extrato do mês (PDF)</strong>
+        <h2>Extrato do mês (PDF)</h2>
         <div className="form-grid">
           <Field label="Mês" type="month" value={pdfMonth} max={month} required onChange={(event) => setPdfMonth(event.target.value)} full />
         </div>
-        <button className="button secondary" disabled={Boolean(busy) || !online || !/^\d{4}-\d{2}$/.test(pdfMonth)}>
-          {busy === "pdf" ? "Gerando…" : "Baixar PDF"}
+        <button className="button secondary" disabled={Boolean(busy) || !online || !/^\d{4}-\d{2}$/.test(pdfMonth)} aria-describedby={hintId}>
+          <Icon name="fileText" size={17} /> {busy === "pdf" ? "Gerando…" : "Baixar PDF"}
         </button>
       </form>
-      {!online && <p className="subtle">Sem conexão. A exportação volta quando a internet voltar.</p>}
-    </div>
+      <p className="cfg-hint" id={hintId}>Para o imposto de renda e para backup. Os arquivos são gerados no seu aparelho.</p>
+      {!online && <p className="cfg-hint">Sem conexão. A exportação volta quando a internet voltar.</p>}
+    </>
   );
 }

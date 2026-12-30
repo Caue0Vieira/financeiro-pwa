@@ -19,9 +19,22 @@ export type Page =
   | "import"
   | "connections"
   | "profile"
+  | SettingsPage
   | "assistant"
   | "more"
   | "subscriptions";
+/** Screens opened from Perfil. */
+export type SettingsPage =
+  | "settings-personal"
+  | "settings-security"
+  | "settings-delete"
+  | "settings-invite"
+  | "settings-appearance"
+  | "settings-alerts"
+  | "settings-export"
+  | "settings-help"
+  | "settings-guide"
+  | "settings-problems";
 export type EditModal =
   | { type: "entry"; item?: Entry; kind?: EntryKind }
   | { type: "investment"; item?: Investment }

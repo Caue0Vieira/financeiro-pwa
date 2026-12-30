@@ -70,6 +70,9 @@ import {
   Copy,
   KeyRound,
   Trash2,
+  CheckCheck,
+  SlidersHorizontal,
+  WifiOff,
 } from "lucide-react";
 import type { Entry, Profile } from "../../contracts";
 import { shiftMonth } from "../../date";
@@ -77,6 +80,7 @@ import brandMark from "../assets/cintila-mark.svg";
 import { brandName } from "../brand";
 import { dateLabel, kindLabel, money, monthName } from "../format";
 import { findMerchant, isShopping } from "../merchants";
+import { NixButton, NixNavigation } from "./AskNix";
 
 function PixGlyph({
   size = 19,
@@ -148,6 +152,9 @@ const icons = {
   more: Ellipsis,
   moreVertical: EllipsisVertical,
   check: Check,
+  checkAll: CheckCheck,
+  sliders: SlidersHorizontal,
+  wifiOff: WifiOff,
   copy: Copy,
   key: KeyRound,
   trash: Trash2,
@@ -266,6 +273,7 @@ export function PageHeading({
   action?: ReactNode;
 }) {
   const goBack = useContext(BackNavigation);
+  const openNix = useContext(NixNavigation);
   return (
     <header className="page-heading">
       <div className="page-heading-title">
@@ -280,7 +288,23 @@ export function PageHeading({
         </div>
       </div>
       {action}
+      {openNix && <NixButton onOpen={openNix} />}
     </header>
+  );
+}
+
+/** Invisible native month input over its label: on iPhone it opens the wheel picker. */
+export function MonthInput({ month, onMonth, label = "Escolher mês" }: { month: string; onMonth: (month: string) => void; label?: string }) {
+  return (
+    <input
+      type="month"
+      value={month}
+      aria-label={label}
+      onClick={(event) => {
+        try { event.currentTarget.showPicker?.(); } catch { /* the browser opens it on its own */ }
+      }}
+      onChange={(event) => { if (event.target.value) onMonth(event.target.value); }}
+    />
   );
 }
 
@@ -303,18 +327,11 @@ export function MonthControl({ month, onMonth }: { month: string; onMonth: (mont
           <Icon name="calendar" size={16} />
           {monthName(month)}
         </span>
-        {/* Invisible native month input over the label: on iPhone it opens the wheel picker. */}
-        <input
-          type="month"
-          value={month}
-          aria-label="Escolher mês"
-          onClick={(event) => {
-            try { event.currentTarget.showPicker?.(); } catch { /* the browser opens it on its own */ }
-          }}
-          onChange={(event) => {
-            if (!event.target.value) return;
-            requested.current = event.target.value;
-            onMonth(event.target.value);
+        <MonthInput
+          month={month}
+          onMonth={(next) => {
+            requested.current = next;
+            onMonth(next);
           }}
         />
       </label>

@@ -1,17 +1,6 @@
 .app-shell[data-page="home"] {
   background: linear-gradient(var(--page-paper) 12%, var(--page-paper-end));
 }
-.home-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 19px;
-  color: var(--page-ink);
-}
-.home-heading p { color: var(--home-greeting); font-size: 1rem; font-weight: 660; margin-bottom: 4px; }
-.home-heading-actions { flex: none; display: flex; align-items: center; }
-.home-avatar { display: none; }
 .home-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(255px, .54fr);
@@ -191,14 +180,9 @@
 }
 @media (max-width: 820px) {
   .screen[data-page="home"] { padding-inline: 19px; }
-  .home-heading { margin-bottom: 14px; }
-  .home-heading h1 { font-family: inherit; font-size: 1.37rem; font-weight: 800; letter-spacing: -.028em; }
-  .home-heading p { font-size: .86rem; margin-bottom: 2px; }
   .home-period, .home-summary, .home-aside .upcoming-panel, .home-aside:not(:has(.networth-card, .evo-part)) { display: none; }
   .home-main-stack { order: 1; }
   .networth-card { padding: 13px 15px; margin: 0; }
-  .home-avatar { display: grid; width: 46px; height: 46px; padding: 0; background: transparent; }
-  .home-avatar .avatar { width: 44px; height: 44px; background: var(--home-action); color: var(--home-accent); }
   .home-layout { grid-template-columns: minmax(0, 1fr); gap: 13px; }
   .home-hero-stack, .home-layout .screen-stack { gap: 13px; }
   .home-balance { min-height: 137px; padding: 15px; border-radius: 14px; }

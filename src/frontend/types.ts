@@ -21,7 +21,9 @@ export type Page =
   | "profile"
   | "assistant"
   | "more"
-  | "subscriptions";
+  | "subscriptions"
+  | "notifications"
+  | "settings-alerts";
 export type EditModal =
   | { type: "entry"; item?: Entry; kind?: EntryKind }
   | { type: "investment"; item?: Investment }

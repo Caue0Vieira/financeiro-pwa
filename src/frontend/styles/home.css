@@ -1,0 +1,177 @@
+/* Início: who is signed in, the bell, "Pergunte ao Nix", the month on the balance card and the summary
+   line; and the heading of the other screens, with Nix's button. Over the tokens the app already has. */
+
+/* ——— Top of Início ——— */
+.ic-top { display: flex; align-items: center; gap: 10px; min-height: 56px; margin-bottom: 18px; color: var(--page-ink); }
+.ic-me { position: relative; display: flex; align-items: center; gap: 11px; min-width: 0; min-height: 48px; margin-right: auto; padding-right: 8px; border-radius: 999px; }
+.ic-me > .avatar { flex: none; width: 56px; height: 56px; }
+.ic-me > span:not(.avatar) { display: grid; min-width: 0; }
+.ic-me small { color: var(--home-greeting); font-size: 1rem; font-weight: 650; line-height: 1.2; }
+.ic-me h1 { overflow: hidden; font-family: inherit; font-size: 2rem; font-weight: 800; letter-spacing: -.022em; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
+/* The whole block opens the profile. */
+.ic-me > button { position: absolute; inset: 0; border-radius: inherit; background: transparent; }
+
+.ic-bell { position: relative; }
+.ic-bell b {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  display: grid;
+  place-items: center;
+  box-sizing: content-box;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border: 2px solid var(--bg);
+  border-radius: 99px;
+  background: var(--danger);
+  color: #fff;
+  font-size: .64rem;
+  font-weight: 800;
+  line-height: 1;
+}
+:root[data-theme="dark"] .ic-bell b { color: #1c0a10; }
+.home-bell, .ic-nixbtn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--mobile-surface) 82%, transparent);
+  box-shadow: inset 0 0 0 1px var(--glass-edge), 0 6px 18px -12px var(--a-900);
+  color: var(--text);
+}
+:root[data-theme="dark"] :is(.home-bell, .ic-nixbtn) { background: #ffffff14; box-shadow: inset 0 0 0 1px #ffffff1f; }
+
+/* ——— "Pergunte ao Nix" ——— */
+.ic-ask {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 58px;
+  padding: 6px 18px 6px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mobile-surface) 90%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line), 0 10px 26px -18px var(--a-900);
+  color: var(--muted);
+  font-size: 1rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: text;
+}
+.ic-ask > .nix-spot { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--a-100); }
+:root[data-theme="dark"] .ic-ask { background: #00000052; box-shadow: inset 0 0 0 1px #ffffff1c; }
+:root[data-theme="dark"] .ic-ask > .nix-spot { background: color-mix(in srgb, var(--a-500) 28%, transparent); }
+.ic-top + .ic-ask { margin-bottom: 16px; }
+
+/* ——— Nix's place: where he waits and where the opening cover's Nix lands ——— */
+.nix-spot { position: relative; transition: opacity .3s ease-out; }
+.nix-spot .nix { width: 30px; aspect-ratio: 32 / 21; transition: opacity .3s ease-out; }
+/* A Nix scene is on screen: he steps aside (0.2 s) and comes back (0.3 s). The field keeps its circle. */
+.ic-nixbtn.is-away { opacity: 0; pointer-events: none; transition-duration: .2s; }
+.ic-ask > .is-away .nix { opacity: 0; transition-duration: .2s; }
+/* The circle pops in under him, then a ring (nix/gate). */
+.nix-spot.is-receiving, .nix-spot.is-receiving .nix { transition: none; }
+.nix-spot.is-receiving { animation: nix-spot-in .3s cubic-bezier(.22, .9, .3, 1) calc(.34s - var(--since)) both; }
+.nix-spot.is-receiving .nix { animation: nix-spot-nix .01s calc(.66s - var(--since)) both; }
+.nix-spot.is-receiving::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--accent); border-radius: inherit; opacity: 0; pointer-events: none; animation: nix-spot-ring .34s ease-out calc(.66s - var(--since)); }
+@keyframes nix-spot-in { from { opacity: 0; transform: scale(.6); } }
+@keyframes nix-spot-nix { from { opacity: 0; } }
+@keyframes nix-spot-ring { from { opacity: .55; transform: scale(1); } to { opacity: 0; transform: scale(1.45); } }
+
+:is(.ic-ask, .ic-me > button, .ic-bell, .ic-nixbtn, .ic-resumo-open, .ic-x, .ic-notice) { -webkit-tap-highlight-color: transparent; }
+.ic-me:has(> button:active), button:is(.ic-ask, .home-bell, .ic-nixbtn):active { transform: scale(.98); }
+@media (hover: hover) and (pointer: fine) {
+  button.ic-ask:hover { box-shadow: inset 0 0 0 1px var(--accent), 0 10px 26px -18px var(--a-900); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nix-spot, .nix-spot .nix { transition: none; }
+  .nix-spot.is-receiving, .nix-spot.is-receiving .nix, .nix-spot.is-receiving::after { animation: none; }
+  .ic-me:has(> button:active), button:is(.ic-ask, .home-bell, .ic-nixbtn):active { transform: none; }
+}
+
+/* ——— Balance card: the month (phones only) and a month still on the way ——— */
+.ic-month { display: none; }
+.home-balance-wait { width: min(180px, 60%); height: 30px; margin: 10px 0 8px; border-radius: 9px; background: #ffffff26; }
+.home-balance-none { margin: 10px 0 8px; color: inherit; font-size: 1.15rem; font-weight: 700; line-height: 30px; }
+.home-pending { grid-column: 1 / -1; min-width: 0; }
+
+/* ——— Last month's summary in one line ——— */
+.panel.ic-resumo { display: flex; align-items: center; gap: 2px; margin: 0; padding: 8px 6px 8px 12px; }
+.ic-resumo-open { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; min-height: 56px; padding: 0; background: transparent; color: var(--text); text-align: left; }
+.ic-resumo-open > span:nth-child(2) { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.ic-resumo-open strong { font-size: .93rem; }
+.ic-resumo-open small { color: var(--muted); font-size: .78rem; line-height: 1.35; font-variant-numeric: tabular-nums; }
+.ic-x { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: transparent; color: var(--muted); }
+.ic-tile { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
+.ic-tile[data-tone="warn"] { background: var(--warning-soft); color: var(--warning); }
+.ic-tile[data-tone="bad"] { background: var(--danger-soft); color: var(--danger); }
+.ic-tile[data-tone="calm"] { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
+
+/* ——— Heading of the other screens ——— */
+.page-heading-title { margin-right: auto; }
+.page-heading .mobile-back { flex: none; width: 44px; height: 44px; margin-left: 0; border-radius: 50%; background: color-mix(in srgb, var(--mobile-surface) 70%, transparent); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); }
+:root[data-theme="dark"] .page-heading .mobile-back { background: #ffffff10; }
+/* Notificações and the settings: a single column, with the way back also on the computer (they are not in the side menu). */
+@media (min-width: 821px) {
+  .screen:is([data-page="notifications"], [data-page^="settings-"]) { width: 100%; max-width: 680px; margin-inline: auto; }
+  .screen:is([data-page="notifications"], [data-page^="settings-"]) .page-heading { gap: 8px; min-height: 48px; margin-bottom: 14px; }
+  .screen:is([data-page="notifications"], [data-page^="settings-"]) .page-heading-title { gap: 8px; }
+  .screen:is([data-page="notifications"], [data-page^="settings-"]) .page-heading h1 { font-size: 1.36rem; line-height: 1.15; }
+  .screen:is([data-page="notifications"], [data-page^="settings-"]) .mobile-back { display: grid; }
+}
+
+:root { --home-top: color-mix(in srgb, var(--a-500) 46%, var(--bg)); --home-mid: color-mix(in srgb, var(--a-300) 36%, var(--bg)); }
+:root[data-theme="dark"] { --home-top: color-mix(in srgb, var(--a-700) 92%, #06110d); --home-mid: color-mix(in srgb, var(--a-900) 72%, #06110d); }
+
+@media (min-width: 821px) {
+  .home-bell { display: none; }
+  .top-pill > .ic-bell { background: color-mix(in srgb, var(--mobile-surface) 82%, transparent); box-shadow: inset 0 0 0 1px var(--glass-edge), 0 6px 18px -12px var(--a-900); color: var(--text); }
+  :root[data-theme="dark"] .top-pill > .ic-bell { background: #ffffff14; box-shadow: inset 0 0 0 1px #ffffff1f; }
+}
+@media (max-width: 820px) {
+  .ic-top { min-height: 48px; margin-bottom: 14px; }
+  .ic-me > .avatar { width: 44px; height: 44px; }
+  :root[data-theme] .ic-me > .avatar { box-shadow: 0 0 0 2px color-mix(in srgb, var(--a-500) 55%, transparent); }
+  .ic-me small { color: color-mix(in srgb, var(--text) 86%, transparent); font-size: .8rem; }
+  :root[data-theme="dark"] .ic-me small { color: #c9ded6; }
+  .ic-me h1 { font-size: 1.14rem; }
+  .ic-ask { min-height: 54px; }
+
+  .home-balance-label { display: none; }
+  .ic-month { position: relative; display: inline-flex; align-items: center; width: max-content; min-height: 44px; margin: -10px 0 -8px; color: #ebfffb; font-size: .84rem; font-weight: 700; }
+  .ic-month > span { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px 5px 11px; border-radius: 99px; background: #ffffff1f; white-space: nowrap; }
+  .ic-month input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; opacity: 0; font-size: 16px; cursor: pointer; }
+  .ic-month:focus-within > span { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  /* The gradient belongs to the screen, so it slides away with it. What sits above (the demo label, a
+     notice) gets the solid colour of its top: there is no seam wherever the screen starts. */
+  .screen[data-page="home"] { position: relative; isolation: isolate; }
+  .screen[data-page="home"]::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -300px 0 auto;
+    height: 618px;
+    pointer-events: none;
+    background: linear-gradient(180deg, var(--home-top) 288px, var(--home-mid) 440px, color-mix(in srgb, var(--home-mid) 0%, transparent) 100%);
+  }
+  .main > :not(.screens) { position: relative; z-index: 1; }
+  .connection-notice { position: relative; z-index: 1; }
+  /* The strip under the clock (liquid-glass.css) takes the same colour. */
+  :root[data-theme] .app-shell[data-page="home"]::after { background: var(--home-top); }
+
+  .page-heading { flex-wrap: nowrap; gap: 8px; min-height: 48px; margin-bottom: 14px; }
+  .page-heading-title { gap: 8px; }
+  .page-heading > :not(.page-heading-title) { flex: none; }
+  .screen .page-heading h1 { font-family: var(--display); font-size: 1.36rem; font-weight: 720; line-height: 1.15; }
+  .screen[data-page="analytics"] .page-heading h1 { font-size: 1.2rem; }
+
+  .page-heading > .button.screen-heading-action { width: 46px; height: 46px; padding: 0; border-radius: 50%; }
+}
+@media (max-width: 355px) {
+  .screen .page-heading h1 { font-size: 1.2rem; }
+}

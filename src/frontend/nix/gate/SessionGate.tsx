@@ -56,7 +56,7 @@ function Gate({ state, answeredAfter, changedAfter, brief = false, onDone }: Gat
   /** Plays the ending over whatever is mounted below right now. */
   function leave(from: GateState) {
     leaving.current = true;
-    // An empty screen shows its own Nix in the box, so there is no bubble to fly to.
+    // An empty screen shows its own Nix in the box, so there is nowhere to fly to.
     const target = (from === "panel" || from === "loading") && !document.querySelector(".nix-empty") ? bubbleNix() : null;
     const next = ending(from, Boolean(target), prefersReducedMotion());
     if (next.phase === "aprovado" && target) {
@@ -65,7 +65,7 @@ function Gate({ state, answeredAfter, changedAfter, brief = false, onDone }: Gat
       if (fig && fig.width) {
         setFlight({ "--fdx": `${to.left - fig.left}px`, "--fdy": `${to.top - fig.top}px`, "--fs": to.width / fig.width } as CSSProperties);
       }
-      // The bubble's circle comes in under him and shows its Nix when he lands.
+      // The circle comes in under him and shows its Nix when he lands.
       flyToBubble();
       release.current?.();
     }
@@ -98,9 +98,9 @@ function Gate({ state, answeredAfter, changedAfter, brief = false, onDone }: Gat
   );
 }
 
-/** The Nix inside the assistant bubble (real or the skeleton's), when it is laid out and visible. */
+/** Where he lives on the screen below (or on its skeleton): the field on Início, the heading elsewhere. */
 function bubbleNix(): HTMLElement | null {
-  const nix = document.querySelector<HTMLElement>(".assistant-bubble .nix");
+  const nix = document.querySelector<HTMLElement>(".screen:not([inert]) .nix-spot .nix");
   return nix && nix.getBoundingClientRect().width > 0 && getComputedStyle(nix).visibility !== "hidden" ? nix : null;
 }
 

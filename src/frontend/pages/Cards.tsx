@@ -162,8 +162,8 @@ export default function Cards({
       <PageHeading
         title="Bancos"
         action={
-          <button className="button" disabled={!online} onClick={() => openEditor({ type: "card-picker" })}>
-            <Icon name="plus" size={16} /> Adicionar cartão
+          <button className="button screen-heading-action" disabled={!online} onClick={() => openEditor({ type: "card-picker" })} aria-label="Adicionar cartão">
+            <Icon name="plus" size={16} /> <span>Adicionar cartão</span>
           </button>
         }
       />

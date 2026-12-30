@@ -58,5 +58,5 @@ function subscribe(onChange: () => void) {
 }
 
 export function useAppIcon() {
-  return useSyncExternalStore(subscribe, readAppIcon);
+  return useSyncExternalStore(subscribe, readAppIcon, readAppIcon);
 }

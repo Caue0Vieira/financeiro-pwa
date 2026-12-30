@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { Session } from './contracts';
+import type { AppNotice, Session } from './contracts';
 import { serverDidNotAnswer, type PanelDashboard as Dashboard, type PanelService as FinanceService } from './backend/panel';
 import { withScene } from './backend/demoScenes';
 import { shortDay } from './frontend/numbers';
 import { currentMonth } from './date';
 import { configuredBackend, createDemoService } from './backend';
 import { deviceStore, forgetLastPanel, readLastPanel, saveLastPanel } from './backend/lastPanel';
+import { forgetLastNotices, readLastNotices, saveLastNotices } from './backend/lastNotices';
 import { forgetMarketData } from './backend/investmentData';
 import { rememberMonths, rememberedFor } from './backend/monthMemory';
 import { watchWrites } from './backend/writes';
@@ -47,7 +48,7 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(!backend && sim?.gate === undefined);
   const [gate, setGate] = useState(Boolean(backend) || sim?.gate !== undefined);
-  // The app's first load, the only one where the skeleton has a bubble for the Nix to land on.
+  // The app's first load, the only one that may open on the screen a link asks for.
   const [opening, setOpening] = useState(gate);
   const [openingPage] = useState(() => pageFromLink(location.href) ?? 'home');
   const [retry, setRetry] = useState<RetryState>('idle');
@@ -92,6 +93,13 @@ export default function App() {
     forgetLastPanel(deviceStore());
   })), [source, accountScope]);
   const service = memory?.service ?? null;
+  const keptNotices = useMemo(() => demo || !session ? undefined : {
+    read: () => readLastNotices(deviceStore(), accountScope),
+    // Same care as the panel: only while this account is still the one signed in on this device.
+    save: (items: AppNotice[]) => {
+      if (!signingOut.current && backend?.storedSession?.()?.id === accountScope) saveLastNotices(deviceStore(), accountScope, items);
+    },
+  }, [demo, session, accountScope]);
 
   useEffect(() => {
     if (sim?.gate === undefined) return;
@@ -117,7 +125,10 @@ export default function App() {
       // the server didn't answer.
       const user = next ?? keptSession() ?? backend.storedSession?.() ?? null;
       unconfirmed.current = Boolean(user && !next);
-      if (!user) forgetLastPanel(deviceStore());
+      if (!user) {
+        forgetLastPanel(deviceStore());
+        forgetLastNotices(deviceStore());
+      }
       if (!user || (sessionOwner.current && sessionOwner.current !== user.id)) forgetMarketData();
       if (sessionOwner.current !== user?.id) {
         request.current++;
@@ -282,6 +293,7 @@ export default function App() {
     signingOut.current = true;
     request.current++;
     forgetLastPanel(deviceStore());
+    forgetLastNotices(deviceStore());
     forgetMarketData();
     try {
       await leave(service);
@@ -412,7 +424,7 @@ export default function App() {
         } : undefined}
       />;
     }
-    return <AppSkeleton bubble={opening ? openingPage : undefined} covered={gate} />;
+    return <AppSkeleton page={opening ? openingPage : 'home'} covered={gate} />;
   }
   const commands: FinanceCommands = {
     assistantHistoryScope: accountScope,
@@ -473,6 +485,7 @@ export default function App() {
         }}
         monthProblem={!online && offlineMatters ? 'offline' : error ? 'failed' : undefined}
         commands={commands}
+        keptNotices={keptNotices}
         onScreenReady={() => setScreenUp(true)}
         updating={shown.fromDevice && online && !error ? `Atualizado ${updatedAtLabel(shown.at)} · atualizando…` : undefined}
         preview={Boolean(demo)}

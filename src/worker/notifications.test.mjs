@@ -203,3 +203,23 @@ test("a bank that asks for a new authorization is told to its owner, once", asyn
   await run([{ user_id: ana, kind: "bank_stopped", ref: `acesso:item:${since}` }]);
   assert.equal(pushes.length, 1);
 });
+
+test("seven positions that stopped at once make a single push, and all seven are logged", async () => {
+  pushService();
+  const rows = Array.from({ length: 7 }, (_, i) => ({ id: `inv${i}`, user_id: ana, closed: false, bank_silent_since: "2026-11-20" }));
+  const logged = [];
+  const run = async () => {
+    const db = fakeDb({
+      push_subscriptions: (op) => (op.action === "select" ? [{ ...subscriptions[0], preferences: {} }] : []),
+      notification_log: (op) => (op.action === "select" ? logged : []),
+      investments: rows,
+    });
+    await runNotices(db, new SubrequestBudget(45), vapid, { now: noon, kinds: ["investment_silent"] });
+    logged.push(...(db.calls.find((op) => op.table === "notification_log" && op.action === "upsert")?.payload ?? []));
+  };
+  await run();
+  assert.equal(pushes.length, 1);
+  assert.equal(logged.length, 7);
+  await run();
+  assert.equal(pushes.length, 1);
+});

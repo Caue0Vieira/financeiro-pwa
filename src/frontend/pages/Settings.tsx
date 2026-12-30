@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Dashboard } from "../../contracts";
 import { DeleteAccount, InvitePanel } from "../components/AccountPanel";
 import { ApiTiming } from "../components/ApiTiming";
@@ -78,9 +78,13 @@ function Personal({ data, commands, preview, email, showNotice }: Props) {
   const photo = usePhotoEditor(data.profile, commands, showNotice);
   /** What was typed; until then the field follows the name that is saved. */
   const [typed, setTyped] = useState<string>();
+  /** The name stored from here, while the panel has not brought it yet. */
+  const [stored, setStored] = useState<string>();
+  useEffect(() => setStored(undefined), [data.profile.name]);
   const busy = useSavingName();
-  const name = typed ?? data.profile.name;
-  const changed = name.trim() !== "" && name.trim() !== data.profile.name.trim();
+  const saved = stored ?? data.profile.name;
+  const name = typed ?? saved;
+  const changed = name.trim() !== "" && name.trim() !== saved.trim();
   return (
     <>
       <section className="panel cfg-card cfg-big-photo">
@@ -94,10 +98,11 @@ function Personal({ data, commands, preview, email, showNotice }: Props) {
         onSubmit={async (event) => {
           event.preventDefault();
           try {
-            await saveName(name, {
+            await saveName({
               save: (signal) => commands.saveProfile(name, undefined, signal),
               refresh: commands.refresh,
             });
+            setStored(name);
             setTyped(undefined);
             showNotice("Perfil atualizado.");
           } catch (error) {

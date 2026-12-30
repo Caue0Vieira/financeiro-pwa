@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
 import type { Profile } from "../../contracts";
-import { nameToKeep } from "../savingName";
 import type { FinanceCommands } from "../types";
 import { ProfilePhotoDialog } from "./ProfilePhotoDialog";
 
@@ -20,7 +19,8 @@ export function usePhotoEditor(
         requestAnimationFrame(() => button.current?.focus());
       }}
       onSave={async (photo) => {
-        await commands.saveProfile(nameToKeep(profile.name), photo);
+        // Only the photo: the panel may still show an older name.
+        await commands.saveProfile(undefined, photo);
         await commands.refresh();
         showNotice(photo ? "Foto atualizada." : "Foto removida.");
       }}

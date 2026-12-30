@@ -592,7 +592,8 @@ export function createSupabaseService(
         }
         avatar_path = null;
       }
-      const row: Record<string, unknown> = { name };
+      const row: Record<string, unknown> = {};
+      if (name !== undefined) row.name = name;
       if (avatar_path !== undefined) row.avatar_path = avatar_path;
       // Nothing is written after the screen gave up waiting.
       signal?.throwIfAborted();

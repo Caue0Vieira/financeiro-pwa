@@ -452,8 +452,8 @@ export interface FinanceService {
   investmentHistory(): Promise<{ valuations: InvestmentValuation[]; flows: Flow[] }>;
   mutate(action: Action): Promise<void>;
   confirmImport(payload: ImportPayload): Promise<ImportResult>;
-  /** `signal` cancels a write that took too long. */
-  saveProfile(name: string, avatar?: File | null, signal?: AbortSignal): Promise<void>;
+  /** Without `name` the stored one stays. `signal` cancels a write that took too long. */
+  saveProfile(name: string | undefined, avatar?: File | null, signal?: AbortSignal): Promise<void>;
   changePassword(current: string, next: string): Promise<void>;
   /** Open Finance through Pluggy; only with a real account (absent in the demo). */
   bankConnections?: BankConnections;

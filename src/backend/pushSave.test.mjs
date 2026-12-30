@@ -56,3 +56,16 @@ test('a cancelled write is really cancelled, for preferences and for the name', 
     await mock.db.close();
   }
 });
+
+test('a photo saved without a name keeps the stored one', async () => {
+  const { mock, restore } = await browser();
+  try {
+    await mock.query("insert into public.profiles(user_id, name) values ($1, 'Pessoa Ficticia')", [owner]);
+    await createSupabaseService(url, 'anon-ficticia').saveProfile(undefined, null);
+    const [row] = await mock.query('select name, avatar_path from public.profiles where user_id = $1', [owner]);
+    assert.deepEqual(row, { name: 'Pessoa Ficticia', avatar_path: null });
+  } finally {
+    restore();
+    await mock.db.close();
+  }
+});

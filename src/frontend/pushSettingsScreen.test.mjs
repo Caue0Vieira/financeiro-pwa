@@ -14,7 +14,7 @@ const hooks = {
   load: (id) => (id === "\0hooks"
     ? `export { Fragment } from "react";
        export const useState = (initial) => globalThis.telaDeTeste.useState(initial);
-       export const useEffect = (effect) => globalThis.telaDeTeste.useEffect(effect);`
+       export const useEffect = (effect, deps) => globalThis.telaDeTeste.useEffect(effect, deps);`
     : undefined),
 };
 
@@ -31,7 +31,8 @@ const settle = async () => { for (let i = 0; i < 5; i++) await turn(); };
 
 function mount(props) {
   const cells = [];
-  const effects = [];
+  const effects = new Map();
+  let queue = [];
   let at = 0;
   let tree;
   const screen = {
@@ -40,18 +41,25 @@ function mount(props) {
       if (!(n in cells)) cells[n] = typeof initial === "function" ? initial() : initial;
       return [cells[n], (next) => { cells[n] = typeof next === "function" ? next(cells[n]) : next; render(); }];
     },
-    useEffect(effect) {
+    useEffect(effect, deps) {
       const n = at++;
-      if (!(n in cells)) { cells[n] = true; effects.push(effect); }
+      if (!(n in cells) || deps.some((value, i) => value !== cells[n][i])) queue.push([n, effect]);
+      cells[n] = deps;
     },
   };
   function render() {
     at = 0;
     globalThis.telaDeTeste = screen;
     tree = PushSettings(props);
+    const due = queue;
+    queue = [];
+    // As in React: the previous run of an effect is cleaned up before the next.
+    for (const [n, effect] of due) {
+      effects.get(n)?.();
+      effects.set(n, effect());
+    }
   }
   render();
-  const cleanups = effects.map((effect) => effect());
   const all = (node, match, found = []) => {
     if (Array.isArray(node)) node.forEach((child) => all(child, match, found));
     else if (node?.props) {
@@ -65,7 +73,7 @@ function mount(props) {
     switches: () => all(tree, (p) => p.role === "switch"),
     button: (label) => all(tree, (p, type) => type === "button" && [p.children].flat().includes(label))[0],
     text: () => JSON.stringify(tree),
-    leave: () => cleanups.forEach((cleanup) => cleanup?.()),
+    leave: () => effects.forEach((cleanup) => cleanup?.()),
   };
 }
 
@@ -137,7 +145,26 @@ test("abrir a tela tem um único limite, mesmo que a leitura nunca responda", (t
   assert.match(screen.text(), /Verificando/);
   t.mock.timers.tick(waitLimit);
   await settle();
-  assert.match(screen.text(), /Tente mais tarde/);
+  assert.match(screen.text(), /Não foi possível verificar os avisos\./);
+  assert.ok(screen.button("Tentar de novo"));
+}));
+
+test("Tentar de novo abre a tela outra vez, com o mesmo limite", (t) => device(async (push, props) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  push.preferences = () => new Promise(() => {});
+  const screen = mount(props);
+  await settle();
+  t.mock.timers.tick(waitLimit);
+  await settle();
+  screen.button("Tentar de novo").onClick();
+  await settle();
+  assert.match(screen.text(), /Verificando/);
+  t.mock.timers.tick(waitLimit);
+  await settle();
+  push.preferences = async () => ({ ...defaultPreferences });
+  screen.button("Tentar de novo").onClick();
+  await settle();
+  assert.ok(screen.button("Desativar"));
 }));
 
 test("desativar não espera a gravação parada, e falha no servidor é sucesso", (t) => device(async (push, props) => {

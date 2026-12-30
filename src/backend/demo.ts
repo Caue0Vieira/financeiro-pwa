@@ -596,7 +596,7 @@ export function createDemoService(): FinanceService {
       return { inserted, linked, skipped };
     },
     async saveProfile(name, avatar) {
-      profile.name = name.trim();
+      if (name !== undefined) profile.name = name.trim();
       if (avatar === undefined) return;
       if (profile.avatarUrl) URL.revokeObjectURL(profile.avatarUrl);
       profile.avatarUrl = avatar ? URL.createObjectURL(avatar) : undefined;

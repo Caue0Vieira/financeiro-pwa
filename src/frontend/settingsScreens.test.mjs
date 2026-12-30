@@ -224,7 +224,7 @@ const refresh = async () => {};
 test("Trocar foto fica travado enquanto o nome está sendo salvo, em Dados pessoais e no Perfil", async () => {
   assert.deepEqual(locked(), [false, false]);
   let finish;
-  const done = saving.saveName("Nome Novo", { save: () => new Promise((resolve) => { finish = resolve; }), refresh });
+  const done = saving.saveName({ save: () => new Promise((resolve) => { finish = resolve; }), refresh });
   assert.deepEqual(locked(), [true, true]);
   finish();
   await done;
@@ -234,18 +234,10 @@ test("Trocar foto fica travado enquanto o nome está sendo salvo, em Dados pesso
 test("nome que nunca responde destrava a foto no limite e cancela o pedido", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let signal;
-  const done = saving.saveName("Nome Novo", { save: (s) => { signal = s; return hang(); }, refresh });
+  const done = saving.saveName({ save: (s) => { signal = s; return hang(); }, refresh });
   const failed = assert.rejects(done, (error) => error.constructor.name === TimeLimit.name);
   t.mock.timers.tick(waitLimit);
   await failed;
   assert.equal(signal.aborted, true);
-  assert.deepEqual(locked(), [false, false]);
-});
-
-test("nome gravado e ainda não relido vai junto com a foto", async () => {
-  await assert.rejects(saving.saveName("Nome Gravado", { save: async () => {}, refresh: async () => { throw new Error("falha fictícia"); } }));
-  assert.equal(saving.nameToKeep("Nome Antigo"), "Nome Gravado");
-  await saving.saveName("Outro Nome", { save: async () => {}, refresh });
-  assert.equal(saving.nameToKeep("Outro Nome"), "Outro Nome");
   assert.deepEqual(locked(), [false, false]);
 });

@@ -9,7 +9,7 @@ import { Icon } from "./common";
 import { useOnline } from "../useOnline";
 
 type State =
-  | { status: "loading" | "install" | "unsupported" | "denied" | "unavailable" | "off" }
+  | { status: "loading" | "install" | "unsupported" | "denied" | "unavailable" | "unanswered" | "off" }
   | { status: "on"; endpoint: string; preferences: PushPreferences };
 
 type Key = Exclude<keyof PushPreferences, "largeExpenseMin">;
@@ -50,6 +50,8 @@ export function PushSettings({
 }) {
   const [state, setState] = useState<State>({ status: "loading" });
   const [busy, setBusy] = useState(false);
+  /** "Tentar de novo" opens the screen again. */
+  const [attempt, setAttempt] = useState(0);
   const online = useOnline();
   /** What is typed in the minimum amount; saved once it is a valid amount. */
   const [minimum, setMinimum] = useState<number>();
@@ -105,11 +107,11 @@ export function PushSettings({
       // Subscribed in the browser but not saved (e.g. another account): save it again.
       await push.save(subscriptionKeys(subscription), defaultPreferences, signal);
       done({ status: "on", endpoint: subscription.endpoint, preferences: defaultPreferences });
-    }).catch((error) => settle({ status: error instanceof TimeLimit || !navigator.onLine ? "unavailable" : "off" }));
+    }).catch((error) => settle({ status: !navigator.onLine ? "unavailable" : error instanceof TimeLimit ? "unanswered" : "off" }));
     return () => {
       active = false;
     };
-  }, [push, preview]);
+  }, [push, preview, attempt]);
 
   async function run(task: () => Promise<void>, failure: string) {
     setBusy(true);
@@ -205,6 +207,24 @@ export function PushSettings({
           ? <>em <strong>Ajustes → Notificações → Cintila</strong></>
           : "nas configurações do navegador"} e volte aqui.
       </p>,
+    );
+  }
+  if (state.status === "unanswered") {
+    return device(
+      <>
+        <p>Não foi possível verificar os avisos.</p>
+        <button
+          type="button"
+          className="button"
+          disabled={!online}
+          onClick={() => {
+            setState({ status: "loading" });
+            setAttempt((n) => n + 1);
+          }}
+        >
+          Tentar de novo
+        </button>
+      </>,
     );
   }
   if (state.status === "unavailable") {

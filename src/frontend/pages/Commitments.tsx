@@ -656,11 +656,13 @@ function RecurringRow({
     joined?.length && `somada uma vez com ${joined.join(" e ")}`,
   ].filter(Boolean).join(" · ");
   // A payment that may be this bill: said on the row, and it stays to pay.
+  // Money that may have come in is not counted again: the row says what still is.
+  const missing = !income || !pending ? "" : pending.amount ? `falta ${money(pending.amount)}` : "nada falta";
   const maybe = pending?.maybePaid && state?.kind !== "ask"
-    ? `Talvez já ${income ? "recebida" : "paga"}: ${money(pending.maybePaid.amount)} em ${shortDay(pending.maybePaid.date)}` : null;
+    ? `Talvez já ${income ? "recebida" : "paga"}: ${money(pending.maybePaid.amount)} em ${shortDay(pending.maybePaid.date)}${missing && ` · ${missing}`}` : null;
   const amount = money(Math.abs(state?.kind === "paid" ? state.match.entry.amount : rule.amount));
   const said = state?.kind === "paid" ? `${income ? "Recebido" : "Paga"} sozinha em ${shortDay(state.match.entry.date)}`
-    : state?.kind === "ask" ? `${income ? "Parece recebida" : "Parece paga"} · confirmar${proof ? "" : " acima"}`
+    : state?.kind === "ask" ? `${income ? "Parece recebida" : "Parece paga"} · confirmar${proof ? "" : " acima"}${missing && ` · ${missing}`}`
     : state?.kind === "undone" && pending ? `${income ? (pending.date < todayInSaoPaulo() ? "Era para" : "Entra")
       : pending.date < todayInSaoPaulo() ? "Venceu" : "Vence"} ${shortDay(pending.date)} · você disse que não é`
     : null;

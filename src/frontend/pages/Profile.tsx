@@ -230,7 +230,7 @@ export default function Profile({
                 <ul className="profile-reminders">
                   {data.upcoming.slice(0, 3).map((entry) => (
                     <li key={entry.id}>
-                      {entry.description} · {dateLabel(entry.date)}{entry.maybePaid && " · talvez já paga"}
+                      {entry.description} · {dateLabel(entry.date)}{entry.maybePaid && ` · talvez já ${entry.kind === "income" ? "recebida" : "paga"}`}
                     </li>
                   ))}
                 </ul>

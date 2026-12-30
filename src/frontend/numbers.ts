@@ -233,7 +233,7 @@ export function totalDoubts(data: Pick<PanelDashboard, "upcoming" | "together">,
   const once = (data.together ?? []).filter((pair) => !pair.income).length;
   return [
     maybe && (maybe === 1 ? "Inclui 1 conta talvez já paga." : `Inclui ${maybe} contas talvez já pagas.`),
-    coming && (coming === 1 ? "Inclui 1 receita talvez já recebida." : `Inclui ${coming} receitas talvez já recebidas.`),
+    coming && (coming === 1 ? "1 receita talvez já recebida: entra só o que falta." : `${coming} receitas talvez já recebidas: entra só o que falta.`),
     once && (once === 1 ? "1 conta somada uma vez: parece a mesma do banco." : `${once} contas somadas uma vez: parecem as mesmas do banco.`),
   ].filter(Boolean).join(" ");
 }

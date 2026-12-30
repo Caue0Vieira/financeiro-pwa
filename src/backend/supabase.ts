@@ -1090,13 +1090,25 @@ export function createSupabaseService(
       const typedRules: Recurrence[] = rules.map(recurrence);
       // Without the decisions, what the user dismissed would come back: then nothing is detected.
       const detectedFailed = !past || Boolean(decisions.error);
+      // The bank's questions: a receipt one of them is about is already in the month's income.
+      const matches = (bankMatches.data ?? []) as any[];
+      const open = matches.filter((row) => row.status === "suggested" && row.transactions?.amount_cents > 0);
+      const receipt = (row: any) => `${row.transactions.occurred_on}:${Math.abs(row.transactions.amount_cents)}`;
+      // A typed bill the bank shows as paid is not expected again (one with a question of its own is left to
+      // it). "Not this one" closes the question, so that bill counts like any other.
+      const asked = new Map<string, number>();
+      for (const row of matches) {
+        if (row.status === "rejected") continue;
+        const key = `${row.recurring_rule_id}:${String(row.month).slice(0, 7)}`;
+        asked.set(key, (asked.get(key) ?? 0) + (open.includes(row) ? Number(row.transactions.amount_cents) : 0));
+      }
       const detected = detectedFailed ? null : detectedInMonth({
         series: detectSeries(past, decided, today, typedRules), decisions: decided, rules: typedRules,
         linked: linkedRules(past),
+        asked: new Set(open.map(receipt)),
+        refused: new Set(matches.flatMap((row) => row.status === "rejected" && row.transactions ? [`${row.recurring_rule_id}:${receipt(row)}`] : [])),
         monthEntries: entries, month: period, today, cards: cardDays,
       });
-      // A typed bill the bank shows as paid is not expected again (one with a question of its own is left to it).
-      const asked = new Set((bankMatches.data ?? []).map((row: any) => `${row.recurring_rule_id}:${String(row.month).slice(0, 7)}`));
       if (detected) entries = [...withoutPaid(entries, detected, asked), ...detected.planned];
       const sum = (items: Entry[]) => items.reduce((a, e) => a + e.amount, 0);
       const confirmed = entries.filter((e) => e.status === "confirmed");

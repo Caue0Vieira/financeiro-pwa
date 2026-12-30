@@ -1,4 +1,5 @@
-import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { LazyMotion, MotionConfig } from "motion/react";
 import type { Action, Invoice, Recurrence, SameBill, SubscriptionStatus } from "../contracts";
 import { paidQueue, withAnswered, type Answered } from "./paidConfirm";
@@ -6,18 +7,23 @@ import type { PanelDashboard as DashboardData } from "../backend/panel";
 import { useMatchActions, undoMs } from "./useMatchActions";
 import InvoiceAlerts, { useInvoiceAlerts } from "./components/InvoiceAlerts";
 import { MonthPending, type MonthProblem } from "./components/MonthPending";
-import { Avatar, BackNavigation, Icon, MonthControl, PageHeading } from "./components/common";
+import { BackNavigation, Icon, MonthControl, PageHeading } from "./components/common";
 import { MobileNav, Sidebar } from "./components/Navigation";
-import { AssistantBubble } from "./components/AssistantBubble";
+import { NixNavigation } from "./components/AskNix";
+import { Bell } from "./components/Bell";
 import { PartError } from "./components/BankNumbers";
 import { linkTarget } from "../notices";
 import { ReviewCard } from "./components/ReviewCard";
 import { observeGoals } from "./nix/goals";
-import { PageSkeleton } from "./components/Skeleton";
+import { ScreenSkeleton } from "./components/Skeleton";
 import type { ActivityFilter } from "./pages/Activity";
 import Dashboard from "./pages/Dashboard";
 import { lazyScreen, ScreenBoundary, ScreenReady, usePreloadScreens } from "./screen";
 import { ThemeToggle } from "./components/ThemeToggle";
+import { useAppIcon } from "./theme/appIcon";
+import { paintThemeColor } from "./theme/themeColor";
+import { holdKeyboard } from "./keyboard";
+import { useNotices, type KeptNotices } from "./useNotices";
 import type { CommitmentView, EditModal, FinanceCommands, Page, SettingsPage } from "./types";
 import { isSubscription } from "./commitments";
 import { isDetectedId } from "../detected";
@@ -31,6 +37,7 @@ import "./styles/liquid-glass.css";
 import "./styles/tabbar.css";
 import "./styles/screen-change.css";
 import "./styles/evo.css";
+import "./styles/home.css";
 import { useEntrance, useSpotlight } from "./motion/liquid";
 import { usePageGestures } from "./motion/gestures";
 import { changeBetween, prefersReducedMotion, useScreenChange, type Origin } from "./motion/screens";
@@ -60,6 +67,7 @@ const Assistant = lazyScreen(() => import("./pages/Assistant").then((module) => 
 const Subscriptions = lazyScreen(() => import("./pages/Subscriptions").then((module) => module.default));
 const CommitmentEditor = lazyScreen(() => import("./components/CommitmentEditor").then((module) => module.default));
 const CardPicker = lazyScreen(() => import("./components/CardPicker").then((module) => module.default));
+const Notifications = lazyScreen(() => import("./pages/Notifications").then((module) => module.default));
 const OpenFinance = lazyScreen(() => import("./pages/OpenFinance").then((module) => module.default));
 const More = lazyScreen(() => import("./pages/More").then((module) => module.default));
 
@@ -79,6 +87,8 @@ type Props = {
   updating?: string;
   /** Why the selected month is not arriving, when it is not data.month. */
   monthProblem?: MonthProblem;
+  /** The latest notices kept on this device, when the account has them. */
+  keptNotices?: KeptNotices;
 };
 
 type Notice = { message: string; kind: "success" | "error" | "warning"; exiting?: boolean; undo?: () => void };
@@ -87,7 +97,7 @@ const toastVisibleMs = 1500;
 const swipeTabs: Page[] = ["home", "analytics", "goals", "profile"];
 const toastExitMs = 180;
 /** Screens a link can open (`/?abrir=commitments`): push notifications and the manifest shortcuts. */
-const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "networth", "connections", "assistant", "profile", "subscriptions", "review", "stores", "charges", "installments"];
+const linkPages: Page[] = ["home", "activity", "analytics", "commitments", "cards", "goals", "investments", "networth", "connections", "assistant", "profile", "subscriptions", "review", "stores", "charges", "installments", "notifications", "settings-alerts"];
 export function pageFromLink(href: string): Page | undefined {
   try {
     const page = new URL(href, window.location.origin).searchParams.get("abrir") as Page | null;
@@ -109,6 +119,7 @@ export default function FinanceApp({
   onScreenReady,
   updating,
   monthProblem,
+  keptNotices,
 }: Props) {
   /** Invoices answered with "Já paguei" and not written yet: the screens show them as they will be. */
   const [answered, setAnswered] = useState<Answered>(() => new Map());
@@ -133,6 +144,12 @@ export default function FinanceApp({
   const moveFocus = useRef(false);
   const month = data.month;
   const invoiceAlerts = useInvoiceAlerts(panel, commands.invoices);
+  const notices = useNotices(commands.notices, keptNotices, panel);
+  const accent = useAppIcon();
+  useLayoutEffect(() => {
+    paintThemeColor(page === "home");
+    return () => paintThemeColor(false);
+  }, [page, accent]);
   usePreloadScreens();
   useSpotlight(shell);
   useEntrance(shell);
@@ -223,8 +240,25 @@ export default function FinanceApp({
     return true;
   }
 
+  /** Hands the keyboard opened by "Pergunte ao Nix" to the chat that was still downloading. */
+  const passKeyboard = useRef<ReturnType<typeof holdKeyboard>>(undefined);
+  const chatField = () => main.current?.querySelector<HTMLElement>('.screen[data-page="assistant"] textarea');
+  useEffect(() => () => passKeyboard.current?.(), []);
+
+  /** "Pergunte ao Nix": the chat opens ready to type. The focus has to be given inside the tap (iPhone). */
+  function askNix() {
+    flushSync(() => navigate("assistant"));
+    const field = chatField();
+    if (field) field.focus({ preventScroll: true });
+    else passKeyboard.current = holdKeyboard();
+  }
+
   function screenReady() {
     onScreenReady?.();
+    if (page === "assistant" && passKeyboard.current) {
+      passKeyboard.current(chatField());
+      passKeyboard.current = undefined;
+    }
     // An animated change sets the scroll and the focus by itself.
     if (!screens.active() && focusHeading()) window.scrollTo({ top: 0, behavior: "instant" });
   }
@@ -232,6 +266,9 @@ export default function FinanceApp({
   function changeTo(next: Page, back = false) {
     const change = slideTo(page, next, back);
     if (!back && next !== "home") origins.current[next] = { from: page, scroll: window.scrollY };
+    // Going elsewhere before the chat was here: the keyboard held for it closes.
+    passKeyboard.current?.();
+    passKeyboard.current = undefined;
     screens.start(change);
     setPage(next);
   }
@@ -265,6 +302,7 @@ export default function FinanceApp({
     else trail.current.push(page);
     moveFocus.current = true;
     setNotice(undefined);
+    if (next === "notifications") notices.restart();
     if (next === "activity") {
       setActivityFilter(filter);
       setActivityMonth(month);
@@ -414,6 +452,10 @@ export default function FinanceApp({
         data={data}
         placeholder={monthPending}
         monthControl={monthControl}
+        month={selectedMonth}
+        onMonth={onMonth}
+        unread={notices.unread}
+        onAskNix={askNix}
         invoiceReminders={invoiceReminders}
         openEditor={openEditor}
         navigate={navigate}
@@ -595,6 +637,9 @@ export default function FinanceApp({
       />
     ),
     more: <More navigate={navigate} />,
+    notifications: (
+      <Notifications notices={notices} onOpen={openLink} onChoose={() => navigate("settings-alerts")} notify={showNotice} />
+    ),
     "settings-personal": settings("settings-personal"),
     "settings-security": settings("settings-security"),
     "settings-delete": settings("settings-delete"),
@@ -635,28 +680,8 @@ export default function FinanceApp({
               )}
               <div className="top-pill" role="group" aria-label="Tema e notificações">
                 <ThemeToggle />
-                <button
-                  type="button"
-                  className="top-pill-btn top-bell"
-                  aria-label={
-                    invoiceAlerts.length
-                      ? `Notificações (${invoiceAlerts.length} faturas a pagar)`
-                      : "Notificações e contas a pagar"
-                  }
-                  onClick={() => navigate("commitments")}
-                >
-                  <Icon name="bell" size={18} />
-                  {invoiceAlerts.length > 0 && <span className="top-bell-dot" aria-hidden="true" />}
-                </button>
+                <Bell className="top-pill-btn" size={18} unread={notices.unread} onOpen={() => navigate("notifications")} />
               </div>
-              <button className="top-user-pill" onClick={() => navigate("profile")} aria-label="Abrir perfil">
-                <Avatar profile={data.profile} />
-                <span className="top-user-meta">
-                  <strong>{data.profile.name || "Sua conta"}</strong>
-                  <small>{email || (preview ? "Demonstração" : "Minha conta")}</small>
-                </span>
-                <Icon name="chevronDown" size={16} />
-              </button>
             </div>
           </div>
           <div role="status">
@@ -679,7 +704,7 @@ export default function FinanceApp({
               </button>
             </div>
           )}
-          <BackNavigation.Provider value={page === "home" ? null : goBack}>
+          <BackNavigation.Provider value={page === "home" || page === "profile" ? null : goBack}>
             <div className="screens" ref={screens.stage} data-moving={screens.pages ? "" : undefined}>
               {(!screens.pages ? [page] : screens.pages.includes(page) ? screens.pages : [page, ...screens.pages]).map((name) => (
                 <div className="screen" data-page={name} key={name} inert={name !== page}>
@@ -691,17 +716,18 @@ export default function FinanceApp({
                       </div>
                     )}
                   >
-                    <Suspense fallback={<PageSkeleton />}>
-                      {pages[name]}
-                      <ScreenReady onReady={screenReady} />
-                    </Suspense>
+                    <NixNavigation.Provider value={name === "home" || name === "assistant" ? null : () => navigate("assistant")}>
+                      <Suspense fallback={<ScreenSkeleton page={name} />}>
+                        {pages[name]}
+                        <ScreenReady onReady={screenReady} />
+                      </Suspense>
+                    </NixNavigation.Provider>
                   </ScreenBoundary>
                 </div>
               ))}
             </div>
           </BackNavigation.Provider>
         </main>
-        <AssistantBubble page={page} onOpen={() => navigate("assistant")} />
         <MobileNav page={page} navigate={navigate} onAdd={add} />
         <div className="pull-indicator" ref={pullIndicator} aria-hidden="true">
           <Icon name="refresh" size={20} />

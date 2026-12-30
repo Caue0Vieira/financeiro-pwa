@@ -10,6 +10,8 @@ import {
   type ReactNode,
 } from "react";
 
+import { paintThemeColor } from "./themeColor";
+
 type ColorScheme = "light" | "dark";
 export type Theme = ColorScheme | "system";
 export const themeLabels: Record<Theme, string> = { system: "Automático", light: "Claro", dark: "Escuro" };
@@ -81,10 +83,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [theme]);
 
   useLayoutEffect(() => {
-    const root = document.documentElement;
-    root.dataset.theme = resolvedTheme;
-    const background = getComputedStyle(root).backgroundColor;
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", background);
+    document.documentElement.dataset.theme = resolvedTheme;
+    paintThemeColor();
   }, [resolvedTheme]);
 
   return <ThemeContext value={{ theme, resolvedTheme, setTheme }}>{children}</ThemeContext>;

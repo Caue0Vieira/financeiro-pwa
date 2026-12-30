@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, type RefObject } from "react";
+import { isCovered } from "../nix/stage";
 
 /** Downloads next to the user's data, so it does not delay the app's own code. */
 let playEntrance: typeof import("./entrance").playEntrance | undefined;
@@ -61,5 +62,5 @@ export function useSpotlight(root: RefObject<HTMLElement | null>) {
  * library is not here yet the screen just appears, instead of showing up, hiding and coming back.
  */
 export function useEntrance(root: RefObject<HTMLElement | null>) {
-  useLayoutEffect(() => (root.current ? playEntrance?.(root.current) : undefined), [root]);
+  useLayoutEffect(() => (root.current ? playEntrance?.(root.current, isCovered()) : undefined), [root]);
 }

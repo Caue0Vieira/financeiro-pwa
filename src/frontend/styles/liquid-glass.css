@@ -220,7 +220,7 @@
 
 /* ——— Glass material ——— */
 :root[data-theme] :is(
-  .sidebar, .panel, .modal, .top-pill, .top-user-pill, .month-switch,
+  .sidebar, .panel, .modal, .top-pill, .month-switch,
   .invoice-alerts, .home-balance, .feature-card, .budget-card, .profile-budget,
   .glass-hero, .goals-banner, .segmented, .search-control, .button.secondary
 ) {
@@ -240,7 +240,7 @@
 }
 /* Fixed/top-layer surfaces already anchor their pseudo-elements. */
 :root[data-theme] :is(
-  .panel, .top-pill, .top-user-pill, .month-switch, .invoice-alerts, .home-balance, .feature-card,
+  .panel, .top-pill, .month-switch, .invoice-alerts, .home-balance, .feature-card,
   .budget-card, .profile-budget, .glass-hero, .goals-banner, .segmented, .search-control, .button.secondary
 ) { position: relative; }
 :root[data-theme] :is(.sidebar, .panel, .home-balance, .feature-card, .budget-card, .profile-budget, .modal) {
@@ -249,7 +249,7 @@
 
 /* Specular rim: gradient border via mask, brightens on hover. */
 :root[data-theme] :is(
-  .sidebar, .panel, .modal, .top-pill, .top-user-pill, .month-switch,
+  .sidebar, .panel, .modal, .top-pill, .month-switch,
   .invoice-alerts, .home-balance, .feature-card, .budget-card, .profile-budget,
   .glass-hero, .goals-banner, .segmented, .search-control, .button.secondary
 )::before {
@@ -320,11 +320,9 @@
 }
 
 /* ——— Topbar ——— */
-:root[data-theme] :is(.top-pill, .top-user-pill) { background-color: var(--mat-thin); }
+:root[data-theme] .top-pill { background-color: var(--mat-thin); }
 :root[data-theme] .top-pill-btn.theme-toggle,
 :root[data-theme] .top-pill-btn[aria-pressed="true"] { background: var(--lg-wash-strong); color: var(--text); }
-:root[data-theme] .top-bell-dot { background: var(--lg-bell); box-shadow: 0 0 0 2px var(--bg-raised), 0 0 10px var(--lg-bell); }
-:root[data-theme] .top-user-pill .avatar,
 :root[data-theme] .avatar { background: var(--lg-avatar); color: var(--lg-avatar-text); box-shadow: inset 0 0 0 1px var(--lg-chip-edge); }
 :root[data-theme] .demo-label i { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 
@@ -577,16 +575,16 @@
 /* ——— Tactile feedback: lift on hover, compress on press (spring) ——— */
 @media (hover: hover) and (pointer: fine) {
   :root[data-theme] :is(
-    .button, .top-pill-btn, .top-user-pill, .home-quick-actions button > span, .icon-button,
+    .button, .top-pill-btn, .home-quick-actions button > span, .icon-button,
     .month-switch button, .sidebar-user, .more-shortcut, .card-row
   ) {
     transition:
       transform var(--spring-ms) var(--spring),
       background-color 180ms ease, color 180ms ease, box-shadow 240ms ease, filter 180ms ease;
   }
-  :root[data-theme] :is(.button, .top-user-pill, .sidebar-user, .more-shortcut):hover,
+  :root[data-theme] :is(.button, .sidebar-user, .more-shortcut):hover,
   :root[data-theme] .home-quick-actions button:hover > span { transform: translateY(-2px); }
-  :root[data-theme] :is(.top-user-pill, .button.secondary):hover::before { background: var(--rim-hover); }
+  :root[data-theme] .button.secondary:hover::before { background: var(--rim-hover); }
   :root[data-theme] .button:not(.secondary):not(.danger):hover { filter: brightness(1.08); background: var(--primary-gradient); }
   :root[data-theme] :is(.nav button, .icon-button, .month-switch button, .text-button, .more-links button, .top-pill-btn):hover {
     color: var(--text);
@@ -594,9 +592,8 @@
   }
   :root[data-theme] .nav button[aria-current]:hover { background-color: transparent; }
   :root[data-theme] :is(.transaction.home-entry-row, .home-quick-actions button, .card-row):hover { background: var(--lg-wash-soft); }
-  :root[data-theme] .top-user-pill:hover { border-color: transparent; }
 }
-:root[data-theme] :is(.button, .top-pill-btn, .top-user-pill, .icon-button, .sidebar-user, .more-shortcut):active,
+:root[data-theme] :is(.button, .top-pill-btn, .icon-button, .sidebar-user, .more-shortcut):active,
 :root[data-theme] .home-quick-actions button:active > span {
   transform: scale(.97);
   transition-duration: 120ms;

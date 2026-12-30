@@ -22,7 +22,8 @@ export type Page =
   | SettingsPage
   | "assistant"
   | "more"
-  | "subscriptions";
+  | "subscriptions"
+  | "notifications";
 /** Screens opened from Perfil. */
 export type SettingsPage =
   | "settings-personal"

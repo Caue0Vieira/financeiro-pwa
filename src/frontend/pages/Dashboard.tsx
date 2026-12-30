@@ -4,11 +4,14 @@ import { MatchQuestion, OldDataNotice, PartError } from "../components/BankNumbe
 import { failed, matchFor, missingText, oldBank, paidByItself, partialBanks, questions, toPayNow, totalDoubts } from "../numbers";
 import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
-import { Avatar, Entries, EntryBadge, EntryRow, Icon, type IconName } from "../components/common";
+import { AskNix } from "../components/AskNix";
+import { Bell } from "../components/Bell";
+import { Avatar, Entries, EntryBadge, EntryRow, Icon, MonthInput, type IconName } from "../components/common";
 import { HomeCardArt } from "../components/HomeCardArt";
 import { bankConnected, dueSoon } from "../commitments";
-import { SummaryCard } from "../components/SummaryCard";
-import { addDays, todayInSaoPaulo } from "../../date";
+import { SummaryLine } from "../components/SummaryCard";
+import { addDays, currentMonth, todayInSaoPaulo } from "../../date";
+import { monthLabel, monthOnly } from "../../summary";
 import { dateLabel, money } from "../format";
 import { NetWorthCard } from "../components/NetWorthCard";
 import type { OpenEditor, Page } from "../types";
@@ -17,6 +20,10 @@ export default function Dashboard({
   data,
   placeholder,
   monthControl,
+  month,
+  onMonth,
+  unread,
+  onAskNix,
   invoiceReminders,
   openEditor,
   navigate,
@@ -32,6 +39,13 @@ export default function Dashboard({
   /** Set while `data` is not the month chosen: shown in place of its numbers. */
   placeholder?: ReactNode;
   monthControl: ReactNode;
+  /** The month chosen, which can be ahead of `data.month` while it loads. */
+  month: string;
+  onMonth: (month: string) => void;
+  /** Notices not read yet, for the bell. */
+  unread: number;
+  /** Opens the chat with the keyboard; runs inside the tap. */
+  onAskNix: () => void;
   invoiceReminders: ReactNode;
   openEditor: OpenEditor;
   navigate: (page: Page) => void;
@@ -76,29 +90,23 @@ export default function Dashboard({
   const partial = online && !oldBank(data.banks) ? partialBanks(data.banks) : [];
 
   const heading = (
-    <header className="home-heading">
-      <div>
-        <p>{greeting}</p>
-        <h1 tabIndex={-1}>{name || "Visão geral"}</h1>
+    <header className="ic-top">
+      <div className="ic-me">
+        <Avatar profile={data.profile} />
+        <span>
+          <small>{greeting}</small>
+          <h1 tabIndex={-1}>{name || "Visão geral"}</h1>
+        </span>
+        {/* Over the whole block, so the title stays a title for screen readers. */}
+        <button type="button" onClick={() => navigate("profile")} aria-label="Abrir perfil" />
       </div>
-      <div className="home-heading-actions">
-        <div className="home-period">{monthControl}</div>
-        <button
-          className="profile-action home-avatar"
-          onClick={() => navigate("profile")}
-          aria-label="Abrir perfil"
-        >
-          <Avatar profile={data.profile} />
-        </button>
-      </div>
+      <div className="home-period">{monthControl}</div>
+      <Bell className="home-bell" size={21} unread={unread} onOpen={() => navigate("notifications")} />
     </header>
   );
-  // The empty first slot is the place of the old-data notice: the month selector stays where it is
-  // in the tree while a month loads, so the keyboard focus stays on it.
-  if (placeholder) return <>{null}{heading}{placeholder}</>;
 
   // Nothing came yet: say how the numbers arrive instead of showing zeros.
-  const nothingYet = !data.failedParts?.length && !data.accounts.length && !data.cards.length
+  const nothingYet = !placeholder && !data.failedParts?.length && !data.accounts.length && !data.cards.length
     && !data.recent.length && !data.upcoming.length && !data.investments.length;
 
   if (nothingYet) {
@@ -106,6 +114,7 @@ export default function Dashboard({
       <>
         {null}
         {heading}
+        <AskNix onAsk={onAskNix} />
         <section className="panel evo-empty">
           <Icon name="bank" size={28} />
           <strong>Ainda não há números</strong>
@@ -118,13 +127,24 @@ export default function Dashboard({
 
   return (
     <>
-      <OldDataNotice data={data} />
+      {placeholder ? null : <OldDataNotice data={data} />}
       {heading}
       <div className="home-layout">
+        {/* The field and the month stay where they are in the tree while a month loads: the focus (and the
+            iPhone's month wheel) stays on them. The numbers of another month never show. */}
         <div className="home-hero-stack">
+          <AskNix onAsk={onAskNix} />
           <section className="home-balance" aria-label="Saldo do mês">
             <div className="home-balance-content">
               <span className="home-balance-label">Saldo previsto</span>
+              <label className="ic-month">
+                <span aria-live="polite">
+                  Previsto em {month.slice(0, 4) === currentMonth().slice(0, 4) ? monthOnly(month) : monthLabel(month)}
+                  <Icon name="chevronDown" size={14} />
+                </span>
+                <MonthInput month={month} onMonth={onMonth} label="Escolher mês do saldo" />
+              </label>
+              {placeholder ? <div className="home-balance-wait" aria-hidden="true" /> : <>
               <div className="home-balance-amount">
                 <strong style={{ "--amount-chars": balanceText.length } as CSSProperties}>{balanceText}</strong>
                 <button
@@ -146,8 +166,9 @@ export default function Dashboard({
                 </p>
               )}
               {balanceDoubts && <p className={balanceDoubts === doubts ? "home-doubt home-doubt-repeated" : "home-doubt"}>{balanceDoubts}</p>}
+              </>}
             </div>
-            <HomeCardArt data={data} />
+            {!placeholder && <HomeCardArt data={data} />}
           </section>
           <div className="home-quick-actions" aria-label="Ações rápidas">
             {actions.map(({ icon, label, page }) => (
@@ -159,7 +180,7 @@ export default function Dashboard({
               </button>
             ))}
           </div>
-          {partial.length > 0 && (
+          {!placeholder && partial.length > 0 && (
             <button type="button" className="evo-fresh" onClick={() => navigate("cards")}>
               <i aria-hidden="true" />
               <span>{partial.length === 1
@@ -169,6 +190,7 @@ export default function Dashboard({
             </button>
           )}
         </div>
+        {placeholder ? <div className="home-pending">{placeholder}</div> : <>
         <section className="panel home-summary" aria-label="Resumo mensal">
           <h2>Neste mês</h2>
           <dl>
@@ -199,11 +221,11 @@ export default function Dashboard({
           {question ? (
             <MatchQuestion data={data} match={question} actions={matchActions} hideValues={!balanceVisible} />
           ) : data.summary && !data.summary.dismissed ? (
-            <SummaryCard
+            <SummaryLine
               summary={data.summary}
+              visible={balanceVisible}
+              onOpen={onSummaryHistory}
               onDismiss={() => onDismissSummary(data.summary!.month)}
-              onHistory={onSummaryHistory}
-              onSetGoal={() => openEditor({ type: "goal" })}
             />
           ) : review}
           {invoiceReminders}
@@ -271,6 +293,7 @@ export default function Dashboard({
             {!dueSoon(data.upcoming).length && <p className="empty">Nenhuma conta prevista neste mês.</p>}
           </section>
         </aside>
+        </>}
       </div>
     </>
   );

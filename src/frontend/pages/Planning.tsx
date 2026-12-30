@@ -309,6 +309,7 @@ export default function Planning({
                       sources={sources}
                       openEditor={(entry) => openEditor({ type: "entry", item: entry })}
                       onAllStores={onAllStores}
+                      onSetGoal={() => openEditor({ type: "goal" })}
                     />
                   </>
                 )}

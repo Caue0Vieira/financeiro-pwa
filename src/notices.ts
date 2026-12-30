@@ -1,5 +1,5 @@
 import type { DetectedSubscription, PushPreferences } from './contracts.ts';
-import { addDays, dayInSaoPaulo, invoiceDates, shiftMonth } from './date.ts';
+import { addDays, dateInMonth, dayInSaoPaulo, invoiceDates, shiftMonth } from './date.ts';
 import { chargeDate } from './recurring.ts';
 import { fold } from './search.ts';
 
@@ -8,8 +8,7 @@ import { fold } from './search.ts';
  * shared by the Worker (which sends them from the cron) and the tests; no I/O here.
  */
 
-export type NoticeKind = 'bill_due' | 'invoice_closing' | 'large_expense' | 'budget' | 'monthly_summary' | 'subscription' | 'investment_maturity' | 'investment_silent' | 'bank_stopped';
-
+export type NoticeKind = 'bill_due' | 'invoice_closing' | 'large_expense' | 'budget' | 'monthly_summary' | 'subscription' | 'investment_maturity' | 'investment_silent' | 'bank_stopped' | 'contribution_day';
 export const defaultPreferences: PushPreferences = {
   billDue: true,
   invoiceClosing: true,
@@ -19,7 +18,8 @@ export const defaultPreferences: PushPreferences = {
   monthlySummary: true,
   subscriptions: true,
   bankStopped: true,
-  investmentMaturity: false,
+  maturityNotice: true,
+  contributionDay: true,
 };
 
 /** Fills what a stored (or older) preferences object lacks; ignores anything unexpected. */
@@ -37,7 +37,8 @@ export function normalizePreferences(value: unknown): PushPreferences {
     monthlySummary: flag('monthlySummary'),
     subscriptions: flag('subscriptions'),
     bankStopped: flag('bankStopped'),
-    investmentMaturity: flag('investmentMaturity'),
+    maturityNotice: flag('maturityNotice'),
+    contributionDay: flag('contributionDay'),
   };
 }
 
@@ -49,10 +50,11 @@ export const preferenceOf: Record<NoticeKind, keyof PushPreferences> = {
   budget: 'budget',
   monthly_summary: 'monthlySummary',
   subscription: 'subscriptions',
-  investment_maturity: 'investmentMaturity',
+  investment_maturity: 'maturityNotice',
   // Same switch as a stopped bank: it is the bank that stopped informing.
   investment_silent: 'bankStopped',
   bank_stopped: 'bankStopped',
+  contribution_day: 'contributionDay',
 };
 
 /** Hours (São Paulo) each kind may be sent; outside them it waits for the next run. */
@@ -66,6 +68,7 @@ const sendingHours: Record<NoticeKind, [number, number]> = {
   investment_maturity: [9, 21],
   investment_silent: [9, 21],
   bank_stopped: [9, 21],
+  contribution_day: [9, 21],
 };
 export const dueKinds = (hour: number) =>
   (Object.keys(sendingHours) as NoticeKind[]).filter((kind) => hour >= sendingHours[kind][0] && hour <= sendingHours[kind][1]);
@@ -81,6 +84,8 @@ export interface NoticeItem {
   /** budget: spent and limit; 80 or 100. */
   limit?: number;
   level?: 80 | 100;
+  /** invoice_closing: which invoice, so the notice can open it. */
+  bill?: { cardId: string; month: string };
 }
 
 /** What the service worker shows. `url` opens the right screen (see FinanceApp). */
@@ -92,7 +97,33 @@ const money = (cents: number) => currency.format(cents / 100);
 const dayMonth = (date: string) => `${date.slice(8, 10)}/${date.slice(5, 7)}`;
 const list = (items: string[]) => new Intl.ListFormat('pt-BR').format(items);
 
+// Whatever follows `abrir` is extra: an app that doesn't know it still opens the screen. The column
+// notices.url accepts only these forms (migration 20261230110000).
 const screenUrl = (page: string) => `/?abrir=${page}`;
+const invoiceUrl = ({ cardId, month }: { cardId: string; month: string }) => `${screenUrl('commitments')}&cartao=${cardId}&mes=${month}`;
+const summariesUrl = `${screenUrl('analytics')}&aba=resumos`;
+
+/**
+ * What a link asks for beyond its screen: one card's invoice, or the monthly summaries. A card that is
+ * gone (or a link from before these existed) gives nothing, so the screen itself opens.
+ */
+export function linkTarget(
+  href: string,
+  cards: { id: string; archived?: boolean }[],
+): { bill: { cardId: string; month: string }; summaries?: undefined } | { summaries: true; bill?: undefined } | undefined {
+  let params: URLSearchParams;
+  try {
+    params = new URL(href, 'https://app.invalid').searchParams;
+  } catch {
+    return undefined;
+  }
+  const page = params.get('abrir');
+  if (page === 'analytics' && params.get('aba') === 'resumos') return { summaries: true };
+  const cardId = params.get('cartao');
+  const month = params.get('mes') ?? '';
+  if (page !== 'commitments' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return undefined;
+  return cards.some((card) => card.id === cardId && !card.archived) ? { bill: { cardId: cardId!, month } } : undefined;
+}
 
 /** Bills (planned, not on a card) and recurring bills due tomorrow that were not recorded yet. */
 export function billsDueTomorrow(
@@ -130,7 +161,7 @@ export function invoicesClosing(
       if (closingDate !== target) continue;
       items.push({
         kind: 'invoice_closing', ref: `${card.id}:${target}`, label: card.name,
-        amount: Math.max(0, card.billBalance ?? 0), date: target,
+        amount: Math.max(0, card.billBalance ?? 0), date: target, bill: { cardId: card.id, month },
       });
       break;
     }
@@ -199,6 +230,25 @@ export function stoppedBanks(
   return items;
 }
 
+/** Days after the first Monday the reminder may still go out, when the cron or the push failed. */
+const contributionGrace = 2;
+
+export function firstMonday(month: string) {
+  const first = `${month}-01`;
+  return addDays(first, (8 - new Date(`${first}T00:00:00Z`).getUTCDay()) % 7);
+}
+
+/**
+ * "Dia de aporte", if today is in this month's window (first Monday and the two days after). Outside it
+ * nothing is owed, so a late deploy sends nothing. `ref` is the month, so each month is told once.
+ */
+export function contributionItem(today: string): NoticeItem | undefined {
+  const month = today.slice(0, 7);
+  const date = firstMonday(month);
+  if (today < date || today > addDays(date, contributionGrace)) return undefined;
+  return { kind: 'contribution_day', ref: month, label: 'Investimento', amount: 0, date };
+}
+
 /** Whether a device with these preferences wants the item. */
 export function wants(preferences: PushPreferences, item: NoticeItem) {
   if (!preferences[preferenceOf[item.kind]]) return false;
@@ -212,6 +262,16 @@ export function wants(preferences: PushPreferences, item: NoticeItem) {
 export function composeNotices(items: NoticeItem[]): Notice[] {
   const notices: Notice[] = [];
   const byKind = (kind: NoticeKind) => items.filter((item) => item.kind === kind);
+
+  // Fixed text: it shows on the locked screen, so no balance and no amount.
+  const contributions = byKind('contribution_day');
+  if (contributions.length) {
+    notices.push({
+      kind: 'contribution_day', refs: contributions.map(({ ref }) => ref), tag: 'dia-de-aporte', url: screenUrl('investments'),
+      title: 'Dia de aporte',
+      body: 'Chegou o dia do aporte deste mês. Toque para abrir Investimentos.',
+    });
+  }
 
   const bills = byKind('bill_due');
   if (bills.length) {
@@ -254,7 +314,8 @@ export function composeNotices(items: NoticeItem[]): Notice[] {
     const [first] = invoices;
     const amount = first.amount > 0 ? ` Até agora: ${money(first.amount)}.` : '';
     notices.push({
-      kind: 'invoice_closing', refs: invoices.map(({ ref }) => ref), tag: 'fatura-fechando', url: screenUrl('commitments'),
+      kind: 'invoice_closing', refs: invoices.map(({ ref }) => ref), tag: 'fatura-fechando',
+      url: invoices.length === 1 && first.bill ? invoiceUrl(first.bill) : screenUrl('commitments'),
       title: invoices.length === 1 ? 'Fatura fecha em 2 dias' : `${invoices.length} faturas fecham em 2 dias`,
       body: invoices.length === 1
         ? `A fatura do ${first.label} fecha em ${dayMonth(first.date!)}.${amount}`
@@ -307,7 +368,7 @@ export function composeNotices(items: NoticeItem[]): Notice[] {
   if (summaries.length) {
     const [latest] = summaries;
     notices.push({
-      kind: 'monthly_summary', refs: summaries.map(({ ref }) => ref), tag: 'resumo-mensal', url: screenUrl('home'),
+      kind: 'monthly_summary', refs: summaries.map(({ ref }) => ref), tag: 'resumo-mensal', url: summariesUrl,
       title: `Seu resumo de ${latest.label} chegou`,
       body: 'Veja entradas, saídas, o que mais cresceu e se a meta foi batida.',
     });
@@ -334,6 +395,55 @@ export function composeNotices(items: NoticeItem[]): Notice[] {
     notices.push({ kind: 'subscription', refs: subscriptions.map(({ ref }) => ref), tag: 'assinaturas', url: screenUrl('subscriptions'), title, body });
   }
   return notices;
+}
+
+/**
+ * The choices the list behind the bell goes by: the one place that decides what turning a notice off
+ * means. `devices` are the choices of each subscribed phone or browser, `last` the last one saved in the
+ * account. Off only stops the notice on that device, so the list keeps every kind and just the amount
+ * that makes an expense large follows the choices.
+ * If off should also take it out of the list, no migration is needed: return `saved` (a kind leaves when
+ * every device turned it off) or `[last ?? defaultPreferences]` (the last change counts for the account).
+ */
+export function listChoices(devices: PushPreferences[], last?: PushPreferences): PushPreferences[] {
+  const saved = devices.length ? devices : [last ?? defaultPreferences];
+  return [{
+    billDue: true,
+    invoiceClosing: true,
+    largeExpense: true,
+    largeExpenseMin: Math.min(...saved.map(({ largeExpenseMin }) => largeExpenseMin)),
+    budget: true,
+    monthlySummary: true,
+    subscriptions: true,
+    bankStopped: true,
+    maturityNotice: true,
+    contributionDay: true,
+  }];
+}
+
+/** A row of the list behind the bell. Without a title it is never shown: it only stops the notice from coming back. */
+export interface ListedNotice { kind: NoticeKind; ref: string; title: string | null; body: string | null; url: string | null }
+
+/** By code points (as the database counts), never cutting a character in half. */
+const clip = (text: string, max: number) => Array.from(text).slice(0, max).join('');
+
+/**
+ * One entry per item, so each is listed once whatever else arrives with it. Same texts as the push,
+ * except where "amanhã" or "em 2 dias" would be wrong when read days later.
+ */
+export function listedNotices(items: NoticeItem[]): ListedNotice[] {
+  return items.map((item) => {
+    const key = { kind: item.kind, ref: clip(item.ref, 200) };
+    // A category already at 100% doesn't also list its 80%.
+    if (item.level === 80 && items.some((other) => other.kind === item.kind && other.label === item.label && other.level === 100)) {
+      return { ...key, title: null, body: null, url: null };
+    }
+    let [{ title, body, url }] = composeNotices([item]);
+    if (item.kind === 'bill_due') [title, body] = ['Conta a vencer', `${item.label}: ${money(item.amount)}, vence em ${dayMonth(item.date!)}.`];
+    if (item.kind === 'invoice_closing') title = 'Fatura fechando';
+    if (item.kind === 'investment_maturity') body = `Vence em ${dayMonth(item.date!)}. ${body}`;
+    return { ...key, title: clip(title, 200), body: clip(body, 500), url };
+  });
 }
 
 /** New subscriptions not reviewed yet and price increases charged in the last 10 days. */

@@ -8,6 +8,7 @@
 import type { BankProduct, Card, CardBill, Entry, Invoice, Recurrence } from '../contracts';
 import { addDays, currentMonth, dateInMonth, todayInSaoPaulo } from '../date.ts';
 import { reviewWeek } from '../frontend/insights/week.ts';
+import { demoNotices } from './demoNotices.ts';
 import type { PanelDashboard, PanelMatch, PanelService } from './panel';
 
 const scenes = ['numeros', 'quieto', 'parte', 'antigo', 'vazio', 'encargos', 'semoficial', 'semfatura', 'semnumero', 'maisgasto', 'semhistorico'] as const;
@@ -167,6 +168,7 @@ export function withScene(service: PanelService, name: string | null): PanelServ
   return {
     ...service,
     dashboard,
+    ...(scene === 'vazio' && { notices: demoNotices([]) }),
     async invoices(period) { return (await dashboard(period)).invoices; },
     async entries(from, to) {
       // On "parte" the read of earlier months fails: it is the one that starts on a day 1.

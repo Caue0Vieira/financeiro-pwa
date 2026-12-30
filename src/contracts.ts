@@ -425,6 +425,8 @@ export interface FinanceService {
   subscriptions?: SubscriptionDetector;
   /** Photos and PDFs attached to entries (private storage in the real account). */
   receipts?: Receipts;
+  /** The list behind the home screen's bell; works without notices turned on in the device. */
+  notices?: Notices;
   /** Invites and account deletion; only with a real account. */
   account?: AccountAdmin;
   /** Sends a password reset e-mail (needs SMTP set up in Supabase). */
@@ -514,7 +516,13 @@ export interface PushPreferences {
   bankStopped: boolean;
   /** A new subscription was found or one got more expensive. */
   subscriptions: boolean;
-  investmentMaturity?: boolean;
+  /**
+   * An investment matures within 7 days. On unless turned off. Not the former `investmentMaturity`: the app
+   * saved that one as off without being asked, so a stored value of it is ignored.
+   */
+  maturityNotice: boolean;
+  /** "Dia de aporte": first Monday of the month, for accounts with an open investment. On unless turned off. */
+  contributionDay: boolean;
 }
 export interface PushSubscriptionKeys { endpoint: string; p256dh: string; auth: string }
 export interface PushNotifications {
@@ -526,6 +534,27 @@ export interface PushNotifications {
   remove(endpoint: string): Promise<void>;
   /** Sends a test notification to this device. */
   test(endpoint: string): Promise<void>;
+}
+
+/** One notice of the list behind the bell. The server writes the text; the app only marks it read. */
+export interface AppNotice {
+  id: string;
+  kind: import('./notices.ts').NoticeKind;
+  title: string;
+  body: string;
+  /** Where it leads, as the push sends it (`/?abrir=commitments&cartao=…&mes=…`): open it with FinanceApp's openLink. */
+  url: string;
+  /** When it entered the list (ISO timestamp). */
+  createdAt: string;
+  read: boolean;
+}
+export interface Notices {
+  /** Newest first, 30 at a time; "ver mais" passes the id of the last one shown. Empty while the server has no list. */
+  list(after?: string): Promise<{ items: AppNotice[]; more: boolean }>;
+  /** For the bell's badge: ask after the panel is on screen, never as part of opening the app. */
+  unread(): Promise<number>;
+  markRead(id: string): Promise<void>;
+  markAllRead(): Promise<void>;
 }
 
 export interface AssistantTurn { role: 'user' | 'assistant'; content: string }

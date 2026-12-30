@@ -155,7 +155,7 @@ test("the webhook asks only for one user's large expenses", async () => {
 
 test("a redeemed investment gets no maturity notice, one still held does", async () => {
   pushService();
-  const phone = { ...subscriptions[0], preferences: { investmentMaturity: true } };
+  const phone = { ...subscriptions[0], preferences: { maturityNotice: true } };
   const held = { id: "cdb", user_id: ana, matures_on: "2026-11-25", closed: false, value_cents: 100000 };
   const assets = [held, { ...held, id: "closed", closed: true, value_cents: 0 }, { ...held, id: "emptied", value_cents: 0 }];
   const db = fakeDb({

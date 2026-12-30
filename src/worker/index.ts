@@ -557,7 +557,7 @@ async function retryEvents(services: Services, limit = 2) {
  * connection per run keeps it within the free plan's subrequest limit; every connection still
  * comes around every few hours.
  */
-async function syncStalestItem(services: Services) {
+async function syncStalestItem(services: Services, afterBank: () => Promise<void>) {
   await retryEvents(services).catch((failure) => console.error("pluggy retry", failure));
   // Rows that can never be synced (server app gone) are left out by the query itself, so they
   // don't occupy the window; one whose credentials are unreadable fails before any Pluggy call
@@ -572,6 +572,7 @@ async function syncStalestItem(services: Services) {
       .catch((failure) => console.error("pluggy scheduled sync", item_id, failure));
     break;
   }
+  await afterBank();
   // Also covers CSV/OFX imports and anything a previous pass missed. Its own budget, because the
   // sync above already spent part of this invocation's subrequests; users left over wait an hour.
   if (services.env.AI) {
@@ -631,12 +632,17 @@ const pushConfigured = (env: Env) => Boolean(env.SUPABASE_URL && env.SUPABASE_SE
  * for the cron. Few subrequests, since the sync already spent most of this invocation's.
  */
 async function notifyLargeExpenses({ env, budget: invocation }: Services, userId: string) {
-  const keys = vapidKeys(env);
-  if (!keys) return;
-  const budget = new SubrequestBudget(Math.min(8, invocation.left), invocation.fetch);
-  await runNotices(database(env, budget.fetch), budget, keys, { userId, kinds: ["large_expense"] })
+  // Ten: who is subscribed, the purchases, what was sent, the pushes, what is logged after and the list.
+  const budget = new SubrequestBudget(Math.min(10, invocation.left), invocation.fetch);
+  await runNotices(database(env, budget.fetch), budget, vapidKeys(env), { userId, kinds: ["large_expense"] })
+    .then((result) => result.list?.())
     .catch((error) => console.error("push after webhook", userId, error));
 }
+
+/** The most filling the lists takes: who has one, the queries of every kind and one write. */
+const listCost = 18;
+/** São Paulo hours in which, with nobody to push to, the lists go before the bank sync (see scheduledWork). */
+const listHours = [9, 19];
 
 /**
  * Hourly cron. One invocation on the free plan has about 50 subrequests, not enough for a bank
@@ -663,6 +669,15 @@ async function scheduledWork(env: Env, now: Date) {
   const invocation = new SubrequestBudget(invocationLimit - 4);
   // Whether this run already spent its subrequests on summaries or notices.
   let busy = false;
+  // With nobody to push to, the lists wait for the bank sync and take only what it left. A sync can
+  // use it all, so twice a day they go first; it then makes do with the rest and goes on next hour.
+  let list: (() => Promise<void>) | undefined;
+  const fillLists = async () => {
+    if (!list || invocation.left < listCost) return;
+    const fill = list;
+    list = undefined;
+    await fill().catch((error) => console.error("notice list", error));
+  };
   if (env.SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY && (hour % 2 === 1 || !pluggyReady)) {
     const budget = new SubrequestBudget(45, invocation.fetch);
     const db = database(env, budget.fetch);
@@ -675,19 +690,20 @@ async function scheduledWork(env: Env, now: Date) {
         });
       busy ||= created.length > 0;
     }
-    if (keys) {
-      const result = await runNotices(db, budget, keys, { now })
-        .catch((error) => {
-          console.error("scheduled push", error);
-          return { idle: false };
-        });
-      busy ||= !result.idle;
-      if (hour === 21 && !result.idle) await pruneLog(db, now);
-    }
+    const result = await runNotices(db, budget, keys, { now })
+      .catch((error) => {
+        console.error("scheduled push", error);
+        return { idle: false, list: undefined };
+      });
+    list = result.list;
+    busy ||= !result.idle;
+    if (hour === 21 && !result.idle) await pruneLog(db, now);
   }
+  if (listHours.includes(hour)) await fillLists();
   // Market data on odd hours only (even hours go to the bank sync), with or without Pluggy; user-triggered syncs refresh it too.
   if (marketRefreshDue(hour, env)) await refreshMarket(env, invocation);
-  if (pluggyReady && !busy) await syncStalestItem(servicesFor(env, invocation));
+  if (pluggyReady && !busy) await syncStalestItem(servicesFor(env, invocation), fillLists);
+  else await fillLists();
 }
 
 /**

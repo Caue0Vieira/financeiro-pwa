@@ -3,17 +3,17 @@ import type { PushPreferences } from "../contracts.ts";
 import { addDays, shiftMonth } from "../date.ts";
 import { chargeDate } from "../recurring.ts";
 import {
-  billsDueTomorrow, budgetAlerts, composeNotices, dueKinds, invoicesClosing, knownPushService, largeExpenses,
-  normalizePreferences, preferenceOf, stoppedBanks, subscriptionItems, wants, type Notice, type NoticeItem, type NoticeKind,
+  billsDueTomorrow, budgetAlerts, composeNotices, contributionItem, dueKinds, invoicesClosing, knownPushService, largeExpenses,
+  listChoices, listedNotices, normalizePreferences, preferenceOf, stoppedBanks, subscriptionItems, wants, type Notice, type NoticeItem, type NoticeKind,
 } from "../notices.ts";
 import { sendPush, type PushResult, type VapidKeys } from "./webpush.ts";
 import { monthOnly } from "../summary.ts";
 import { detectSubscriptions, lookbackDays, type ChargeGroup } from "../subscriptions.ts";
 
 /**
- * Sends the push notices (cron and webhook). Everything is loaded for all subscribed users at
- * once, a few queries per kind, so a run stays inside the Workers free plan's 50 subrequests;
- * pushes that don't fit wait for the next run because only what was delivered is logged.
+ * Sends the push notices and keeps the list behind the bell (cron and webhook). Everything is loaded
+ * for all users at once, a few queries per kind, so a run stays inside the Workers free plan's 50
+ * subrequests; pushes that don't fit wait for the next run because only what was delivered is logged.
  */
 
 class BudgetExceeded extends Error {}
@@ -80,8 +80,44 @@ const fail = (error: { message: string } | null) => {
 };
 const first = (month: string) => `${month}-01`;
 
+/** A user and one set of choices: a device's, or one the list goes by. */
+type Recipient = { user_id: string; prefs: PushPreferences };
+/** Who has a list, and the choices it goes by (listChoices). */
+type Reader = { user_id: string; prefs: PushPreferences[] };
+
+async function loadReaders(db: SupabaseClient, userId?: string): Promise<Reader[]> {
+  const { data, error } = await db.rpc("notice_audience", userId ? { p_user: userId } : {});
+  // Without the migration there is no list; the pushes go on as before.
+  if (error) {
+    console.error("notice audience", error.message);
+    return [];
+  }
+  return ((data ?? []) as { user_id: string; preferences: unknown[]; last_choice: unknown }[]).map(({ user_id, preferences, last_choice }) => ({
+    user_id,
+    prefs: listChoices(preferences.map(normalizePreferences), last_choice ? normalizePreferences(last_choice) : undefined),
+  }));
+}
+
+const recipientsOf = (readers: Reader[]): Recipient[] =>
+  readers.flatMap(({ user_id, prefs }) => prefs.map((choice) => ({ user_id, prefs: choice })));
+
+/** Days a purchase may be old and still enter the list: a bank just connected brings a year of them. */
+const listedPurchaseDays = 7;
+
+/** Adds what is new to each user's list; what is there stays untouched. Never stops the pushes. */
+async function saveList(db: SupabaseClient, readers: Reader[], items: Map<string, NoticeItem[]>, now: Date) {
+  const since = addDays(saoPauloClock(now).date, -listedPurchaseDays);
+  const rows = readers.flatMap(({ user_id, prefs }) =>
+    listedNotices((items.get(user_id) ?? []).filter((item) =>
+      (item.kind !== "large_expense" || item.date! >= since) && prefs.some((choice) => wants(choice, item))))
+      .map((notice) => ({ user_id, ...notice })));
+  if (!rows.length) return;
+  const { error } = await db.from("notices").upsert(rows, { ignoreDuplicates: true });
+  if (error) console.error("notice list", error.message);
+}
+
 /** The items of each kind for these users (only the kinds asked for). */
-async function loadItems(db: SupabaseClient, devices: Device[], kinds: NoticeKind[], now: Date) {
+async function loadItems(db: SupabaseClient, devices: Recipient[], kinds: NoticeKind[], now: Date) {
   const today = saoPauloClock(now).date;
   const month = today.slice(0, 7);
   const items = new Map<string, NoticeItem[]>();
@@ -93,8 +129,18 @@ async function loadItems(db: SupabaseClient, devices: Device[], kinds: NoticeKin
     for (const row of rows ?? []) groups.set(row.user_id, [...(groups.get(row.user_id) ?? []), row]);
     return groups;
   };
-  const usersWanting = (kind: NoticeKind) =>
+  const usersWanting = (kind: keyof typeof preferenceOf) =>
     [...new Set(devices.filter(({ prefs }) => prefs[preferenceOf[kind]]).map(({ user_id }) => user_id))];
+
+  // Only in the few days a month it is due: the rest of the time it costs no call.
+  const contribution = kinds.includes("contribution_day") ? contributionItem(today) : undefined;
+  if (contribution && usersWanting("contribution_day").length) {
+    const { data, error } = await db.from("investments").select("user_id")
+      .eq("closed", false).gt("value_cents", 0).in("user_id", usersWanting("contribution_day")).limit(1000);
+    // Never in the way of the other notices.
+    if (error) console.error("contribution notices", error.message);
+    for (const userId of new Set((data ?? []).map((row) => row.user_id))) add(userId, [contribution]);
+  }
 
   const maturityUsers = kinds.includes("investment_maturity") ? usersWanting("investment_maturity") : [];
   if (maturityUsers.length) {
@@ -201,9 +247,11 @@ async function loadItems(db: SupabaseClient, devices: Device[], kinds: NoticeKin
     const rows = await db.from("transactions").select("id, user_id, description, amount_cents, occurred_on")
       .in("user_id", wanting).eq("source", "pluggy").eq("kind", "expense").eq("status", "confirmed").lte("amount_cents", -min)
       .gte("created_at", new Date(now.getTime() - 26 * 3_600_000).toISOString())
-      .order("amount_cents").limit(100);
+      // Newest first, so the old history of a bank just connected doesn't take the room of today's.
+      .order("occurred_on", { ascending: false }).order("amount_cents").limit(100);
     fail(rows.error);
-    for (const [userId, list] of byUser(rows.data)) {
+    // Largest first, as the message names them.
+    for (const [userId, list] of byUser(rows.data?.sort((a, b) => Number(a.amount_cents) - Number(b.amount_cents)) ?? null)) {
       add(userId, largeExpenses(list.map((row) => ({
         id: row.id, description: row.description, amount: Number(row.amount_cents), date: row.occurred_on,
       })), min));
@@ -269,16 +317,17 @@ async function loadItems(db: SupabaseClient, devices: Device[], kinds: NoticeKin
 const reserve = 3;
 
 /**
- * One pass: loads subscriptions, the items of the kinds due at this hour, sends what wasn't sent
- * and logs it. `userId`/`kinds` narrow it (the webhook asks only for one user's large expenses).
- * `idle` means no device is subscribed (one subrequest spent), so the caller can do other work.
+ * One pass: loads subscriptions and the items of the kinds due at this hour, adds them to the users'
+ * lists, sends what wasn't sent and logs it. `userId`/`kinds` narrow it (the webhook asks only for
+ * one user's large expenses). `idle` means there is nobody to push to (one subrequest spent), so the
+ * caller can do other work first and then call `list` to fill the lists.
  */
 export async function runNotices(
   db: SupabaseClient,
   budget: SubrequestBudget,
-  keys: VapidKeys,
+  keys: VapidKeys | null,
   options: { now?: Date; userId?: string; kinds?: NoticeKind[] } = {},
-) {
+): Promise<{ idle: boolean; sent: number; gone: number; pending: number; list?: () => Promise<void> }> {
   const now = options.now ?? new Date();
   const { hour } = saoPauloClock(now);
   const kinds = dueKinds(hour).filter((kind) => !options.kinds || options.kinds.includes(kind));
@@ -286,19 +335,36 @@ export async function runNotices(
   if (options.userId) query = query.eq("user_id", options.userId);
   const subscriptions = await query;
   fail(subscriptions.error);
-  const devices: Device[] = (subscriptions.data as SubscriptionRow[] ?? [])
+  // Without the VAPID keys nothing can be sent, but the lists are still filled.
+  const devices: Device[] = (keys ? subscriptions.data as SubscriptionRow[] ?? [] : [])
     .filter(({ endpoint }) => knownPushService(endpoint))
     .map((row) => ({ ...row, prefs: normalizePreferences(row.preferences) }));
   const result = { idle: devices.length === 0, sent: 0, gone: 0, pending: 0 };
-  if (!devices.length || !kinds.length) return result;
+  if (!kinds.length) return result;
+  if (!keys || !devices.length) {
+    return {
+      ...result,
+      async list() {
+        const readers = await loadReaders(db, options.userId);
+        if (readers.length) await saveList(db, readers, await loadItems(db, recipientsOf(readers), kinds, now), now);
+      },
+    };
+  }
 
   const users = [...new Set(devices.map(({ user_id }) => user_id))];
+  // The webhook asks about one account: its devices' choices are already here, so no call is spent
+  // before the push.
+  const readers = options.userId
+    ? [{ user_id: options.userId, prefs: listChoices(devices.map(({ prefs }) => prefs)) }]
+    : await loadReaders(db);
   const [items, log] = await Promise.all([
-    loadItems(db, devices, kinds, now),
+    loadItems(db, [...devices, ...recipientsOf(readers)], kinds, now),
     db.from("notification_log").select("user_id, kind, ref").in("user_id", users).in("kind", kinds)
       .gte("sent_at", new Date(now.getTime() - 62 * 86_400_000).toISOString()).limit(5000),
   ]);
   fail(log.error);
+  // On the cron, before the pushes: whatever happens to them, the list has it.
+  if (!options.userId) await saveList(db, readers, items, now);
   const sent = new Set((log.data ?? []).map((row) => sentKey(row.user_id, row.kind, row.ref)));
   const deliveries = planDeliveries(devices, items, sent);
 
@@ -341,13 +407,15 @@ export async function runNotices(
     const { error } = await db.from("push_subscriptions").update({ last_sent_at: now.toISOString() }).in("id", [...reached]);
     if (error) console.error("push last sent", error.message);
   }
+  // On the webhook the phone comes first; what doesn't fit here, the next cron pass adds to the list.
+  if (options.userId) await saveList(db, readers, items, now);
   return result;
 }
 
 /** Old log rows are no longer needed to avoid repeats (dates and months have passed). */
 export async function pruneLog(db: SupabaseClient, now = new Date()) {
-  // The diagnostic's rows stay: without them it would run again.
-  const { error } = await db.from("notification_log").delete().neq("kind", "diag_invest")
+  // The diagnostics' rows stay: they are kept results, and without them diag_invest would run again.
+  const { error } = await db.from("notification_log").delete().not("kind", "in", "(diag_invest,diag_faturas)")
     .lt("sent_at", new Date(now.getTime() - 120 * 86_400_000).toISOString());
   if (error) console.error("notification log prune", error.message);
 }

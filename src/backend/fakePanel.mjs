@@ -21,6 +21,17 @@ export const day = (back, date) => `${shiftMonth(month, -back)}-${String(date).p
 /** The fake database doesn't do joined selects, which only the questions about payments use. */
 export const broken = (mock) => mock.failures.filter((failure) => !failure.startsWith('GET /rest/v1/bank_matches?'));
 
+/** A `rewrite` that answers the panel's joined read of the bank matches from the same database. */
+export async function joinedMatches(target, request, answer, mock) {
+  if (target.pathname !== '/rest/v1/bank_matches' || request.method !== 'GET') return answer();
+  const wanted = /month\.eq\.(\d{4}-\d{2}-\d{2})/.exec(target.searchParams.get('or'))[1];
+  return Response.json(await mock.query(`select m.id, m.kind, m.status, m.transaction_id, m.card_id, m.recurring_rule_id,
+      m.month::text as month, m.reason, m.confirmed_at, m.created_at, json_build_object('occurred_on', t.occurred_on::text,
+        'description', t.description, 'amount_cents', t.amount_cents, 'account_id', t.account_id) as transactions
+    from public.bank_matches m join public.transactions t on t.id = m.transaction_id
+    where m.status = 'suggested' or m.month = $1 order by m.created_at desc limit 200`, [wanted]));
+}
+
 /** A browser with a signed-in session and a fetch that answers from the in-memory database. */
 export async function browser(rewrite) {
   const mock = await mockSupabase();
@@ -43,7 +54,7 @@ export async function browser(rewrite) {
       const target = new URL(request.url);
       if (target.pathname.startsWith('/auth/v1/user')) return Response.json(user);
       const answer = async () => mock.fetch(target, request.method, request.headers, await request.text());
-      return rewrite ? rewrite(target, request, answer) : answer();
+      return rewrite ? rewrite(target, request, answer, mock) : answer();
     } };
   const before = Object.fromEntries(Object.keys(fake).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   for (const [name, value] of Object.entries(fake)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });

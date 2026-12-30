@@ -3,8 +3,9 @@ import type { ChargeAnswer, ChargeStore, Dashboard, Entry, FinanceService, Forei
 import { addDays, currentMonth, shiftMonth, todayInSaoPaulo } from "../date";
 import { merchantKey } from "../subscriptions";
 import { readCharges } from "./insights/answers";
-import { billPayees, strangeCharges, type ChargeCase } from "./insights/charges";
+import { strangeCharges, type ChargeCase } from "./insights/charges";
 import { installmentPayoff, type Payoff } from "./insights/payoff";
+import { billPayees } from "./insights/purchases";
 import { failed } from "./numbers";
 
 /**

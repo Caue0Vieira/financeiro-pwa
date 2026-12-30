@@ -5,10 +5,10 @@ import { merchantKey } from "../../subscriptions.ts";
 import { addDays } from "../../date.ts";
 import { readCharges } from "./answers.ts";
 import { attention } from "./attention.ts";
-import { billPayees, cuts, strangeCharges } from "./charges.ts";
+import { cuts, strangeCharges } from "./charges.ts";
 import { billKey, detectedInMonth, detectSeries } from "../../detected.ts";
 import { installmentPayoff } from "./payoff.ts";
-import { isPurchase, monthStores } from "./purchases.ts";
+import { billPayees, isPurchase, monthStores } from "./purchases.ts";
 import { storeOf } from "./stores.ts";
 
 // Dados fictícios; valores em centavos, despesa negativa como no app.
@@ -90,6 +90,27 @@ test("parece repetida: a conta que o app achou no banco, do jeito que ele acha",
     const { recurrences } = detectedInMonth({ series, decisions: new Map(), rules: [], monthEntries: [], month: "2026-12-01", today });
     const found = strangeCharges({ entries: paid, bills: billPayees(recurrences), cards, today }).cases;
     assert.deepEqual(found.map((item) => [item.kind, item.entries.length]), [["repeated", 2]], source.cardId ? "no cartão" : "na conta");
+  }
+});
+
+test("parece repetida: parcela só no texto e boletos sem nome não viram pergunta", () => {
+  const known = new Set([merchantKey("LOJA AURORA")]);
+  const pair = (one, other, extra = {}, first = {}) => [buy("2026-12-20", 9000, one, { ...extra, ...first }), buy("2026-12-20", 9000, other, extra)];
+  assert.deepEqual(kinds(pair("LOJA AURORA 1/3", "LOJA AURORA 2/3"), { known }), []);
+  assert.deepEqual(kinds(pair("LOJA AURORA PARC 02/10", "LOJA AURORA PARC 03/10")), []);
+  assert.deepEqual(kinds(pair("LOJA AURORA 20/12", "LOJA AURORA 20/12")), ["repeated"], "a data no texto não esconde a repetida");
+  const debit = { cardId: undefined, accountId: "acc", category: "Sem categoria" };
+  assert.deepEqual(kinds(pair("PAGAMENTO DE BOLETO 111", "PAGAMENTO DE BOLETO 222", debit, { recurrenceId: "rule" })), []);
+});
+
+test("por loja: conta fixa achada no banco e paga direto da conta fica fora; no cartão, entra", () => {
+  for (const description of ["PAGAMENTO BOLETO COLEGIO AURORA", "PIX ENVIADO ACADEMIA BOREAL"]) {
+    for (const [source, shops] of [[{ cardId: undefined, accountId: "acc" }, 0], [{ cardId: "card" }, 1]]) {
+      const paid = ["07", "08", "09", "10", "11", "12"].map((month) => buy(`2026-${month}-14`, 21350, description, { ...source, category: "Saúde" }));
+      const { recurrences } = detectedInMonth({ series: detectSeries(paid, new Map(), today, []), decisions: new Map(), rules: [], monthEntries: [], month: "2026-12-01", today });
+      assert.equal(recurrences.length, 1, description);
+      assert.equal(monthStores(paid, recurrences, "2026-12", today).stores.length, shops, description);
+    }
   }
 });
 

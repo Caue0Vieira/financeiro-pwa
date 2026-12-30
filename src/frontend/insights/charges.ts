@@ -1,4 +1,4 @@
-import type { ChargeAnswer, ForeignCharge, Card, Entry, Recurrence } from "../../contracts.ts";
+import type { ChargeAnswer, ForeignCharge, Card, Entry } from "../../contracts.ts";
 import { addDays } from "../../date.ts";
 import { billKey } from "../../detected.ts";
 import { merchantKey } from "../../subscriptions.ts";
@@ -49,9 +49,8 @@ const middle = (values: number[]) => {
   return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
 };
 
-/** Who is paid by the fixed bills the app found at the bank by itself. */
-export const billPayees = (recurrences: Recurrence[]) => new Set(recurrences.flatMap(({ detected }) =>
-  detected?.key.startsWith("fixa:out:") ? [detected.key.slice("fixa:out:".length).split("#")[0]] : []));
+/** "2/10" in the text: which installment it is, when the bank doesn't say so apart. */
+const partOf = (description: string) => description.match(/\d{1,2}\s?\/\s?\d{1,2}/)?.[0];
 
 export function strangeCharges({ entries, foreign = [], known = new Set<string>(), bills = new Set<string>(), answers = new Map<string, ChargeAnswer>(), cards = [], today }: {
   /** Everything the app has of the last year. */
@@ -105,7 +104,10 @@ export function strangeCharges({ entries, foreign = [], known = new Set<string>(
   for (const list of groups) {
     const [first] = list;
     const store = shop(first.description);
-    if (!list.every(open) || !(list.every(shopping) || list.some(recognised))) continue;
+    // Different installments of one purchase, paid together.
+    if (new Set(list.map((entry) => partOf(entry.description))).size > 1) continue;
+    // A bill only when the text names who was paid: two slips of one value may be of two companies.
+    if (!list.every(open) || !(list.every(shopping) || (billKey(first.description) && list.some(recognised)))) continue;
     // Fares, parking and rides come in equal pairs all the time.
     if (-first.amount < cuts.repeatedFrom || first.category === "Transporte") continue;
     // It already happened before: that is this shop's habit. Not when that time was refunded or not recognised.

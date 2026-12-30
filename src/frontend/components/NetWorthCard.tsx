@@ -16,8 +16,9 @@ export function NetWorthCard({ data, visible, onOpen }: { data: Dashboard & Pick
   const change = now.total - pointTotal(series[0]);
   const stale = staleLabel(data.investments, money, dateLabel);
   const gaps = netWorthGaps(data.banks);
-  const missing = gaps.investments.length && gaps.pots.length ? "dados de bancos"
-    : gaps.investments.length ? "investimentos" : gaps.pots.length ? "cofrinhos" : "";
+  // Short: the card keeps one line. The screen it opens says which banks.
+  const missing = gaps.investments.length && gaps.pots.length ? "faltam dados"
+    : gaps.investments.length ? "sem investimentos" : gaps.pots.length ? "sem cofrinhos" : "";
   const line = series.length > 1 && linePoints(series.map((point) => ({ date: point.date, value: pointTotal(point) })), 96, 4, 36);
   return (
     <button className="panel networth-card" onClick={onOpen}>
@@ -26,7 +27,7 @@ export function NetWorthCard({ data, visible, onOpen }: { data: Dashboard & Pick
         <strong>{visible ? money(now.total) : "••••••"}</strong>
         <small>
           {!visible ? "Valor oculto"
-            : missing ? `Incompleto: faltam ${missing}`
+            : missing ? `Incompleto: ${missing}`
             : stale ? stale
             : line ? `${change > 0 ? "+" : ""}${money(change)} desde ${dateLabel(series[0].date)}`
             : "Contas e investimentos, menos os cartões"}

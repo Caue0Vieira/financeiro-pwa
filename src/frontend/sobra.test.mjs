@@ -91,7 +91,7 @@ test("o Patrimônio diz que está incompleto e o que falta, sem pedir cadastro",
   assert.doesNotMatch(screen, /[Cc]adastr|[Cc]onect|[Aa]dicion/);
 
   const card = await render("/src/frontend/components/NetWorthCard.tsx", "NetWorthCard", { data, visible: true, onOpen() {} });
-  assert.match(card, /<small>Incompleto: faltam dados de bancos<\/small>/);
+  assert.match(card, /<small>Incompleto: faltam dados<\/small>/);
 });
 
 test("com tudo informado, o Patrimônio não fala em incompleto", async () => {

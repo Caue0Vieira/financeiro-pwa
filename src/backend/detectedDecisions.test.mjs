@@ -129,6 +129,66 @@ row('A5', 'salary not in yet, another credit from the employer',
   [bank('TED RECEBIDA EMPRESA EXEMPLO SALARIO', 400000, 10, 'Salário'), now('TED RECEBIDA EMPRESA EXEMPLO SALARIO', 260000, 'Salário')],
   maybe(0, 260000, 0));
 
+// ---------- salário: cadastrado contra o banco (receita prevista do mês atual e do seguinte) ----------
+function income(id, title, steps, expected) {
+  test(`${id} ${title}`, async () => {
+    await withPanel(async (tools) => { for (const step of steps) await step(tools); }, async ({ service }) => {
+      const panel = await service.dashboard(month);
+      const seen = {
+        now: panel.expectedIncome,
+        maybe: panel.upcoming.flatMap((entry) => entry.maybePaid ? [entry.maybePaid.amount] : []),
+        next: (await service.dashboard(next)).expectedIncome,
+      };
+      assert.deepEqual(seen, { maybe: [], ...expected }, JSON.stringify(panel.upcoming.map((e) => [e.description, e.amount])));
+    });
+  });
+}
+const wage = 'SALARIO EMPRESA EXEMPLO';
+const salary = (cents) => typed('Salário', cents, 5, 'Salário');
+const inParts = (first, second) => [bank(wage, first, 5, 'Salário'), now(wage, first, 'Salário'), bank(wage, second, 20, 'Salário')];
+income('C15', 'salary typed whole, paid in two parts (3000 + 2000)', [salary(500000), ...inParts(300000, 200000)],
+  { now: 500000, next: 500000 });
+income('C15', 'salary typed whole, paid in two equal halves', [salary(500000), ...inParts(250000, 250000)],
+  { now: 500000, next: 500000 });
+income('C15', 'salary typed whole, an advance of a fifth and the rest', [salary(500000), ...inParts(400000, 100000)],
+  { now: 500000, next: 500000 });
+income('C16', 'typed gross 6000, the bank brings 4000, not in yet this month',
+  [salary(600000), bank(wage, 400000, 10, 'Salário')], { now: 600000, next: 600000 });
+// This month shows both (what came and what was typed), said as "maybe received": D4.
+income('C16', 'typed gross 6000, the 4000 came in this month',
+  [salary(600000), bank(wage, 400000, 1, 'Salário'), now(wage, 400000, 'Salário')], { now: 1000000, maybe: [400000], next: 600000 });
+income('C17', 'two employers: the typed one and another are two incomes',
+  [salary(500000), bank(wage, 500000, 1, 'Salário'), now(wage, 500000, 'Salário'),
+    bank('SALARIO ESCOLA EXEMPLO', 150000, 1, 'Salário'), now('SALARIO ESCOLA EXEMPLO', 150000, 'Salário')],
+  { now: 650000, next: 650000 });
+income('C17', 'the main pay is not at the bank and a much smaller one is: still two',
+  [salary(500000), bank('SALARIO ESCOLA EXEMPLO', 150000, 10, 'Salário')], { now: 650000, next: 650000 });
+
+// ---------- conta de valor variável: outra cobrança menor, e o pagamento verdadeiro ----------
+const varying = (description, values, category) => async ({ enter }) => {
+  for (const [index, cents] of values.entries()) await enter(day(values.length - index, 10), description, cents, category);
+};
+const condo = varying('CONDOMINIO JARDIM', [-60000, -78000, -65000, -82000, -61000], 'Moradia');
+const lease = varying(rent, [-150000, -182000, -155000, -190000, -151000], 'Moradia');
+const school = varying('COLEGIO EXEMPLO', [-120000, -146000, -121000, -150000, -122000], 'Educação');
+row('D14', 'varying condo not paid, an extra fee: stays to pay', [condo, now('CONDOMINIO JARDIM', -42000)], maybe(65000, 42000, 65000));
+row('D14', 'varying rent not paid, a fee to the same agency', [lease, now(rent, -95000)], maybe(155000, 95000, 155000));
+row('D14', 'varying tuition not paid, the uniform', [school, now('COLEGIO EXEMPLO', -80000, 'Educação')], maybe(122000, 80000, 122000));
+row('D15', 'varying condo paid in the usual range', [condo, now('CONDOMINIO JARDIM', -70000)], paid(70000));
+row('D15', 'varying rent paid in the usual range', [lease, now(rent, -160000)], paid(160000));
+row('D15', 'varying tuition paid in the usual range', [school, now('COLEGIO EXEMPLO', -130000, 'Educação')], paid(130000));
+row('D16', 'varying condo paid out of the usual: only maybe', [condo, now('CONDOMINIO JARDIM', -80000)], maybe(65000, 80000, 65000));
+row('D16', 'varying rent paid out of the usual: only maybe', [lease, now(rent, -195000)], maybe(155000, 195000, 155000));
+row('D16', 'varying tuition paid out of the usual: only maybe',
+  [school, now('COLEGIO EXEMPLO', -155000, 'Educação')], maybe(122000, 155000, 122000));
+const variablePay = varying(wage, [400000, 520000, 410000, 600000, 430000], 'Salário');
+income('D14', 'varying salary not in yet, a refund from the employer: still to receive',
+  [variablePay, now(wage, 290000, 'Salário')], { now: 720000, maybe: [290000], next: 430000 });
+income('D15', 'varying salary in, in the usual range: received', [variablePay, now(wage, 450000, 'Salário')],
+  { now: 450000, next: 450000 });
+income('D16', 'varying salary in, out of the usual: only maybe', [variablePay, now(wage, 620000, 'Salário')],
+  { now: 1050000, maybe: [620000], next: 430000 });
+
 test('a month that ended with a limit carried from before does not show a calculated one', async () => {
   await withPanel(async ({ enter, budget }) => {
     for (const back of [6, 5, 4, 3, 2, 1]) await enter(day(back, 1), 'MERCADO EXEMPLO', -100000, 'Mercado');

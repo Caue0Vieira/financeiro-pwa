@@ -82,5 +82,5 @@ export function storesNote(result: MonthStores) {
     : result.month === todayInSaoPaulo().slice(0, 7) ? "Comparado com o mês passado até o mesmo dia."
     : `Comparado com o mês anterior inteiro.`;
   const unnamed = result.unnamed ? ` ${money(result.unnamed)} sem nome de loja.` : "";
-  return `${basis} Só compras: contas fixas e transferências ficam fora.${unnamed}`;
+  return `${basis} Inclui contas pagas no cartão; transferências e contas fixas pagas direto da conta ficam fora.${unnamed}`;
 }

@@ -122,7 +122,7 @@ details.evo-more[open] > summary svg { transform: rotate(90deg); }
 
 /* Análise: the three rows on top, shops and charges */
 .evo-top-wait { min-height: 190px; }
-.evo-catseg { display: grid; grid-template-columns: 1fr 1fr; margin: 0 0 6px; }
+.evo-catseg { display: grid; grid-template-columns: 1fr 1fr; margin: 22px 0 6px; }
 .evo-catseg > button { min-height: 44px; }
 .transaction-info .evo-delta { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
 .transaction-info .evo-delta svg { width: 13px; height: 13px; }

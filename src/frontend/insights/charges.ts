@@ -1,5 +1,6 @@
-import type { ChargeAnswer, ForeignCharge, Card, Entry } from "../../contracts.ts";
+import type { ChargeAnswer, ForeignCharge, Card, Entry, Recurrence } from "../../contracts.ts";
 import { addDays } from "../../date.ts";
+import { billKey } from "../../detected.ts";
 import { merchantKey } from "../../subscriptions.ts";
 import { descriptionKey } from "../../worker/categorize.ts";
 import { isPurchase } from "./purchases.ts";
@@ -48,28 +49,39 @@ const middle = (values: number[]) => {
   return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
 };
 
-export function strangeCharges({ entries, foreign = [], known = new Set<string>(), answers = new Map<string, ChargeAnswer>(), cards = [], today }: {
+/** Who is paid by the fixed bills the app found at the bank by itself. */
+export const billPayees = (recurrences: Recurrence[]) => new Set(recurrences.flatMap(({ detected }) =>
+  detected?.key.startsWith("fixa:out:") ? [detected.key.slice("fixa:out:".length).split("#")[0]] : []));
+
+export function strangeCharges({ entries, foreign = [], known = new Set<string>(), bills = new Set<string>(), answers = new Map<string, ChargeAnswer>(), cards = [], today }: {
   /** Everything the app has of the last year. */
   entries: Entry[];
   foreign?: ForeignCharge[];
   /** Merchant keys of subscriptions and fixed bills the app already knows. */
   known?: ReadonlySet<string>;
+  /** Payees of the fixed bills found at the bank (billPayees). */
+  bills?: ReadonlySet<string>;
   answers?: ReadonlyMap<string, ChargeAnswer>;
   cards?: Card[];
   today: string;
 }): { cases: ChargeCase[]; shortHistory: boolean } {
   const since = addDays(today, -(cuts.days - 1));
-  const rows = [...entries].filter((entry) => entry.status === "confirmed" && !entry.projected)
+  // By id: the same entry listed twice is one charge.
+  const rows = [...new Map(entries.map((entry) => [entry.id, entry])).values()].filter((entry) => entry.status === "confirmed" && !entry.projected)
     .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
   const sourceOf = (entry: Entry) => entry.cardId ?? entry.accountId ?? "";
   const refunds = rows.filter((entry) => entry.kind === "refund" || (entry.kind === "income" && /estorno|reembolso/i.test(entry.description)));
   const refunded = (entry: Entry) => refunds.some((refund) => sourceOf(refund) === sourceOf(entry) && refund.amount === -entry.amount
     && refund.date >= entry.date && refund.date <= addDays(entry.date, cuts.refundDays));
-  // A single charge of a purchase the bank sent, of something the app doesn't already expect.
-  const askable = (entry: Entry) => entry.source === "pluggy" && entry.kind === "expense" && entry.amount < 0 && !entry.recurrenceId
-    && (entry.installmentCount ?? 1) <= 1 && isPurchase(entry) && entry.category !== "Transferências"
-    && !known.has(merchantKey(entry.description));
-  const candidates = rows.filter((entry) => entry.date >= since && entry.date <= today && askable(entry) && !refunded(entry));
+  // A recent charge the bank sent, paid at once and not given back.
+  const open = (entry: Entry) => entry.source === "pluggy" && entry.kind === "expense" && entry.amount < 0 && (entry.installmentCount ?? 1) <= 1
+    && !entry.bankFee && entry.date >= since && entry.date <= today && !refunded(entry);
+  // Shopping, not a bill nor money sent to someone.
+  const shopping = (entry: Entry) => isPurchase(entry) && entry.category !== "Transferências";
+  // A bill or subscription the app already expects.
+  const recognised = (entry: Entry) => Boolean(entry.recurrenceId) || known.has(merchantKey(entry.description)) || bills.has(billKey(entry.description));
+  // New shop and other currency: only about what the app doesn't already expect.
+  const candidates = rows.filter((entry) => open(entry) && shopping(entry) && !recognised(entry));
 
   const found: ChargeCase[] = [];
   const taken = new Set<string>();
@@ -81,7 +93,8 @@ export function strangeCharges({ entries, foreign = [], known = new Set<string>(
     found.push({ id, teach, kind, entries: list, unknown: answers.get(id) === "unknown", ...(extra && { foreign: extra }) });
   };
 
-  // Same shop, same value, same day, on the same card or account.
+  // Same shop, same value, same day, on the same card or account. A bill the app recognises is asked
+  // about too: it was expected once, not twice.
   const equal = new Map<string, Entry[]>();
   for (const entry of rows) {
     if (entry.source !== "pluggy" || entry.kind !== "expense" || (entry.installmentCount ?? 1) > 1) continue;
@@ -92,7 +105,7 @@ export function strangeCharges({ entries, foreign = [], known = new Set<string>(
   for (const list of groups) {
     const [first] = list;
     const store = shop(first.description);
-    if (!list.every((entry) => candidates.includes(entry))) continue;
+    if (!list.every(open) || !(list.every(shopping) || list.some(recognised))) continue;
     // Fares, parking and rides come in equal pairs all the time.
     if (-first.amount < cuts.repeatedFrom || first.category === "Transporte") continue;
     // It already happened before: that is this shop's habit. Not when that time was refunded or not recognised.

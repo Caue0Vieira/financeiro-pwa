@@ -3,7 +3,7 @@ import type { ChargeAnswer, ChargeStore, Dashboard, Entry, FinanceService, Forei
 import { addDays, currentMonth, shiftMonth, todayInSaoPaulo } from "../date";
 import { merchantKey } from "../subscriptions";
 import { readCharges } from "./insights/answers";
-import { strangeCharges, type ChargeCase } from "./insights/charges";
+import { billPayees, strangeCharges, type ChargeCase } from "./insights/charges";
 import { installmentPayoff, type Payoff } from "./insights/payoff";
 import { failed } from "./numbers";
 
@@ -96,6 +96,7 @@ export function useInsights(sources: InsightSources | undefined, data: Dashboard
         entries: value.entries,
         foreign: value.store.foreign,
         known: value.known,
+        bills: billPayees(data.recurrences),
         answers: value.store.answers,
         cards: data.cards,
         today,

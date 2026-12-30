@@ -5,7 +5,8 @@ import { merchantKey } from "../../subscriptions.ts";
 import { addDays } from "../../date.ts";
 import { readCharges } from "./answers.ts";
 import { attention } from "./attention.ts";
-import { cuts, strangeCharges } from "./charges.ts";
+import { billPayees, cuts, strangeCharges } from "./charges.ts";
+import { billKey, detectedInMonth, detectSeries } from "../../detected.ts";
 import { installmentPayoff } from "./payoff.ts";
 import { isPurchase, monthStores } from "./purchases.ts";
 import { storeOf } from "./stores.ts";
@@ -43,8 +44,6 @@ test("parece repetida: os casos que não viram pergunta", () => {
   none([...twice(), buy("2026-12-21", 4590, "LANCHONETE AURORA", { kind: "refund", amount: 4590 })], {}, "estorno e a compra");
   none([...twice(), buy("2026-12-22", 0, "ESTORNO LANCHONETE", { kind: "income", amount: 4590 })], {}, "estorno como entrada");
   none(twice(4590, "LOJA AURORA 1/3", { installmentNumber: 1, installmentCount: 3 }), {}, "parcelas da mesma compra");
-  none(twice(4590, "ASSINATURA AURORA"), { known: new Set([merchantKey("ASSINATURA AURORA")]) }, "assinatura conhecida");
-  none(twice(4590, "CONTA AURORA", { recurrenceId: "rule" }), {}, "conta fixa");
   none(twice(4590, "CONTA PROPRIA", { kind: "transfer" }), {}, "transferência");
   none(twice(4590, "PIX ENVIADO AURORA", { cardId: undefined, accountId: "acc", category: "Sem categoria" }), {}, "pix");
   none(twice(4590, "PAGAMENTO DE FATURA", { kind: "card_payment", cardId: undefined, accountId: "acc" }), {}, "pagamento de fatura");
@@ -54,6 +53,52 @@ test("parece repetida: os casos que não viram pergunta", () => {
   const old = addDays(today, -cuts.days);
   none([buy(old, 4590, "LANCHONETE AURORA"), buy(old, 4590, "LANCHONETE AURORA")], {}, "antiga demais");
   none(twice().map((entry) => ({ ...entry, status: "planned" })), {}, "prevista");
+});
+
+test("parece repetida: conta, assinatura ou fixa reconhecida também pergunta quando vem duas vezes", () => {
+  const asks = (entries, extra, why) => assert.deepEqual(kinds(entries, extra), ["repeated"], why);
+  const debit = { cardId: undefined, accountId: "acc" };
+  asks(twice(4590, "ASSINATURA AURORA"), { known: new Set([merchantKey("ASSINATURA AURORA")]) }, "assinatura no cartão");
+  asks(twice(4590, "CONTA AURORA", { recurrenceId: "rule" }), {}, "conta fixa no cartão");
+  asks(twice(21350, "ENERGIA AURORA", { ...debit, category: "Moradia" }), { bills: new Set([billKey("ENERGIA AURORA")]) }, "conta achada, paga pela conta");
+  const rent = twice(180000, "PIX ENVIADO IMOBILIARIA AURORA", { ...debit, category: "Transferências" });
+  asks([rent[0], { ...rent[1], recurrenceId: "rule" }], {}, "só uma das duas ligada à conta fixa");
+});
+
+test("parece repetida: nem a conta reconhecida vira pergunta nestes casos", () => {
+  const known = new Set([merchantKey("CONTA AURORA")]);
+  const none = (entries, why) => assert.deepEqual(kinds(entries, { known }), [], why);
+  const [one, other] = twice(4590, "CONTA AURORA");
+  none([one], "uma vez só");
+  none([one, { ...one }], "cópia da mesma transação");
+  none([one, { ...other, date: "2026-12-21" }], "outro dia");
+  none([one, { ...other, cardId: "other" }], "outro cartão");
+  none([one, { ...other, amount: -4591 }], "outro valor");
+  none([one, { ...other, source: "manual" }], "uma digitada");
+  none(twice(4590, "CONTA AURORA", { installmentNumber: 2, installmentCount: 6 }), "parcelamento");
+  none([one, other, buy("2026-12-22", 0, "CONTA AURORA", { kind: "refund", amount: 4590 })], "estorno");
+  none([one, { ...other, kind: "refund", amount: 4590 }], "a segunda é o estorno");
+  none(twice(4590, "CONTA AURORA", { bankFee: "fee" }), "tarifa do banco");
+  none(twice(4590, "CONTA AURORA", { status: "planned" }), "prevista");
+  assert.deepEqual(kinds(twice(4590, "ENERGIA AURORA", { cardId: undefined, accountId: "acc", category: "Moradia" })), [], "conta de luz que o app não reconheceu");
+});
+
+test("parece repetida: a conta que o app achou no banco, do jeito que ele acha", () => {
+  for (const source of [{ cardId: "card" }, { cardId: undefined, accountId: "acc" }]) {
+    const paid = ["07", "08", "09", "10", "11", "12", "12"].map((month) => buy(`2026-${month}-14`, 21350, "DEB AUT ENEL DISTRIBUICAO", { ...source, category: "Moradia" }));
+    const series = detectSeries(paid, new Map(), today, []);
+    const { recurrences } = detectedInMonth({ series, decisions: new Map(), rules: [], monthEntries: [], month: "2026-12-01", today });
+    const found = strangeCharges({ entries: paid, bills: billPayees(recurrences), cards, today }).cases;
+    assert.deepEqual(found.map((item) => [item.kind, item.entries.length]), [["repeated", 2]], source.cardId ? "no cartão" : "na conta");
+  }
+});
+
+test("loja nova e outra moeda continuam sem perguntar sobre o que o app reconhece", () => {
+  const big = buy("2026-12-18", 90000, "ELETRO BOREAL");
+  const extra = { known: new Set([merchantKey("ELETRO BOREAL")]) };
+  assert.deepEqual(kinds([big], extra), []);
+  assert.deepEqual(kinds([big], { ...extra, foreign: [{ entryId: big.id, currency: "USD", amount: 1000 }] }), []);
+  assert.deepEqual(kinds([{ ...big, recurrenceId: "rule" }]), []);
 });
 
 test("loja nova com valor alto", () => {

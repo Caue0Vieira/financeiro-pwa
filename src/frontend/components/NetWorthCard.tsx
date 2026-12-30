@@ -1,19 +1,23 @@
 import type { Dashboard } from "../../contracts";
 import { shiftMonth, todayInSaoPaulo } from "../../date";
-import { netWorth, netWorthSeries, pointTotal } from "../../netWorth";
+import type { PanelDashboard } from "../../backend/panel";
+import { netWorth, netWorthGaps, netWorthSeries, pointTotal } from "../../netWorth";
 import { staleLabel } from "../../investments/totals";
 import { dateLabel, money } from "../format";
 import { Icon } from "./common";
 import { linePoints } from "./HistoryChart";
 
 /** Net worth on the home screen: total, how it moved in the last month and its line. Opens the full screen. */
-export function NetWorthCard({ data, visible, onOpen }: { data: Dashboard; visible: boolean; onOpen: () => void }) {
+export function NetWorthCard({ data, visible, onOpen }: { data: Dashboard & Pick<PanelDashboard, "banks">; visible: boolean; onOpen: () => void }) {
   const now = netWorth(data);
   if (!now) return null;
   const today = todayInSaoPaulo();
   const series = netWorthSeries(data.netWorthHistory, now, today, shiftMonth(today.slice(0, 7), -1) + today.slice(7));
   const change = now.total - pointTotal(series[0]);
   const stale = staleLabel(data.investments, money, dateLabel);
+  const gaps = netWorthGaps(data.banks);
+  const missing = gaps.investments.length && gaps.pots.length ? "dados de bancos"
+    : gaps.investments.length ? "investimentos" : gaps.pots.length ? "cofrinhos" : "";
   const line = series.length > 1 && linePoints(series.map((point) => ({ date: point.date, value: pointTotal(point) })), 96, 4, 36);
   return (
     <button className="panel networth-card" onClick={onOpen}>
@@ -22,6 +26,7 @@ export function NetWorthCard({ data, visible, onOpen }: { data: Dashboard; visib
         <strong>{visible ? money(now.total) : "••••••"}</strong>
         <small>
           {!visible ? "Valor oculto"
+            : missing ? `Incompleto: faltam ${missing}`
             : stale ? stale
             : line ? `${change > 0 ? "+" : ""}${money(change)} desde ${dateLabel(series[0].date)}`
             : "Contas e investimentos, menos os cartões"}

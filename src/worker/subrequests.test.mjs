@@ -26,7 +26,7 @@ const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 
 const base64url = (bytes) => Buffer.from(bytes).toString('base64url');
 
 /** Contas e cartões com `perAccount` lançamentos em 12 meses, 10 aplicações e, se pedido, faturas oficiais. */
-function fakePluggy(perAccount, { banks = 2, cards = 3, bills = 0, page = 500 } = {}) {
+function fakePluggy(perAccount, { banks = 2, cards = 3, bills = 0, page = 500, abroad = false } = {}) {
   const accounts = [
     ...Array.from({ length: banks }, (_, i) => i).map((i) => ({ id: `conta${i}`, type: 'BANK', name: `Conta ${i}`, balance: 1500 })),
     ...Array.from({ length: cards }, (_, i) => i).map((i) => ({ id: `cartao${i}`, type: 'CREDIT', name: `Cartao ${i}`, balance: 900,
@@ -35,7 +35,9 @@ function fakePluggy(perAccount, { banks = 2, cards = 3, bills = 0, page = 500 } 
   const added = new Map();
   const transactions = (id) => [...(added.get(id) ?? []), ...Array.from({ length: perAccount }, (_, i) => ({
     id: `${id}-${i}`, date: `${day(i % 360)}T15:00:00.000Z`, description: `LOJA FICTICIA ${id} ${i % 80}`,
-    amount: id.startsWith('cartao') ? 25 + (i % 40) : -(25 + (i % 40)), status: 'POSTED' }))];
+    amount: id.startsWith('cartao') ? 25 + (i % 40) : -(25 + (i % 40)), status: 'POSTED',
+    // Compras em outra moeda: uma gravação a mais por sincronização ("Cobrança estranha").
+    ...(abroad && id.startsWith('cartao') && i % 50 === 0 && { currencyCode: 'USD', amountInAccountCurrency: 5.5 * (25 + (i % 40)) }) }))];
   return {
     total: perAccount * accounts.length,
     add(id, row) { added.set(id, [...(added.get(id) ?? []), row]); },
@@ -189,7 +191,7 @@ test('primeira conexão, Sincronizar, categorização e agendamentos ficam dentr
 
 for (const [banks, cards, perAccount] of [[1, 3, 1200], [2, 2, 2500]]) {
   test(`primeira leitura com faturas, ${banks} conta(s) e ${cards} cartões com ${perAccount} lançamentos, fica dentro de 50 chamadas`, async (t) => {
-    const env = await environment({ banks, cards, perAccount, bills: 6 });
+    const env = await environment({ banks, cards, perAccount, bills: 6, abroad: true });
     t.after(env.close);
     const first = await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } });
     env.within('primeira conexão', first);
@@ -199,6 +201,7 @@ for (const [banks, cards, perAccount] of [[1, 3, 1200], [2, 2, 2500]]) {
     assert.equal(await env.count('select count(*) as n from public.transactions'), env.pluggy.total);
     assert.equal(await env.count('select count(*) as n from public.cards where bills_read_at is not null'), cards);
     assert.ok(await env.count('select count(*) as n from public.card_bills') >= 5 * cards);
+    assert.ok(await env.count('select count(*) as n from public.foreign_charges') > 0);
   });
 }
 
@@ -432,14 +435,18 @@ for (const accounts of [5, 6]) {
 }
 
 // Banco religado: os mesmos lançamentos voltam com ids novos. Quase tudo parece novo e a proteção lê as contas irmãs.
-for (const [banks, cards, perAccount] of [[6, 6, 100], [2, 0, 6000]]) {
-  test(`banco religado, ${banks} conta(s) e ${cards} cartões com ${perAccount} lançamentos: nada entra de novo, dentro de 50 chamadas`, async (t) => {
-    const env = await environment({ banks, cards, perAccount, ai: false });
+for (const [banks, cards, perAccount, abroad] of [[6, 6, 100], [2, 0, 6000], [6, 6, 100, true]]) {
+  test(`banco religado, ${banks} conta(s) e ${cards} cartões com ${perAccount} lançamentos${abroad ? ', compras em dólar com outra cotação' : ''}: nada entra de novo, dentro de 50 chamadas`, async (t) => {
+    const env = await environment({ banks, cards, perAccount, abroad, ai: false });
     t.after(env.close);
     await drain(env, await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } }));
     const total = () => env.count('select count(*) as n from public.transactions');
     assert.equal(await total(), env.pluggy.total);
     await env.supabase.query("update public.transactions set external_id = 'antigo-' || external_id");
+    if (abroad) {
+      await env.supabase.query("update public.foreign_charges set external_id = 'antigo-' || external_id");
+      await env.supabase.query("update public.transactions set amount_cents = amount_cents - 70 where external_id in (select external_id from public.foreign_charges)");
+    }
     // A conexão nova é registrada depois de tudo o que já está gravado.
     await env.supabase.query('update public.pluggy_items set created_at = now()');
     const run = async (label) => {
@@ -475,7 +482,7 @@ async function cronEnvironment(shape) {
 
 for (const [synced, when] of [[false, evenHour], [true, evenHour], [false, contributionHour], [true, contributionHour]]) {
   test(`pior caso do agendamento em ${when.slice(0, 10)}, ${synced ? 'conexão já importada' : 'primeira importação'}: faturas falhando e duas tentativas na fila, TODAS as chamadas em 50 ou menos`, async (t) => {
-    const env = await cronEnvironment({ bills: 6 });
+    const env = await cronEnvironment({ bills: 6, abroad: true });
     t.after(env.close);
     await env.supabase.db.query(`insert into public.pluggy_items(user_id,item_id,connector_name,own_app) values ($1,$2,'Banco Inter',true)`, [owner, items[0]]);
     if (synced) await drain(env, await env.invoke(`/api/pluggy/items/${items[0]}/sync`));
@@ -494,6 +501,7 @@ for (const [synced, when] of [[false, evenHour], [true, evenHour], [false, contr
     }
     t.diagnostic(`pior agendamento: ${worst} chamadas, ${errors} gravações de sync_errors`);
     assert.ok(errors >= 1, `o teste precisa chegar às gravações fora da conta: ${errors}`);
+    assert.ok(await env.count('select count(*)::int n from public.foreign_charges') > 0, 'compras em outra moeda gravadas');
   });
 }
 

@@ -464,6 +464,8 @@ export interface FinanceService {
   summaries?: Summaries;
   /** Recurring charges found in the history (src/subscriptions.ts) and the user's decisions. */
   subscriptions?: SubscriptionDetector;
+  /** Answers about charges the app asked about. */
+  charges?: ChargeStore;
   /** Photos and PDFs attached to entries (private storage in the real account). */
   receipts?: Receipts;
   /** The list behind the home screen's bell; works without notices turned on in the device. */
@@ -539,6 +541,24 @@ export interface SubscriptionDetector {
   list(): Promise<DetectedSubscription[]>;
   /** null forgets the decision (back to suggested). */
   decide(key: string, status: SubscriptionStatus | null): Promise<void>;
+}
+
+/** 'ok': "Está certo", don't ask about this kind again; 'unknown': "Não reconheço". */
+export type ChargeAnswer = 'ok' | 'unknown';
+/** A purchase the bank charged in another currency (table foreign_charges), as the app links it to its entry. */
+export interface ForeignCharge {
+  entryId: string;
+  /** ISO code, e.g. USD. */
+  currency: string;
+  /** Cents of that currency. */
+  amount: number;
+}
+/** What "Cobrança estranha" keeps and reads besides the entries. */
+export interface ChargeStore {
+  /** saves: false while the database has no place for the answers yet (migration not applied). */
+  load(): Promise<{ answers: [string, ChargeAnswer][]; foreign: ForeignCharge[]; saves: boolean }>;
+  /** null forgets the answer. */
+  answer(key: string, answer: ChargeAnswer | null): Promise<void>;
 }
 
 /** Which notices a device receives; defaults and parsing in src/notices.ts. */

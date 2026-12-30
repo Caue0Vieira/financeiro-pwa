@@ -64,6 +64,22 @@ test('card purchases become expenses; refunds stay positive; bill payments are s
   assert.equal(mapTransaction({ id: 'g', date: '2026-11-10', description: 'PIX', amount: -10, status: 'PENDING' }, bank, context), null);
 });
 
+test('a purchase in another currency is recorded with the amount of the account currency', () => {
+  const abroad = mapTransaction({ id: 'f', date: '2026-11-05T12:00:00Z', description: 'STORE NEBULA', amount: 10, currencyCode: 'USD', amountInAccountCurrency: 55.4 }, card, context);
+  assert.deepEqual([abroad.kind, abroad.amount_cents], ['expense', -5540]);
+});
+
+test('an amount that already is in reais stays as it is, whatever else comes with it', () => {
+  const tx = { id: 'h', date: '2026-11-05T12:00:00Z', description: 'LOJA', amount: 55.4 };
+  const cents = (extra) => mapTransaction({ ...tx, ...extra }, card, context).amount_cents;
+  for (const extra of [{}, { currencyCode: 'BRL' }, { currencyCode: 'USD' }]) {
+    for (const converted of [undefined, null, '', 0, 55.4]) {
+      assert.equal(cents({ ...extra, ...(converted !== undefined && { amountInAccountCurrency: converted }) }), -5540, JSON.stringify([extra, converted]));
+    }
+    assert.equal(cents(extra), -5540);
+  }
+});
+
 test('savings pots, own transfers and yields are not counted as spending or income', () => {
   const owned = { type: 'BANK', owner: 'CAUE TESTE SILVA' };
   const kindOf = (tx) => {

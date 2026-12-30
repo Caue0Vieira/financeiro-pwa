@@ -76,6 +76,7 @@ async function seedA(db) {
   await db.query("insert into storage.objects(bucket_id,name) values ('receipts',$1)", [`${A}/nota.pdf`]);
   await db.query("select public.save_recurrence($1::jsonb)", [JSON.stringify({ description: 'Aluguel A', amount: -100000, kind: 'expense', category: 'Casa', day: 5, startMonth: '2026-12-01' })]);
   await db.query("insert into public.push_subscriptions(endpoint,p256dh,auth) values ('https://push.example/a',$1,$2)", ['B'.repeat(87), 'C'.repeat(22)]);
+  await db.query("insert into public.charge_answers(key,answer) values ('store:loja a','ok')");
   // Linhas que só o Worker (service role) grava.
   await asAdmin(db);
   await db.query("insert into public.pluggy_items(user_id,item_id,connector_name,own_app) values ($1,'item-a','Banco A',true)", [A]);
@@ -83,6 +84,7 @@ async function seedA(db) {
   await db.query("insert into public.pluggy_credentials(user_id,client_id,client_secret,webhook_token_hash,webhook_token_sealed) values ($1,'client-a','v1.x.y','hash-a','v1.url.a')", [A]);
   await db.query("insert into public.monthly_summaries(user_id,month,numbers,text) values ($1,'2026-11-01','{}','Resumo A')", [A]);
   await db.query("insert into public.ai_usage(user_id,day,requests) values ($1,'2026-12-01',1)", [A]);
+  await db.query("insert into public.foreign_charges(user_id,external_id,occurred_on,currency,amount_cents) values ($1,'x','2026-12-01','USD',100)", [A]);
   await db.query("select public.record_net_worth($1)", [A]);
   return { account, card, category, tx, investment, goal };
 }

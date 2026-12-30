@@ -59,3 +59,11 @@ test("gravar com outro mês na tela apaga o painel guardado", async () => {
   await watched.mutate({ type: "entry" });
   assert.equal(store.getItem(lastPanelKey), null);
 });
+
+test("cada conta recebe sua própria cópia do que guarda sobre cobranças", () => {
+  const service = { ...fake([]), charges: { load: async () => null, answer: async () => {} } };
+  const watched = watchWrites(service, () => {});
+  assert.notEqual(watched.charges, service.charges);
+  assert.notEqual(watchWrites(service, () => {}).charges, watched.charges);
+  assert.equal(watched.charges.load, service.charges.load);
+});

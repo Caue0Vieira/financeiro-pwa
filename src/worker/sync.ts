@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { bankFeeOf, bankNameFor, billsDueDay, dayOf, invoiceMonthFor, mapTransaction, officialBills, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount, type PluggyTransaction } from "./mapping.ts";
+import { accountCents, bankFeeOf, bankNameFor, billsDueDay, dayOf, invoiceMonthFor, mapTransaction, officialBills, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount, type PluggyTransaction } from "./mapping.ts";
 import { inferCategory } from "../frontend/merchants.ts";
 import { descriptionKey, loadRules } from "./categorize.ts";
 import type { Pluggy, PluggyBill, PluggyItem } from "./pluggy.ts";
@@ -204,8 +204,8 @@ export async function matchBankData(db: SupabaseClient, userId: string) {
 /** Days read again before the last sync, for entries the bank posts late. */
 const windowFrom = (lastRead: string | null | undefined) =>
   daysAgo(lastRead ? Math.ceil((Date.now() - Date.parse(lastRead)) / 86_400_000) + 10 : historyDays);
-/** Requests kept for what closes a sync: settle_sync, the connection's status and the caller's own cleanup. */
-const closing = 4;
+/** Requests kept for what closes a sync: settle_sync, foreign_charges, the connection's status and the caller's own cleanup. */
+const closing = 5;
 /** Room an account finds when it is read first in a run: with that much and nothing saved, it never fits. */
 const wholeRun = 32;
 
@@ -333,6 +333,8 @@ export async function syncItem(
   const arrived: Record<string, unknown>[] = [];
   /** Entries the bank classifies as its own charge, also the ones imported before. */
   const fees: { external_id: string; kind: string }[] = [];
+  /** Purchases charged in another currency, for "Cobrança estranha". */
+  const foreign: { user_id: string; external_id: string; occurred_on: string; currency: string; amount_cents: number }[] = [];
   // Only a complete answer says an announced installment is gone.
   const whole = item.status === "UPDATED" && (!item.executionStatus || item.executionStatus === "SUCCESS")
     && !staleProducts(item).some((product) => product === "creditCards" || product === "transactions");
@@ -374,6 +376,12 @@ export async function syncItem(
         const sent = sentByCard.get(link.card_id) ?? new Set<string>();
         for (const tx of fetched) sent.add(tx.id);
         sentByCard.set(link.card_id, sent);
+      }
+      for (const tx of fetched) {
+        const currency = tx.currencyCode?.toUpperCase() ?? "";
+        const amount = Math.round(Math.abs(tx.amount) * 100);
+        if (!tx.amountInAccountCurrency || !/^[A-Z]{3}$/.test(currency) || currency === "BRL" || !amount) continue;
+        foreign.push({ user_id: userId, external_id: tx.id, occurred_on: saoPauloDate(tx.date), currency, amount_cents: amount });
       }
       const charged = fetched.filter((tx) => bankFeeOf(tx));
       if (charged.length) {
@@ -463,15 +471,28 @@ export async function syncItem(
       // entries are not sent here either: then only what was there before this connection counts.
       if (fresh.length) {
         const first = !readAt(account);
+        // A purchase in another currency may be held at the amount of that currency (kept before the
+        // converted one was read). When in doubt it is the same purchase: never counted twice.
+        const abroad = new Map(transactions.filter((tx) => tx.amountInAccountCurrency && tx.amountInAccountCurrency !== tx.amount)
+          .map((tx) => [tx.id, Math.round(Math.abs(tx.amount) * 100)]));
+        const otherAmount = (row: (typeof fresh)[number]) =>
+          abroad.has(row.external_id) ? Math.sign(row.amount_cents) * abroad.get(row.external_id)! : undefined;
         const own = new Set(fetched.map((tx) => tx.id));
         let before = there.filter((row) => (first || (row.source === "pluggy" && (!shared.has(target.id) || olderThanIt(row))))
           && !(row.external_id && own.has(row.external_id)));
+        // The bank may convert the same purchase at another rate under its new id: what was noted in the
+        // other currency when it came in still tells it is the same one.
+        const notes = await notedAbroad(db, userId, fresh, before, spoken, transactions, otherAmount);
         // The other accounts of this connection that feed this one are asked only when something stored
         // since it was registered looks like a new entry: it may be theirs, still being sent. It costs
         // requests, also when they wait for the next run.
-        const looking = new Set(fresh.map(fingerprint));
+        const looking = new Set(fresh.flatMap((row) => {
+          const amount = otherAmount(row);
+          return amount === undefined ? [fingerprint(row)] : [fingerprint(row), fingerprint({ ...row, amount_cents: amount })];
+        }));
+        const alike = (row: Held) => looking.has(fingerprint(row)) || Boolean(row.external_id && notes.has(row.external_id));
         const others = feeding(target.id).filter((other) => other.id !== account.id);
-        if (others.length && before.some((row) => row.external_id && !spoken.has(row) && !olderThanIt(row) && looking.has(fingerprint(row)))) {
+        if (others.length && before.some((row) => row.external_id && !spoken.has(row) && !olderThanIt(row) && alike(row))) {
           const sent = new Set<string>();
           for (const other of others) {
             // From the earlier of the two windows, so the read also serves that account's own turn.
@@ -479,7 +500,7 @@ export async function syncItem(
           }
           before = before.filter((row) => !row.external_id || !sent.has(row.external_id));
         }
-        fresh = skipAlreadyThere(fresh, before, spoken);
+        fresh = skipAlreadyThere(fresh, before, spoken, otherAmount, (row) => row.external_id ? notes.get(row.external_id) : undefined);
       }
       const toInsert = fresh
         .map((row) => ({
@@ -547,6 +568,14 @@ export async function syncItem(
     console.error("sync settle", itemId, problem);
     report?.("settle", { name: "PostgrestError" });
   }
+  if (foreign.length) {
+    const saved = await db.from("foreign_charges").upsert(foreign, { onConflict: "user_id,external_id" });
+    // Before the migration there is no table: the entries are in all the same.
+    if (saved.error && !["42P01", "PGRST205"].includes(saved.error.code ?? "")) {
+      console.error("sync foreign", itemId, saved.error.message);
+      report?.("settle", saved.error);
+    }
+  }
 
   // The connection counts as synced once every account was read since the last time it did.
   const complete = accounts.every((account) => done.has(account.id) || (links.get(account.id)!.synced_at ?? "") > (lastSync ?? ""));
@@ -604,9 +633,12 @@ const fingerprint = (row: { occurred_on: string; amount_cents: number; descripti
  * still come in twice when only one was there. `existing` must not include rows whose external id
  * the bank still sends, or an earlier run of the same item would eat its own rows. A row that
  * stood for one entry is added to `used` and skips no other, also for a sibling account.
+ * `noteOf` is the amount in another currency, of both sides, tried after every exact match; and
+ * `otherAmount` a second amount a row may be held at, tried last.
  */
-type Fingerprinted = { occurred_on: string; amount_cents: number; description: string };
-export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: Fingerprinted[], used = new Set<Fingerprinted>()) {
+type Fingerprinted = { occurred_on: string; amount_cents: number; description: string; external_id?: string | null };
+export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: Fingerprinted[], used = new Set<Fingerprinted>(),
+  otherAmount: (row: T) => number | undefined = () => undefined, noteOf: (row: Fingerprinted) => string | undefined = () => undefined) {
   const held = new Map<string, Fingerprinted[]>();
   for (const row of existing) {
     if (used.has(row)) continue;
@@ -615,11 +647,54 @@ export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: 
     if (same) same.push(row);
     else held.set(key, [row]);
   }
-  return fresh.filter((row) => {
-    const match = held.get(fingerprint(row))?.pop();
+  const take = (key: string) => {
+    const match = held.get(key)?.pop();
     if (match) used.add(match);
-    return !match;
+    return Boolean(match);
+  };
+  const left = fresh.filter((row) => !take(fingerprint(row)));
+  const noted = existing.filter((row) => noteOf(row));
+  return left.filter((row) => {
+    const note = noteOf(row);
+    const match = note && noted.find((other) => !used.has(other) && noteOf(other) === note && sameEntry(other, row));
+    if (!match) return true;
+    used.add(match);
+    const same = held.get(fingerprint(match));
+    same?.splice(same.indexOf(match), 1);
+    return false;
+  }).filter((row) => {
+    const amount = otherAmount(row);
+    return amount === undefined || !take(fingerprint({ ...row, amount_cents: amount }));
   });
+}
+
+/** Same day, description and direction, whatever the amount. */
+const sameEntry = (a: Fingerprinted, b: Fingerprinted) =>
+  fingerprint({ ...a, amount_cents: Math.sign(a.amount_cents) }) === fingerprint({ ...b, amount_cents: Math.sign(b.amount_cents) });
+
+/**
+ * The amount in another currency of new entries and of the stored ones they may be, by external id.
+ * One request, and only when a purchase in another currency would come in beside an entry of the
+ * same day and description.
+ */
+async function notedAbroad<T extends Fingerprinted & { external_id: string }>(db: SupabaseClient, userId: string, fresh: T[], before: Held[],
+  used: ReadonlySet<Fingerprinted>, transactions: PluggyTransaction[], otherAmount: (row: T) => number | undefined) {
+  const notes = new Map<string, string>();
+  for (const tx of transactions) {
+    const currency = tx.currencyCode?.toUpperCase() ?? "";
+    if (/^[A-Z]{3}$/.test(currency) && currency !== "BRL") notes.set(tx.id, `${currency} ${Math.round(Math.abs(tx.amount) * 100)}`);
+  }
+  const left = skipAlreadyThere(fresh.filter((row) => notes.has(row.external_id)), before, new Set(used), otherAmount);
+  const maybe = before.filter((row) => row.external_id && !used.has(row) && left.some((other) => sameEntry(other, row)));
+  if (!maybe.length) return notes;
+  const { data, error } = await db.from("foreign_charges").select("external_id, currency, amount_cents")
+    .eq("user_id", userId).in("external_id", maybe.map((row) => row.external_id!));
+  // Before the migration there is no table: only the amounts tell.
+  if (error && !["42P01", "PGRST205"].includes(error.code ?? "")) fail(error);
+  for (const row of (data ?? []) as { external_id: string; currency: string; amount_cents: number | string }[]) {
+    notes.set(row.external_id, `${row.currency} ${Number(row.amount_cents)}`);
+  }
+  return notes;
 }
 
 type Installment = Fingerprinted & { external_id: string; status: string; installment_number: number | null; installment_count: number | null };
@@ -817,7 +892,7 @@ export async function updateTransactions(db: SupabaseClient, pluggy: Pluggy, use
   let updated = 0;
   for (const tx of await pluggy.transactions(event.accountId, { ids })) {
     const old = stored.get(tx.id);
-    const cents = Math.round(Math.abs(tx.amount) * 100);
+    const cents = accountCents(tx);
     if (!old || !cents) continue;
     const change: Record<string, unknown> = {};
     const description = tx.description.trim() || "Lançamento";

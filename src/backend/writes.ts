@@ -14,7 +14,7 @@ export function watchWrites<S extends FinanceService>(service: S, onWrite: () =>
       onWrite();
     }
   };
-  const { bankConnections: banks, summaries, subscriptions, receipts } = service;
+  const { bankConnections: banks, summaries, subscriptions, receipts, charges } = service;
   const { bankNumbers: numbers } = service as PanelService;
   return {
     ...service,
@@ -29,6 +29,8 @@ export function watchWrites<S extends FinanceService>(service: S, onWrite: () =>
     }),
     ...(subscriptions && { subscriptions: { ...subscriptions, decide: writes(subscriptions.decide) } }),
     ...(receipts && { receipts: { ...receipts, add: writes(receipts.add), remove: writes(receipts.remove) } }),
+    // A copy per account: what the screens keep against it ends with the account.
+    ...(charges && { charges: { ...charges } }),
     ...(numbers && {
       bankNumbers: {
         ...numbers,

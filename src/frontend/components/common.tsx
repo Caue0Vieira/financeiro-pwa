@@ -6,6 +6,9 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Coins,
+  Globe,
+  Store,
   ArrowDownLeft,
   ArrowLeft,
   ArrowLeftRight,
@@ -125,6 +128,9 @@ const icons = {
   coffee: Coffee,
   deposit: Download,
   chart: TrendingUp,
+  coins: Coins,
+  globe: Globe,
+  store: Store,
   chevronDown: ChevronDown,
   chevronLeft: ChevronLeft,
   refresh: RefreshCw,

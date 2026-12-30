@@ -211,8 +211,10 @@ income('R2', 'typed 4300, a refund of 2900 and no history: 1400 left',
 const halves = [bank(wage, 300000, 4, 'Salário'), bank(wage, 200000, 10, 'Salário')];
 for (const [label, came] of [['both came', [300000, 200000]], ['only the larger came', [300000]],
   ['only the smaller came', [200000]], ['none came', []]]) {
+  // The 2000 alone on day 1 is nearer the other part's day: said as "maybe", and still counted once.
   income('R3', `typed 5000 paid in 3000 + 2000, ${label}`,
-    [salary(500000), ...halves, ...came.map((cents) => now(wage, cents, 'Salário'))], { now: 500000, next: 500000 });
+    [salary(500000), ...halves, ...came.map((cents) => now(wage, cents, 'Salário'))],
+    { now: 500000, next: 500000, ...(label === 'only the smaller came' && { maybe: [200000] }) });
 }
 income('R4', 'first month at a job, 3000 + 2000 and no history',
   [salary(500000), now(wage, 300000, 'Salário'), now(wage, 200000, 'Salário')], { now: 500000, maybe: [500000], next: 500000 });
@@ -227,14 +229,26 @@ income('R6', 'other income than pay: only what is left',
 
 // The app's own question ("Parece recebida") is doubt too; the fake database can't join it.
 let questioned;
-income('R7', 'a receipt the app is asking about is not added again', [async ({ rule, enter }) => {
+/** The bank matches the panel reads, newest first as the query orders them. */
+const answers = (...rows) => (target, request, answer) => (target.pathname === '/rest/v1/bank_matches' && request.method === 'GET'
+  ? Response.json(rows.map(([status, cents], index) => ({ id: `pergunta-${index}`, kind: 'recurrence', status,
+    transaction_id: `lancamento-${index}`, card_id: null, recurring_rule_id: questioned, month: `${month}-01`, reason: 'name',
+    confirmed_at: null, created_at: `${month}-01T12:00:00Z`,
+    transactions: { occurred_on: day(0, 1), description: wage, amount_cents: cents, account_id: 'conta' } })))
+  : answer());
+const paidSalary = (...came) => [async ({ rule, enter }) => {
   questioned = await rule('Salário', 600000, 5, 'Salário');
-  await enter(day(0, 1), wage, 450000, 'Salário');
-}], { now: 600000, next: 600000 }, (target, request, answer) => (target.pathname === '/rest/v1/bank_matches' && request.method === 'GET'
-  ? Response.json([{ id: 'pergunta', kind: 'recurrence', status: 'suggested', transaction_id: 'lancamento', card_id: null,
-    recurring_rule_id: questioned, month: `${month}-01`, reason: 'name', confirmed_at: null, created_at: `${month}-01T12:00:00Z`,
-    transactions: { occurred_on: day(0, 1), description: wage, amount_cents: 450000, account_id: 'conta' } }])
-  : answer()));
+  for (const cents of came) await enter(day(0, 1), wage, cents, 'Salário');
+}];
+income('R7', 'a receipt the app is asking about is not added again', paidSalary(450000),
+  { now: 600000, next: 600000 }, answers(['suggested', 450000]));
+income('R8', 'a piece of pay being asked about and another one beside it', paidSalary(450000, 150000),
+  { now: 600000, next: 600000 }, answers(['suggested', 450000]));
+income('R9', 'an older "not this one" does not undo the open question', paidSalary(450000),
+  { now: 600000, next: 600000 }, answers(['suggested', 450000], ['rejected', 300000]));
+// What the user said is not the salary counts apart; the rest of the pay still takes from it.
+income('R10', 'after "not this one", another receipt takes from the expected', paidSalary(450000, 150000),
+  { now: 1050000, maybe: [150000], next: 600000 }, answers(['rejected', 450000]));
 
 test('a month that ended with a limit carried from before does not show a calculated one', async () => {
   await withPanel(async ({ enter, budget }) => {

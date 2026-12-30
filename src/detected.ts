@@ -237,7 +237,7 @@ function settle(parts: Part[], charges: Charge[], utility: boolean) {
   const used = new Set(parts.flatMap((part) => part.members));
   const close = (a: number, b: number, share: number) => Math.abs(a - b) <= share * b;
   for (const part of parts) {
-    if (utility || part.variable) continue;
+    if (utility) continue;
     const sorted = [...part.months.keys()].sort();
     const latest = sorted[sorted.length - 1];
     const charge = part.months.get(latest)!;
@@ -328,8 +328,10 @@ export function sameBill(typed: Known, found: Found): 'same' | 'maybe' | null {
   const ratio = found.amount / Math.max(1, Math.abs(typed.amount));
   // Much dearer or cheaper under the same name is another charge (an extra fee, a second plan).
   const near = utility ? ratio >= 0.4 && ratio <= 2.5 : ratio >= 0.7 && ratio <= 1.45;
+  // Pay comes in parts, or net of a typed gross: the word "salário" doesn't say which one, the value does.
+  if (mine === 'salario' && theirs === 'salario') return ratio >= 0.4 && ratio <= 2.5 ? 'same' : null;
   if (sharesWord(typed, found)) return near ? 'same' : null;
-  if (mine && theirs) return !near ? null : utility || mine === 'salario' ? 'same' : 'maybe';
+  if (mine && theirs) return !near ? null : utility ? 'same' : 'maybe';
   const off = offBy(typed, found);
   const apart = dayGap(typed.day, found.day);
   // Salary comes under the employer's name.

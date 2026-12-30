@@ -171,23 +171,24 @@ const varying = (description, values, category) => async ({ enter }) => {
 const condo = varying('CONDOMINIO JARDIM', [-60000, -78000, -65000, -82000, -61000], 'Moradia');
 const lease = varying(rent, [-150000, -182000, -155000, -190000, -151000], 'Moradia');
 const school = varying('COLEGIO EXEMPLO', [-120000, -146000, -121000, -150000, -122000], 'Educação');
-row('D14', 'varying condo not paid, an extra fee: stays to pay', [condo, now('CONDOMINIO JARDIM', -42000)], maybe(65000, 42000, 65000));
-row('D14', 'varying rent not paid, a fee to the same agency', [lease, now(rent, -95000)], maybe(155000, 95000, 155000));
+row('D14', 'varying condo not paid, an extra fee: stays to pay', [condo, now('CONDOMINIO JARDIM', -42000)], maybe(61000, 42000, 61000));
+row('D14', 'varying rent not paid, a fee to the same agency', [lease, now(rent, -95000)], maybe(151000, 95000, 151000));
 row('D14', 'varying tuition not paid, the uniform', [school, now('COLEGIO EXEMPLO', -80000, 'Educação')], maybe(122000, 80000, 122000));
 row('D15', 'varying condo paid in the usual range', [condo, now('CONDOMINIO JARDIM', -70000)], paid(70000));
 row('D15', 'varying rent paid in the usual range', [lease, now(rent, -160000)], paid(160000));
 row('D15', 'varying tuition paid in the usual range', [school, now('COLEGIO EXEMPLO', -130000, 'Educação')], paid(130000));
-row('D16', 'varying condo paid out of the usual: only maybe', [condo, now('CONDOMINIO JARDIM', -80000)], maybe(65000, 80000, 65000));
-row('D16', 'varying rent paid out of the usual: only maybe', [lease, now(rent, -195000)], maybe(155000, 195000, 155000));
+// The forecast is the median of the last three charges, the doubtful one among them.
+row('D16', 'varying condo paid out of the usual: only maybe', [condo, now('CONDOMINIO JARDIM', -80000)], maybe(80000, 80000, 80000));
+row('D16', 'varying rent paid out of the usual: only maybe', [lease, now(rent, -195000)], maybe(190000, 195000, 190000));
 row('D16', 'varying tuition paid out of the usual: only maybe',
-  [school, now('COLEGIO EXEMPLO', -155000, 'Educação')], maybe(122000, 155000, 122000));
+  [school, now('COLEGIO EXEMPLO', -155000, 'Educação')], maybe(150000, 155000, 150000));
 const variablePay = varying(wage, [400000, 520000, 410000, 600000, 430000], 'Salário');
 income('D14', 'varying salary not in yet, a refund from the employer: still to receive',
   [variablePay, now(wage, 290000, 'Salário')], { now: 720000, maybe: [290000], next: 430000 });
 income('D15', 'varying salary in, in the usual range: received', [variablePay, now(wage, 450000, 'Salário')],
   { now: 450000, next: 450000 });
 income('D16', 'varying salary in, out of the usual: only maybe', [variablePay, now(wage, 620000, 'Salário')],
-  { now: 1050000, maybe: [620000], next: 430000 });
+  { now: 1220000, maybe: [620000], next: 600000 });
 
 test('a month that ended with a limit carried from before does not show a calculated one', async () => {
   await withPanel(async ({ enter, budget }) => {

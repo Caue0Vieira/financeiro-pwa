@@ -82,6 +82,9 @@
   color: #effff8;
 }
 .home-confirmed strong, .home-confirmed svg { color: #58e5b5; }
+.home-doubt { position: relative; z-index: 1; max-width: 62%; margin-top: 6px; color: #ffd79a; font-size: .7rem; font-weight: 640; line-height: 1.35; }
+/* On wide screens the month summary beside the balance already says it. */
+@media (min-width: 821px) { .home-doubt-repeated { display: none; } }
 .home-card-art {
   display: flex;
   flex-direction: column;

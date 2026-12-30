@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { LazyMotion, MotionConfig } from "motion/react";
-import type { Action, Invoice } from "../contracts";
+import type { Action, Invoice, Recurrence, SameBill, SubscriptionStatus } from "../contracts";
 import { paidQueue, withAnswered, type Answered } from "./paidConfirm";
 import type { PanelDashboard as DashboardData } from "../backend/panel";
 import { useMatchActions, undoMs } from "./useMatchActions";
@@ -22,6 +22,9 @@ import { lazyScreen, ScreenBoundary, ScreenReady, usePreloadScreens } from "./sc
 import { ThemeToggle } from "./components/ThemeToggle";
 import type { CommitmentView, EditModal, FinanceCommands, Page } from "./types";
 import { isSubscription } from "./commitments";
+import { isDetectedId } from "../detected";
+import { money } from "./format";
+import { DetectedSheet, detectedKind } from "./components/DetectedSheet";
 import "./styles/app.css";
 import "./styles/screens.css";
 import "./styles/dashboard.css";
@@ -279,8 +282,51 @@ export default function FinanceApp({
 
   function openEditor(next: EditModal) {
     setEditorError("");
-    setModal(next);
+    // What was found in the history has nothing to edit: its sheet only says where it came from.
+    const found = next.type === "recurrence" ? next.item?.detected && next.item
+      : next.type === "entry" && isDetectedId(next.item?.recurrenceId)
+        ? data.recurrences.find((rule) => rule.id === next.item!.recurrenceId) : undefined;
+    setModal(found ? { type: "detected", item: found } : next);
   }
+
+  /** "Não é conta fixa" (ignored, remembered), "Cancelei" and the way back from them. */
+  async function decideDetected(key: string, status: SubscriptionStatus | null, message: string, undo?: () => void) {
+    const detector = commands.subscriptions;
+    if (!detector || busy) return;
+    setBusy(true);
+    try {
+      await detector.decide(key, status);
+    } catch {
+      showNotice(navigator.onLine ? "Não foi possível salvar. Tente de novo." : "Sem conexão. Tente quando a internet voltar.", "error");
+      setBusy(false);
+      return;
+    }
+    setModal(undefined);
+    showNotice(message, "success", undo);
+    try {
+      await commands.refresh();
+    } catch {
+      // The app shell exposes the refresh failure and retry.
+    } finally {
+      setBusy(false);
+    }
+  }
+  // The undo of a notice runs after later renders: it must not keep this one's busy flag.
+  const undoDetected = useRef(decideDetected);
+  undoDetected.current = decideDetected;
+  const restoreDetected = (key: string, name: string) => void undoDetected.current(key, null, `${name} voltou a ser contada.`);
+  const dismissDetected = (rule: Recurrence) => void decideDetected(
+    rule.detected!.key, "ignored", `${rule.description} não é mais contada como ${detectedKind(rule)}.`,
+    () => restoreDetected(rule.detected!.key, rule.description),
+  );
+  const separateDetected = (pair: SameBill) => void decideDetected(
+    `separada:${pair.key}`, "confirmed", `${pair.name} passou a ser contada à parte de ${pair.ruleName}.`,
+    () => void undoDetected.current(`separada:${pair.key}`, null, `${pair.name} e ${pair.ruleName} voltaram a contar uma vez.`),
+  );
+  const cancelDetected = (rule: Recurrence) => void decideDetected(
+    rule.detected!.key, "cancelled", `${rule.description} marcada como cancelada. Se cobrar de novo, o aviso aparece em Assinaturas.`,
+    () => void undoDetected.current(rule.detected!.key, "confirmed", `${rule.description} voltou a ser contada.`),
+  );
 
   async function mutate(action: Action, savedMonth?: string) {
     if (busy) return;
@@ -396,6 +442,7 @@ export default function FinanceApp({
       <Planning
         key={planningTab}
         initialTab={planningTab}
+        onRetry={commands.refresh}
         placeholder={monthPending}
         summaries={commands.summaries}
         analyticsTop={(
@@ -486,12 +533,16 @@ export default function FinanceApp({
       />
     ),
     "commitment-detail": (
-      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} refresh={commands.refresh} confirmPaid={paid.confirm} />
+      <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} refresh={commands.refresh} confirmPaid={paid.confirm} onRestore={restoreDetected} onSeparate={separateDetected} />
     ),
     investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} onChanged={commands.refresh} />,
     networth: <NetWorth data={data} navigate={navigate} />,
     goals: <Goals data={data} openEditor={openEditor} />,
-    subscriptions: <Subscriptions detector={commands.subscriptions} showNotice={showNotice} />,
+    subscriptions: (
+      <Subscriptions detector={commands.subscriptions} loadRules={commands.expenseRecurrences} rulesVersion={data.recurrences}
+        counted={data.countedSubscriptions} together={data.together} onEditRule={(item) => openEditor({ type: "recurrence", item })}
+        showNotice={showNotice} onChanged={commands.refresh} />
+    ),
     assistant: <Assistant data={data} commands={commands} showNotice={showNotice} />,
     import: (
       <>
@@ -650,6 +701,19 @@ export default function FinanceApp({
                   navigate("cards");
                 }}
                 save={mutate}
+              />
+            ) : modal?.type === "detected" ? (
+              <DetectedSheet
+                title={modal.item.description}
+                amount={`${modal.item.detected!.variable ? "Cerca de " : ""}${money(Math.abs(modal.item.amount))} por ${modal.item.detected!.cadence === "yearly" ? "ano" : "mês"}`}
+                note={`${modal.item.kind === "income" ? "Entra" : "Vence"} por volta do dia ${modal.item.day}. Achada no histórico do banco${modal.item.detected!.variable ? "; o valor muda de um mês para o outro" : ""}.`}
+                charges={modal.item.detected!.recent}
+                kind={detectedKind(modal.item)}
+                yearly={modal.item.detected!.cadence === "yearly"}
+                busy={busy}
+                onDismiss={() => dismissDetected(modal.item)}
+                onCancel={detectedKind(modal.item) === "assinatura" ? () => cancelDetected(modal.item) : undefined}
+                onClose={() => setModal(undefined)}
               />
             ) : modal && (
               <Editor

@@ -226,6 +226,18 @@ export function paidBills(data: PanelDashboard): PaidBill[] {
   return [...rules, ...invoices].sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
 }
 
+/** What of the month's totals is in doubt, said where a total shows; empty when nothing is. */
+export function totalDoubts(data: Pick<PanelDashboard, "upcoming" | "together">, { income = false } = {}) {
+  const maybe = data.upcoming.filter((entry) => entry.maybePaid && entry.kind === "expense").length;
+  const coming = income ? data.upcoming.filter((entry) => entry.maybePaid && entry.kind === "income").length : 0;
+  const once = (data.together ?? []).filter((pair) => !pair.income).length;
+  return [
+    maybe && (maybe === 1 ? "Inclui 1 conta talvez já paga." : `Inclui ${maybe} contas talvez já pagas.`),
+    coming && (coming === 1 ? "1 receita talvez já recebida: entra só o que falta." : `${coming} receitas talvez já recebidas: entra só o que falta.`),
+    once && (once === 1 ? "1 conta somada uma vez: parece a mesma do banco." : `${once} contas somadas uma vez: parecem as mesmas do banco.`),
+  ].filter(Boolean).join(" ");
+}
+
 /** How many bills of the month the app found paid in the bank's entries, without being asked. */
 export const paidByItself = (data: PanelDashboard) =>
   (data.matches ?? []).filter((match) => match.status === 'applied' && match.month === data.month && !isIncomeMatch(data, match)
@@ -234,7 +246,8 @@ export const paidByItself = (data: PanelDashboard) =>
 /** "A pagar" never looks complete while a part of it could not be read. */
 export function toPayNow(data: PanelDashboard) {
   const invoicesMissing = failed(data, 'invoices');
-  const billsMissing = failed(data, 'recurrences');
+  // Either way some bill of the month may not be counted.
+  const billsMissing = failed(data, 'recurrences') || failed(data, 'detected');
   // The server's toPay already counts what is left of each invoice, the bank's payment included.
   const left = data.invoices.reduce((sum, invoice) => sum + invoiceAmounts(invoice).left, 0);
   const missing = [invoicesMissing && 'as faturas', billsMissing && 'as contas fixas'].filter(Boolean).join(' e ');

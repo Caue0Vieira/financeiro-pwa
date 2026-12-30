@@ -234,7 +234,10 @@ export function assistantFacts(data: Dashboard, topics: readonly AssistantTopic[
   const sections: Record<AssistantTopic, () => string> = {
     budget: () => "Orçamento " + data.month + ": recebido " + money(data.received) +
       ", gastos " + money(data.expenses) + ", a pagar " + money(data.toPay) + (failed(data, "invoices") ? " (sem as faturas)" : "") +
-      ", sobra prevista " + money(data.projectedSurplus) + ", limite " + money(data.budget) +
+      (data.upcoming.some((entry) => entry.maybePaid && entry.kind === "expense") ? " (inclui conta que talvez já esteja paga)" : "") +
+      (data.upcoming.some((entry) => entry.maybePaid && entry.kind === "income") ? " (receita que talvez já tenha caído não foi somada de novo)" : "") +
+      ", sobra prevista " + money(data.projectedSurplus) + (data.budget ? ", limite " + money(data.budget) : ", sem limite definido") +
+      (data.budgetSource?.kind === "estimate" ? " (referência calculada pelo app, não definida pelo usuário)" : "") +
       ". Categorias: " + rows(data.categories, (item) => item.name + " " + money(item.amount)),
     bills: () => "Faturas " + data.month + ": " + (failed(data, "invoices") ? invoicesNotLoaded
       : rows(data.invoices.filter((item) => invoiceAmounts(item).left > 0 || invoiceAmounts(item).unconfirmed > 0),
@@ -245,7 +248,7 @@ export function assistantFacts(data: Dashboard, topics: readonly AssistantTopic[
         " (" + (item.installmentNumber ?? "?") + "/" + (item.installmentCount ?? "?") + ")") +
       ". Recorrências de despesa ativas: " + rows(data.recurrences.filter((item) => item.kind === "expense" &&
         item.startMonth <= data.month && (!item.endMonth || item.endMonth >= data.month)),
-      (item) => item.description + " " + money(Math.abs(item.amount))),
+      (item) => item.description + " " + money(Math.abs(item.amount)) + (item.detected?.cadence === "yearly" ? " por ano" : "")),
     goals: () => "Meta mensal " + money(data.goal) + ". Metas: " +
       rows(data.targets, (item) => item.name + " " + money(item.saved) + " de " + money(item.amount)),
     portfolio: () => "Carteira registrada: " + money(data.invested) +

@@ -73,7 +73,9 @@ export interface PurchaseSimulation {
   assumptions: string[];
 }
 
-const activeIn = (rule: Recurrence, month: string) => rule.startMonth <= month && (!rule.endMonth || rule.endMonth >= month);
+const activeIn = (rule: Recurrence, month: string) => rule.startMonth <= month && (!rule.endMonth || rule.endMonth >= month)
+  // A yearly charge found at the bank is in the month it renews, not in every month after it.
+  && (rule.detected?.cadence !== "yearly" || rule.startMonth === month);
 const mean = (values: number[]) => (values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0);
 
 /** Averages of the closed months in the trend (the current one is still incomplete). */
@@ -113,9 +115,9 @@ function baselineOf(data: Dashboard) {
 function assumptionsOf(baseline: Baseline) {
   const notes = [
     baseline.usesRules
-      ? "Renda: receitas recorrentes cadastradas."
+      ? "Renda: receitas recorrentes (cadastradas ou achadas no banco)."
       : `Renda: média dos últimos ${baseline.history.months || 0} meses fechados.`,
-    "Gastos fixos: contas recorrentes cadastradas.",
+    "Gastos fixos: contas recorrentes (cadastradas ou achadas no banco).",
     "Parcelas: as que já estão em andamento, até a última.",
     `Gasto variável: média dos últimos ${baseline.history.months || 0} meses, sem fixos e parcelas.`,
   ];
@@ -269,7 +271,7 @@ export function financialSummary(data: Dashboard) {
   const lines = [
     `RESUMO FINANCEIRO (mês ${data.month}, valores do app)`,
     `Recebido no mês: ${brl(data.received)} de ${brl(data.expectedIncome)} esperados. Gastos no mês: ${brl(data.expenses)}. Ainda a pagar: ${brl(data.toPay)}${failed(data, "invoices") ? " (sem as faturas)" : ""}. Sobra prevista: ${brl(data.projectedSurplus)}.`,
-    data.budget > 0 ? `Orçamento de gastos do mês: ${brl(data.budget)}.` : `Sem orçamento de gastos definido.`,
+    data.budget > 0 ? `Orçamento de gastos do mês: ${brl(data.budget)}${data.budgetSource?.kind === "estimate" ? " (referência calculada pelo app, não definida pelo usuário)" : ""}.` : `Sem orçamento de gastos definido.`,
     data.goal > 0 ? `Meta mensal de economia: ${brl(data.goal)}.` : `Sem meta mensal de economia.`,
     history.months
       ? `Média dos últimos ${history.months} meses fechados: renda ${brl(history.income)}, gastos ${brl(history.expenses)}.`

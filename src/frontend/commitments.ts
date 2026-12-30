@@ -1,11 +1,40 @@
-import type { Dashboard, Entry, Recurrence } from "../contracts.ts";
+import type { Dashboard, DetectedSubscription, Entry, Recurrence } from "../contracts.ts";
 import { shiftMonth } from "../date.ts";
+import { sameBill } from "../detected.ts";
 import { invoicesSummary } from "./invoiceAmounts.ts";
+
+/**
+ * With a bank connected the app finds the bills by itself: typing one stays possible, out of the way.
+ */
+export const bankConnected = (data: Pick<Dashboard, "accounts" | "cards"> & { banks?: unknown[] }) =>
+  Boolean(data.banks?.length) || data.accounts.some((account) => account.balance !== undefined) || data.cards.some((card) => card.connected);
 
 /** Subscriptions are recurring expenses in the "Assinaturas" category, the same one merchants and imports use. */
 export const SUBSCRIPTION_CATEGORY = "Assinaturas";
 export const isSubscription = (category: string) =>
   category.trim().toLocaleLowerCase("pt-BR") === SUBSCRIPTION_CATEGORY.toLocaleLowerCase("pt-BR");
+
+/**
+ * What the subscriptions screen lists as running, the same the bills count: the typed ones and, of
+ * those found at the bank, the ones no typed bill covers (never twice). A yearly plan paid in
+ * installments is listed only there: the bills show its installments.
+ */
+export function listedSubscriptions(
+  found: DetectedSubscription[],
+  rules: Recurrence[],
+  counted: string[] | undefined,
+  month: string,
+) {
+  const running = rules.filter((rule) => !rule.detected && (!rule.endMonth || rule.endMonth >= month));
+  return {
+    typed: running.filter((rule) => rule.kind === "expense" && isSubscription(rule.category)),
+    found: found.filter((item) => (item.status === "suggested" || item.status === "confirmed")
+      // The bills already say which ones they count; without them (and for yearly plans) the names say it.
+      && (counted && !item.installments ? counted.includes(item.key) : !running.some((rule) => sameBill(rule, {
+        name: item.name, kind: "expense", amount: item.amount, day: Number(item.lastDate.slice(8, 10)), category: SUBSCRIPTION_CATEGORY,
+      }) === "same"))),
+  };
+}
 
 const isOutflow = (entry: Entry) => entry.kind === "expense" || entry.kind === "refund";
 
@@ -35,6 +64,9 @@ export function recurringGroups(data: Pick<Dashboard, "recurrences" | "upcoming"
   for (const items of Object.values(groups)) items.sort((a, b) => a.rule.day - b.rule.day);
   return groups;
 }
+
+/** What is listed as coming up: an income with nothing left to receive only shows in the fixed ones. */
+export const dueSoon = (upcoming: Entry[]) => upcoming.filter((entry) => entry.amount !== 0);
 
 /** Monthly cost of the rules already running in the month (positive cents). */
 export const monthlyTotal = (items: RecurringItem[]) =>

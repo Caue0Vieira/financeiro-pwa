@@ -100,6 +100,7 @@
   background: var(--accent-soft);
 }
 .commitments-summary h2 { font-size: .9rem; }
+.commitments-summary > div > small { display: block; margin-top: 4px; font-size: .76rem; }
 .commitments-summary > div > strong {
   display: block;
   margin-top: 4px;
@@ -717,3 +718,20 @@
 .position-more { width: 100%; margin-top: 8px; }
 .portfolio-plan { justify-content: space-between; }
 .portfolio-connect { margin-bottom: 10px; }
+
+/* Found in the bank's history, and typing by hand out of the way. */
+.commitment-by-hand { justify-self: center; align-self: center; color: var(--muted); font-size: .82rem; }
+.commitment-dismissed > summary { cursor: pointer; font-weight: 640; font-size: .86rem; }
+.commitment-dismissed ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.commitment-dismissed li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.commitment-dismissed li + li { border-top: 1px solid var(--line); }
+.commitment-dismissed li > span { min-width: 0; overflow-wrap: anywhere; }
+.commitment-dismissed p, .commitment-dismissed li > span { font-size: .8rem; }
+.commitment-dismissed li > button { flex: 0 0 auto; }
+.commitment-dismissed p { margin: 8px 0 0; }
+.detected-amount { margin: 0; font-size: 1.35rem; font-weight: 720; }
+.detected-charges { margin: 0 0 12px; padding: 0; list-style: none; }
+.detected-charges li { display: flex; justify-content: space-between; gap: 10px; padding-block: 8px; }
+.detected-charges li + li { border-top: 1px solid var(--line); }
+.detected-cancel { display: block; min-height: 44px; margin: 4px auto -8px; color: var(--muted); font-size: .82rem; }
+.budget-card .panel-head small { display: block; max-width: 34ch; margin-top: 4px; font-size: .78rem; opacity: .85; }

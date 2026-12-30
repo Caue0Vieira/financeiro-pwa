@@ -1,5 +1,6 @@
 import type { DetectedSubscription, SubscriptionStatus } from './contracts.ts';
 import { addDays, dateInMonth, shiftMonth } from './date.ts';
+import { isBillNotSubscription } from './household.ts';
 import { descriptionKey } from './worker/categorize.ts';
 
 /**
@@ -50,6 +51,20 @@ function seriesOf(charges: Charge[]) {
   return series;
 }
 
+/** The run that ends at the latest charge, joined to the one before it when only the price changed. */
+function latestSeries(charges: Charge[]) {
+  const series = seriesOf(charges);
+  if (series.length > 2) return series;
+  const before = charges.slice(0, charges.indexOf(series[0]));
+  if (before.length < 3) return series;
+  const old = seriesOf(before);
+  const previous = old[old.length - 1];
+  const gap = days(previous.date, series[0].date);
+  const ratio = series[0].amount / previous.amount;
+  return old.length >= 3 && cadenceOf(old) === 'monthly' && gap >= 24 && gap <= 38 && ratio >= 0.5 && ratio <= 2
+    ? [...old, ...series] : series;
+}
+
 export function detectSubscriptions(
   groups: ChargeGroup[],
   decisions: Map<string, SubscriptionStatus>,
@@ -76,7 +91,7 @@ export function detectSubscriptions(
     if (!charges.length) continue;
     charges.sort((a, b) => a.date.localeCompare(b.date) || a.amount - b.amount);
     const decision = decisions.get(key);
-    const series = seriesOf(charges);
+    const series = latestSeries(charges);
     const last = series[series.length - 1];
     const pattern = cadenceOf(series);
     let cadence = pattern;
@@ -89,6 +104,10 @@ export function detectSubscriptions(
     if (!cadence && decision === 'confirmed' && last.date >= addDays(today, -45)) cadence = 'monthly';
     // Cancelled ones stay listed (it stopped charging, which is the point) to show what was saved.
     if (decision === 'cancelled') cadence = pattern ?? 'monthly';
+    // Monthly rent, power or a Pix to the same person is a fixed bill (src/detected.ts), not a subscription.
+    if (cadence === 'monthly' && !decision && isBillNotSubscription(description)) continue;
+    // It counts without being confirmed, so two monthly charges are only enough when they are equal.
+    if (cadence === 'monthly' && !decision && series.length < 3 && Math.abs(last.amount - series[0].amount) >= series[0].amount * priceChangeShare) continue;
     if (!cadence) continue;
 
     const previous = series.length > 1 ? series[series.length - 2] : undefined;
@@ -106,6 +125,7 @@ export function detectSubscriptions(
       lastDate: last.date,
       nextDate: dateInMonth(shiftMonth(last.date.slice(0, 7), months), Number(last.date.slice(8, 10))),
       charges: series.length,
+      recent: series.slice(-3).reverse(),
       // New: it started charging in the last two months and the user hasn't decided yet.
       isNew: !decision && charges[0].date >= addDays(today, -62),
       status: decision ?? 'suggested',

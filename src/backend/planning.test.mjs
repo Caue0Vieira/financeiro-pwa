@@ -11,7 +11,14 @@ test('monthly budgets are independent of the savings target and of other months'
   const after = await service.dashboard(month);
   assert.equal(after.budget, 320000);
   assert.equal(after.goal, before.goal);
-  assert.equal((await service.dashboard(shiftMonth(month, -1))).budget, 0);
+  // An earlier month never takes a later value: it gets the app's reference, said to be one.
+  const earlier = await service.dashboard(shiftMonth(month, -1));
+  assert.notEqual(earlier.budget, 320000);
+  assert.equal(earlier.budgetSource?.kind, 'estimate');
+  // A later month without its own value carries the last one the user set.
+  const later = await service.dashboard(shiftMonth(month, 2));
+  assert.equal(later.budget, 320000);
+  assert.deepEqual(later.budgetSource, { kind: 'carried', month });
 });
 
 test('personal goals and their deposits are tracked separately', async () => {

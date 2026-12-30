@@ -8,6 +8,7 @@ import { Icon, PageHeading } from "../components/common";
 import { HistoryChart } from "../components/HistoryChart";
 import { PositionSheet } from "../components/PositionSheet";
 import { appliedTotal, staleLabel } from "../../investments/totals";
+import { bankConnected } from "../commitments";
 import { dateLabel, money, monthName } from "../format";
 import type { FinanceCommands, OpenEditor } from "../types";
 import { movementLabel, portfolioAllocation } from "../assistantContext";
@@ -48,6 +49,7 @@ export default function Investments({ data, setModal, commands, onConnections, o
   const lockedUntil = useRef(0);
   const online = useOnline();
   const allocation = portfolioAllocation(data);
+  const connected = bankConnected(data);
   const today = todayInSaoPaulo();
   const from = range ? shiftMonth(today.slice(0, 7), 1 - range) + "-01" : "";
   const series = data.valuations.filter(({ date }) => date >= from);
@@ -209,7 +211,7 @@ export default function Investments({ data, setModal, commands, onConnections, o
           {excluded > 0 && <p className="stale-total">Não inclui {excluded} {excluded === 1 ? "ativo" : "ativos"}</p>}
           {stale && <p className="stale-total">{stale}</p>}
         </header>
-        <HistoryChart series={series} name="Patrimônio" empty="Registre avaliações em datas diferentes para ver a evolução." />
+        <HistoryChart series={series} name="Patrimônio" empty={connected ? "A evolução aparece depois de alguns dias de dados do banco." : "Registre avaliações em datas diferentes para ver a evolução."} />
       </section>
       <div className="segmented period-tabs portfolio-tabs" role="group" aria-label="Período da carteira">
         {ranges.map(([value, label]) => (
@@ -233,7 +235,7 @@ export default function Investments({ data, setModal, commands, onConnections, o
       {current === "portfolio" && <section className="panel screen-list portfolio-list">
         <header className="panel-head">
           <h2>Sua carteira</h2>
-          <button className="button secondary" onClick={() => setModal({ type: "investment" })}><Icon name="plus" size={16} /> Adicionar</button>
+          {!connected && <button className="button secondary" onClick={() => setModal({ type: "investment" })}><Icon name="plus" size={16} /> Adicionar</button>}
         </header>
         {allocation.some(({ label }) => label !== "Sem classe") && (
           <p className="portfolio-note">{allocation.map(({ label, share }) =>
@@ -319,6 +321,9 @@ export default function Investments({ data, setModal, commands, onConnections, o
         {upcomingMaturities.length > 0 && <p className="portfolio-note">
           Vencem em até 30 dias: {upcomingMaturities.map((item) => `${item.name} (${dateLabel(item.maturesOn!)})`).join(", ")}
         </p>}
+        {connected && <button type="button" className="text-button commitment-by-hand" onClick={() => setModal({ type: "investment" })}>
+          Cadastrar um investimento à mão
+        </button>}
       </section>}
       {opened && (
         <PositionSheet item={opened} onClose={() => { setOpenAsset(""); setFocusNext(`position:${opened.id}`); }}>
@@ -350,7 +355,7 @@ export default function Investments({ data, setModal, commands, onConnections, o
       {current === "movements" && <section className="panel screen-list">
         <header className="panel-head">
           <h2>Movimentações</h2>
-          <button className="button secondary" onClick={() => setModal({ type: "investment-movement" })}><Icon name="plus" size={16} /> Registrar</button>
+          {!connected && <button className="button secondary" onClick={() => setModal({ type: "investment-movement" })}><Icon name="plus" size={16} /> Registrar</button>}
         </header>
         {yielded && movements.length > 0 && (
           <p className="portfolio-note">Fluxo líquido registrado entre avaliações {money(yielded.cashIn)} ·
@@ -371,6 +376,9 @@ export default function Investments({ data, setModal, commands, onConnections, o
           {allMovements ? "Ver menos" : `Ver todas (${Math.min(movements.length, 30)})`}
         </button>}
         {allMovements && movements.length > 30 && <p className="portfolio-note">Mostrando as 30 movimentações mais recentes do período.</p>}
+        {connected && <button type="button" className="text-button commitment-by-hand" onClick={() => setModal({ type: "investment-movement" })}>
+          Registrar movimentação à mão
+        </button>}
       </section>}
     </>
   );

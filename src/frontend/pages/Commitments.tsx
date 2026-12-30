@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from "react";
-import type { Invoice } from "../../contracts";
+import type { Invoice, SameBill } from "../../contracts";
 import type { PanelDashboard as Dashboard } from "../../backend/panel";
 import { MatchQuestion, MatchSheets, OldDataNotice, PartError, type MatchSheet } from "../components/BankNumbers";
-import { failed, matchFor, paidBills, questions, shortDay, toPayNow } from "../numbers";
+import { failed, matchFor, paidBills, questions, shortDay, toPayNow, totalDoubts } from "../numbers";
 import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
 import { BankIcon } from "../components/BankIcon";
@@ -10,6 +10,7 @@ import { billSituation } from "../bill";
 import { invoiceAmounts, invoicesSummary, linkable } from "../invoiceAmounts";
 import { EntryBadge, Entries, Icon, LeftOfTotal, PageHeading } from "../components/common";
 import {
+  bankConnected,
   installmentPlans,
   monthBreakdown,
   monthlyTotal,
@@ -95,7 +96,9 @@ export default function Commitments({
   const invoicesFailed = failed(data, "invoices");
   const billsFailed = failed(data, "recurrences");
   const toPay = toPayNow(data);
+  const doubts = totalDoubts(data);
   const bills = paidBills(data);
+  const connected = bankConnected(data);
   const paidTotal = bills.reduce((sum, bill) => sum + bill.amount, 0);
   const question = questions(data, matchActions.hidden)[0];
   const breakdown = { ...monthBreakdown(data), ...(invoicesFailed && { invoices: 0 }) };
@@ -129,17 +132,18 @@ export default function Commitments({
       <OldDataNotice data={data} />
       <PageHeading
         title="Contas a pagar"
-        action={
+        action={connected ? undefined : (
           <button className="button" disabled={!online} onClick={() => setModal({ type: "commitment" })}>
             <Icon name="plus" size={16} /> Nova conta
           </button>
-        }
+        )}
       />
       <div className="screen-stack commitments">
         <section className="panel commitments-summary" aria-label="Resumo do mês">
           <div>
             <h2>{toPay.title}</h2>
             <strong>{money(toPay.value)}</strong>
+            {doubts && <small className="evo-warn">{doubts}</small>}
           </div>
           {monthControl}
           {breakdownTotal > 0 ? (
@@ -187,6 +191,11 @@ export default function Commitments({
           </section>
         )}
         {question && <MatchQuestion data={data} match={question} actions={matchActions} />}
+        {failed(data, "detected") && (
+          <section className="panel">
+            <PartError onRetry={refresh}>O histórico do banco não veio. As contas que o app acha sozinho ficaram de fora do total.</PartError>
+          </section>
+        )}
 
         {billsFailed ? (
           <section className="panel commitment-section">
@@ -269,6 +278,12 @@ export default function Commitments({
             {rows.recurring(income, true)}
           </Collapsible>
         )}
+
+        {connected && (
+          <button type="button" className="text-button commitment-by-hand" disabled={!online} onClick={() => setModal({ type: "commitment" })}>
+            Cadastrar uma conta à mão
+          </button>
+        )}
       </div>
       <MatchSheets data={data} sheet={sheet} bills={bills} actions={matchActions} open={setSheet} />
     </>
@@ -286,6 +301,8 @@ export function CommitmentDetail({
   openBill,
   refresh,
   confirmPaid,
+  onRestore,
+  onSeparate,
 }: {
   view: CommitmentView;
   data: Dashboard;
@@ -297,12 +314,22 @@ export function CommitmentDetail({
   openBill: OpenBill;
   refresh: () => Promise<void>;
   confirmPaid: ConfirmPaid;
+  /** Counts again something the user had said is not a fixed bill or income. */
+  onRestore: (key: string, name: string) => void;
+  /** A typed bill and a found one counted once are in fact two. */
+  onSeparate: (pair: SameBill) => void;
 }) {
   const online = useOnline();
   const [sheet, setSheet] = useState<MatchSheet | null>(null);
   const { groups, plans, oneOff, otherCardEntries } = commitmentData(data);
   const rows = rowRenderers(data, setModal, { open: setSheet, hidden: matchActions.hidden }, openBill, confirmPaid, online);
   const { title, addLabel, mode } = views[view];
+  // Typing one by hand leaves the top of the screen when the bank already brings them.
+  const byHand = mode && view !== "oneOff" && bankConnected(data);
+  const dismissed = view === "fixed" || view === "income"
+    ? (data.dismissedBills ?? []).filter((item) => item.income === (view === "income")) : [];
+  const together = view === "fixed" || view === "subscriptions" || view === "income"
+    ? (data.together ?? []).filter((pair) => (pair.income ? "income" : pair.subscription ? "subscriptions" : "fixed") === view) : [];
   if (placeholder) return (
     <>
       <PageHeading title={title} />
@@ -318,18 +345,17 @@ export function CommitmentDetail({
   if (view === "fixed" || view === "subscriptions" || view === "income") {
     const items = groups[view];
     const monthly = monthlyTotal(items);
+    // A yearly charge counts whole in its month; the average per month is on the subscriptions screen.
     detail = items.length
-      ? view === "subscriptions"
-        ? `${money(monthly)} por mês · ${money(monthly * 12)} por ano`
-        : `${money(monthly)} por mês`
+      ? view === "subscriptions" ? `${money(monthly)} neste mês` : `${money(monthly)} por mês`
       : undefined;
     body = items.length ? rows.recurring(items) : (
       <p className="empty">
         {view === "fixed"
-          ? "Aluguel, internet, escola: contas que vencem todo mês aparecem aqui."
+          ? "Aluguel, luz, internet: o que se repete no banco aparece aqui sozinho, depois de uns três meses."
           : view === "subscriptions"
-            ? "Cadastre streaming, apps e clubes para ver quanto custam no ano."
-            : "Salário e outras receitas que entram todo mês aparecem aqui."}
+            ? "Streaming, apps e clubes aparecem aqui sozinhos quando o banco mostra a cobrança se repetindo."
+            : "Salário e outras receitas que se repetem no banco aparecem aqui sozinhos."}
       </p>
     );
   } else if (view === "installments") {
@@ -370,7 +396,7 @@ export function CommitmentDetail({
         title={title}
         description={detail}
         action={
-          mode && (
+          mode && !byHand && (
             <button className="button screen-heading-action" onClick={() => setModal({ type: "commitment", mode })} aria-label={addLabel}>
               <Icon name="plus" size={16} /> <span>Adicionar</span>
             </button>
@@ -379,7 +405,49 @@ export function CommitmentDetail({
       />
       <div className="screen-stack commitments">
         <div className="commitment-detail-month">{monthControl}</div>
+        {failed(data, "detected") && (
+          <section className="panel">
+            <PartError onRetry={refresh}>O histórico do banco não veio: o que o app acha sozinho não está na lista.</PartError>
+          </section>
+        )}
         <section className="panel screen-list commitment-section">{body}</section>
+        {together.length > 0 && (
+          <details className="panel commitment-dismissed">
+            <summary>Somadas uma vez só ({together.length})</summary>
+            <p className="subtle">Parecem a mesma conta pelo valor e pelo dia, então entram uma vez no total.</p>
+            <ul>
+              {together.map((pair) => (
+                <li key={pair.key}>
+                  <span>{pair.ruleName} (cadastrada) e {pair.name} (banco, {money(pair.amount)})</span>
+                  <button type="button" className="text-button" disabled={!online} onClick={() => onSeparate(pair)}>
+                    São duas contas
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {dismissed.length > 0 && (
+          <details className="panel commitment-dismissed">
+            <summary>Não contadas ({dismissed.length})</summary>
+            <ul>
+              {dismissed.map((item) => (
+                <li key={item.key}>
+                  <span>{item.name}</span>
+                  <button type="button" className="text-button" disabled={!online} onClick={() => onRestore(item.key, item.name)}>
+                    Voltar a contar
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {byHand && (
+          <button type="button" className="text-button commitment-by-hand" disabled={!online}
+            onClick={() => setModal({ type: "commitment", mode })} aria-label={addLabel}>
+            Cadastrar à mão
+          </button>
+        )}
       </div>
       <MatchSheets data={data} sheet={sheet} bills={paidBills(data)} actions={matchActions} open={setSheet} />
     </>
@@ -420,6 +488,7 @@ function rowRenderers(data: Dashboard, setModal: OpenEditor, matches: Matches, o
             item={item}
             cardName={cardName(item.rule.cardId)}
             month={data.month}
+            joined={data.together?.filter((pair) => pair.ruleId === item.rule.id).map((pair) => pair.name)}
             state={state}
             proof={Boolean(sheet)}
             onOpen={() => (sheet ? matches.open(sheet) : setModal({ type: "recurrence", item: item.rule }))}
@@ -552,6 +621,7 @@ function RecurringRow({
   item,
   cardName,
   month,
+  joined,
   state,
   proof,
   onOpen,
@@ -559,6 +629,8 @@ function RecurringRow({
   item: RecurringItem;
   cardName?: string;
   month: string;
+  /** Bills found at the bank that this typed one is counted together with. */
+  joined?: string[];
   state: ReturnType<typeof billState>;
   /** The tap opens what happened, not the editor. */
   proof: boolean;
@@ -576,13 +648,21 @@ function RecurringRow({
   const detail = [
     rule.cardId && (cardName ? cardLabel(cardName) : "Cartão excluído"),
     status,
+    pending && rule.detected?.variable && "valor estimado",
+    rule.detected?.cadence === "yearly" && "anual",
     pending && rule.autoRecord && "lança sozinho",
     laterInvoice && `fatura de ${monthOnly(laterInvoice)}`,
     rule.endMonth && `até ${shortMonth(rule.endMonth)}`,
+    joined?.length && `somada uma vez com ${joined.join(" e ")}`,
   ].filter(Boolean).join(" · ");
+  // A payment that may be this bill: said on the row, and it stays to pay.
+  // Money that may have come in is not counted again: the row says what still is.
+  const missing = !income || !pending ? "" : pending.amount ? `falta ${money(pending.amount)}` : "nada falta";
+  const maybe = pending?.maybePaid && state?.kind !== "ask"
+    ? `Talvez já ${income ? "recebida" : "paga"}: ${money(pending.maybePaid.amount)} em ${shortDay(pending.maybePaid.date)}${missing && ` · ${missing}`}` : null;
   const amount = money(Math.abs(state?.kind === "paid" ? state.match.entry.amount : rule.amount));
   const said = state?.kind === "paid" ? `${income ? "Recebido" : "Paga"} sozinha em ${shortDay(state.match.entry.date)}`
-    : state?.kind === "ask" ? `${income ? "Parece recebida" : "Parece paga"} · confirmar${proof ? "" : " acima"}`
+    : state?.kind === "ask" ? `${income ? "Parece recebida" : "Parece paga"} · confirmar${proof ? "" : " acima"}${missing && ` · ${missing}`}`
     : state?.kind === "undone" && pending ? `${income ? (pending.date < todayInSaoPaulo() ? "Era para" : "Entra")
       : pending.date < todayInSaoPaulo() ? "Venceu" : "Vence"} ${shortDay(pending.date)} · você disse que não é`
     : null;
@@ -590,7 +670,7 @@ function RecurringRow({
     <button
       className="transaction card-row commitment-row"
       onClick={onOpen}
-      aria-label={`${rule.description}, ${amount} por mês, ${said ?? detail}. ${proof ? "Ver o que aconteceu" : "Editar"}`}
+      aria-label={`${rule.description}, ${amount} por ${rule.detected?.cadence === "yearly" ? "ano" : "mês"}, ${said ?? detail}${maybe ? `. ${maybe}` : ""}. ${proof ? "Ver o que aconteceu" : rule.detected ? "Ver detalhes" : "Editar"}`}
     >
       <EntryBadge entry={rule} />
       <span className="transaction-info">
@@ -602,6 +682,7 @@ function RecurringRow({
         ) : (
           <span className={started && !pending ? "commitment-done" : undefined}>{detail}</span>
         )}
+        {maybe && <span className="evo-warn">{maybe}</span>}
       </span>
       <span className={`transaction-amount${income ? " income" : ""}`}>{income ? `+ ${amount}` : amount}</span>
       <Icon name="chevronRight" size={15} />

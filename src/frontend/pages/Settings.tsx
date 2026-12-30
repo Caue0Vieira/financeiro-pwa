@@ -10,7 +10,7 @@ import { OpenFinanceGuide, OpenFinanceProblems } from "../components/OpenFinance
 import { usePhotoEditor } from "../components/PhotoEditor";
 import { PushSettings } from "../components/PushSettings";
 import { SettingsRow } from "../components/SettingsRow";
-import { savingName, useSavingName } from "../savingName";
+import { saveName, useSavingName } from "../savingName";
 import { themeLabels, useTheme, type Theme } from "../theme/ThemeProvider";
 import type { FinanceCommands, Page, SettingsPage } from "../types";
 
@@ -94,14 +94,14 @@ function Personal({ data, commands, preview, email, showNotice }: Props) {
         onSubmit={async (event) => {
           event.preventDefault();
           try {
-            await savingName(async () => {
-              await commands.saveProfile(name);
-              await commands.refresh();
+            await saveName(name, {
+              save: (signal) => commands.saveProfile(name, undefined, signal),
+              refresh: commands.refresh,
             });
             setTyped(undefined);
             showNotice("Perfil atualizado.");
           } catch (error) {
-            showNotice(error instanceof Error ? error.message : "Não foi possível atualizar o perfil.", "error");
+            showNotice(error instanceof Error && error.message ? error.message : "Não foi possível atualizar o perfil.", "error");
           }
         }}
       >

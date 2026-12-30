@@ -1,6 +1,7 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { PushNotifications, PushPreferences } from "../../contracts";
 import { defaultPreferences } from "../../notices";
+import { TimeLimit, withLimit } from "../limit";
 import { preferenceSaver, turnOff } from "../preferenceSaver";
 import { currentDevice, demoEndpoint, isAppleMobile, pushSupport, subscribe, subscriptionKeys, workerRegistration } from "../push";
 import MoneyField from "./MoneyField";
@@ -34,8 +35,8 @@ const groups: { title: string; switches: { key: Key; label: string; detail: stri
   },
 ];
 
-/** Saves still on the way when the screen was left: reading waits for them. */
-const onTheWay = new WeakMap<PushNotifications, Promise<void>>();
+/** Kept while something is on the way, so reopening the screen never starts a second queue. */
+const savers = new WeakMap<PushNotifications, { endpoint: string; saver: ReturnType<typeof preferenceSaver> }>();
 
 /** Perfil → Notificações: turns Web Push on for this device and picks the notices it gets. */
 export function PushSettings({
@@ -52,41 +53,59 @@ export function PushSettings({
   const online = useOnline();
   /** What is typed in the minimum amount; saved once it is a valid amount. */
   const [minimum, setMinimum] = useState<number>();
-  const saver = useRef<ReturnType<typeof preferenceSaver>>(undefined);
-  const turningOff = useRef(false);
   const apple = isAppleMobile(currentDevice());
 
   // Leaving the screen sends an amount still waiting instead of losing it.
-  useEffect(() => () => {
-    saver.current?.flush();
-    if (saver.current) onTheWay.set(push, saver.current.settled());
-  }, [push]);
+  useEffect(() => () => savers.get(push)?.saver.flush(), [push]);
+
+  /** What a saver tells the screen that is open. */
+  const screen = {
+    show: (preferences: PushPreferences) => setState((current) => (current.status === "on" ? { ...current, preferences } : current)),
+    fail: (failed: Partial<PushPreferences>) => {
+      // The field goes back to showing the amount that is stored.
+      if ("largeExpenseMin" in failed) setMinimum(undefined);
+      showNotice("Não foi possível salvar a preferência. Tente de novo.", "error");
+    },
+  };
 
   useEffect(() => {
     let active = true;
     const settle = (next: State) => {
       if (active) setState(next);
     };
-    (async () => {
-      await onTheWay.get(push);
+    // One limit for the whole opening, however many requests it takes.
+    withLimit(async (signal) => {
+      const done = (next: State) => {
+        if (!signal.aborted) settle(next);
+      };
+      /** A save still on the way is what the screen shows: reading now would show the value before it. */
+      const open = async (endpoint: string) => {
+        const kept = savers.get(push);
+        if (kept?.endpoint === endpoint && kept.saver.busy()) {
+          kept.saver.watch(screen);
+          return kept.saver.view();
+        }
+        savers.delete(push);
+        return push.preferences(endpoint, signal);
+      };
       const support = pushSupport(currentDevice());
-      if (support !== "supported") return settle({ status: support });
-      if (Notification.permission === "denied") return settle({ status: "denied" });
+      if (support !== "supported") return done({ status: support });
+      if (Notification.permission === "denied") return done({ status: "denied" });
       if (preview) {
-        const preferences = await push.preferences(demoEndpoint);
-        return settle(preferences && Notification.permission === "granted"
+        const preferences = await open(demoEndpoint);
+        return done(preferences && Notification.permission === "granted"
           ? { status: "on", endpoint: demoEndpoint, preferences }
           : { status: "off" });
       }
       const registration = await navigator.serviceWorker.getRegistration();
       const subscription = await registration?.pushManager.getSubscription();
-      if (!subscription) return settle({ status: (await push.publicKey()) ? "off" : "unavailable" });
-      const preferences = await push.preferences(subscription.endpoint);
-      if (preferences) return settle({ status: "on", endpoint: subscription.endpoint, preferences });
+      if (!subscription) return done({ status: (await push.publicKey()) ? "off" : "unavailable" });
+      const preferences = await open(subscription.endpoint);
+      if (preferences) return done({ status: "on", endpoint: subscription.endpoint, preferences });
       // Subscribed in the browser but not saved (e.g. another account): save it again.
-      await push.save(subscriptionKeys(subscription), defaultPreferences);
-      settle({ status: "on", endpoint: subscription.endpoint, preferences: defaultPreferences });
-    })().catch(() => settle({ status: navigator.onLine ? "off" : "unavailable" }));
+      await push.save(subscriptionKeys(subscription), defaultPreferences, signal);
+      done({ status: "on", endpoint: subscription.endpoint, preferences: defaultPreferences });
+    }).catch((error) => settle({ status: error instanceof TimeLimit || !navigator.onLine ? "unavailable" : "off" }));
     return () => {
       active = false;
     };
@@ -128,46 +147,38 @@ export function PushSettings({
 
   const deactivate = () => run(async () => {
     if (state.status !== "on") return;
-    // No save may bring the subscription back: what is waiting goes first and no other starts.
-    turningOff.current = true;
-    try {
-      saver.current?.flush();
-      await saver.current?.settled();
-      const registration = preview ? undefined : await navigator.serviceWorker.getRegistration();
-      const subscription = await registration?.pushManager.getSubscription();
-      await turnOff({
-        unsubscribe: subscription ? () => subscription.unsubscribe() : undefined,
-        remove: () => push.remove(state.endpoint),
-        off: () => {
-          saver.current = undefined;
-          setState({ status: "off" });
-        },
-      });
-      showNotice("Notificações desativadas neste aparelho.");
-    } finally {
-      turningOff.current = false;
-    }
+    const registration = preview ? undefined : await navigator.serviceWorker.getRegistration();
+    const subscription = await registration?.pushManager.getSubscription();
+    await turnOff({
+      unsubscribe: preview ? undefined : async () => (subscription ? subscription.unsubscribe() : true),
+      remove: () => withLimit((signal) => push.remove(state.endpoint, signal)),
+      off: () => {
+        savers.get(push)?.saver.stop();
+        savers.delete(push);
+        setState({ status: "off" });
+      },
+    });
+    showNotice("Notificações desativadas neste aparelho.");
   }, "Não foi possível desativar as notificações.");
 
   function change(changed: Partial<PushPreferences>, delay = 0) {
-    if (state.status !== "on" || turningOff.current) return;
+    if (state.status !== "on") return;
     const { endpoint, preferences } = state;
-    saver.current ??= preferenceSaver({
-      initial: preferences,
-      save: async (next) => {
-        const registration = preview ? undefined : await navigator.serviceWorker.getRegistration();
-        const subscription = await registration?.pushManager.getSubscription();
-        await push.save(subscription ? subscriptionKeys(subscription) : { endpoint, p256dh: "", auth: "" }, next);
-      },
-      read: () => push.preferences(endpoint),
-      show: (next) => setState((current) => (current.status === "on" ? { ...current, preferences: next } : current)),
-      fail: (failed) => {
-        // The field goes back to showing the amount that is stored.
-        if ("largeExpenseMin" in failed) setMinimum(undefined);
-        showNotice("Não foi possível salvar a preferência. Tente de novo.", "error");
-      },
-    });
-    saver.current.change(changed, delay);
+    let kept = savers.get(push);
+    if (kept?.endpoint !== endpoint) {
+      kept = {
+        endpoint,
+        saver: preferenceSaver({
+          initial: preferences,
+          // Changes the stored subscription only: a late request cannot bring a removed one back.
+          save: (next, signal) => push.update(endpoint, next, signal),
+          read: (signal) => push.preferences(endpoint, signal),
+        }),
+      };
+      kept.saver.watch(screen);
+      savers.set(push, kept);
+    }
+    kept.saver.change(changed, delay);
   }
 
   const device = (content: ReactNode) => (

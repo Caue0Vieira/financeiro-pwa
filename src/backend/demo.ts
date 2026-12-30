@@ -682,6 +682,10 @@ function demoPush(): PushNotifications {
     async publicKey() { return null; },
     async preferences(endpoint) { return devices.get(endpoint) ?? null; },
     async save({ endpoint }, preferences) { devices.set(endpoint, normalizePreferences(preferences)); },
+    async update(endpoint, preferences) {
+      if (!devices.has(endpoint)) throw new Error('');
+      devices.set(endpoint, normalizePreferences(preferences));
+    },
     async remove(endpoint) { devices.delete(endpoint); },
     async test() {
       if (typeof Notification === 'undefined' || Notification.permission !== 'granted') {

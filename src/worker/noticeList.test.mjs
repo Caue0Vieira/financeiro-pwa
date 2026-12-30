@@ -252,9 +252,9 @@ test('os oito tipos entram no banco com texto que continua certo dias depois, me
 test('a limpeza do registro de envio não apaga nenhuma linha de diagnóstico', async (t) => {
   const env = await setup(t);
   await env.sql(`insert into public.notification_log(user_id,kind,ref,sent_at) values
-    ($1,'diag_invest','000','2026-01-01'), ($1,'diag_faturas','001','2026-01-01'), ($1,'bill_due','velha','2026-01-01'), ($1,'bill_due','nova','2026-12-29')`, [owner]);
+    ($1,'diag_invest','000','2026-01-01'), ($1,'diag_faturas','001','2026-01-01'), ($1,'diag_leitura','002','2026-01-01'), ($1,'bill_due','velha','2026-01-01'), ($1,'bill_due','nova','2026-12-29')`, [owner]);
   await pruneLog(env.db, noon);
-  assert.deepEqual((await env.sql('select ref from public.notification_log order by ref')).map((row) => row.ref), ['000', '001', 'nova']);
+  assert.deepEqual((await env.sql('select ref from public.notification_log order by ref')).map((row) => row.ref), ['000', '001', '002', 'nova']);
 });
 
 const purchase = (env, userId, account, key, cents, occurred, created = '2026-12-30T14:00:00Z') => env.sql(

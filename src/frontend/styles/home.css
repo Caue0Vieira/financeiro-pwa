@@ -96,6 +96,7 @@
 /* ——— Balance card: the month (phones only) and a month still on the way ——— */
 .ic-month { display: none; }
 .home-balance-wait { width: min(180px, 60%); height: 30px; margin: 10px 0 8px; border-radius: 9px; background: #ffffff26; }
+.home-balance-none { margin: 10px 0 8px; color: inherit; font-size: 1.15rem; font-weight: 700; line-height: 30px; }
 .home-pending { grid-column: 1 / -1; min-width: 0; }
 
 /* ——— Last month's summary in one line ——— */

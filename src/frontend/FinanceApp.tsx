@@ -205,24 +205,33 @@ export default function FinanceApp({
   // Goals are watched on every load, so a deposit made from any screen can cross its target.
   useEffect(() => { observeGoals(data.targets); }, [data.targets]);
 
-  /** Opens what a notification points to (`/?abrir=…`), tapped on the phone or in the list. */
+  /** Opens what a notification points to (`/?abrir=…`), tapped on the phone or in the list. False when there is no such screen. */
   function openLink(url: string) {
     const target = pageFromLink(url);
-    if (!target) return;
+    if (!target) return false;
     const extra = linkTarget(url, data.cards);
-    if (extra?.bill) return openBill(extra.bill.cardId, extra.bill.month);
+    if (extra?.bill) {
+      openBill(extra.bill.cardId, extra.bill.month);
+      return true;
+    }
     navigate(target);
     if (extra?.summaries) setPlanningTab("analytics");
+    return true;
   }
 
   // A tapped notification while the app is open: the service worker asks for the screen.
   const openLinkRef = useRef(openLink);
   openLinkRef.current = openLink;
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
   useEffect(() => {
     const worker = navigator.serviceWorker;
     if (!worker) return;
     const onMessage = (event: MessageEvent) => {
-      if (event.data?.type === "open" && typeof event.data.url === "string") openLinkRef.current(event.data.url);
+      if (event.data?.type === "open" && typeof event.data.url === "string") {
+        // Of a kind this version does not know: the list has its text.
+        if (!openLinkRef.current(event.data.url)) navigateRef.current("notifications");
+      }
     };
     worker.addEventListener("message", onMessage);
     return () => worker.removeEventListener("message", onMessage);
@@ -440,6 +449,7 @@ export default function FinanceApp({
       <Dashboard
         data={data}
         placeholder={monthPending}
+        monthFailed={Boolean(monthProblem)}
         monthControl={monthControl}
         month={selectedMonth}
         onMonth={onMonth}

@@ -4,7 +4,7 @@ import { todayInSaoPaulo } from "../../date";
 import { Icon, PageHeading } from "../components/common";
 import { Nix } from "../components/Nix";
 import { useListLoading } from "../nix/stage";
-import { groupNotices, noticeLook, noticeTime } from "../noticeList";
+import { groupNotices, noticeLook, noticeTime, touchNotice } from "../noticeList";
 import type { NoticesState } from "../useNotices";
 import { useOnline } from "../useOnline";
 import "../styles/notices.css";
@@ -12,11 +12,11 @@ import "../styles/notices.css";
 /** The list behind the bell. Opening it reads nothing as read: only touching a notice (or "Marcar todas") does. */
 export default function Notifications({ notices, onOpen, onChoose, notify }: {
   notices: NoticesState;
-  /** Goes to what the notice is about. */
-  onOpen: (url: string) => void;
+  /** Goes to what the notice is about; false when this version has no such screen. */
+  onOpen: (url: string) => boolean;
   /** Which notices reach this phone. */
   onChoose: () => void;
-  notify: (message: string, kind: "error") => void;
+  notify: (message: string, kind: "error" | "warning") => void;
 }) {
   const online = useOnline();
   const { items, status, load } = notices;
@@ -29,9 +29,11 @@ export default function Notifications({ notices, onOpen, onChoose, notify }: {
   const groups = groupNotices(items.slice(0, notices.shown), today);
 
   function open(item: AppNotice) {
-    // Going there does not wait for it; if it fails, the notice is unread again.
-    void notices.markRead(item).catch(() => {});
-    onOpen(item.url);
+    touchNotice(item, {
+      open: onOpen,
+      markRead: notices.markRead,
+      unknown: () => notify("Feche e abra o app para ver este aviso.", "warning"),
+    });
   }
 
   return (

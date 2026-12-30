@@ -1,5 +1,7 @@
 import type { AppNotice, Notices } from '../contracts';
 import { currentMonth } from '../date.ts';
+import { silentTitle } from '../notices.ts';
+import { countJoined, joinedKind, joinNotices } from './noticeGroups.ts';
 import { noticePage } from './notices.ts';
 
 type Sample = Pick<AppNotice, 'kind' | 'title' | 'body' | 'url'>;
@@ -16,25 +18,35 @@ const samples: Sample[] = [
   { kind: 'investment_maturity', title: 'Investimento perto do vencimento', body: 'Vence em 25/11. Confira o prazo na sua carteira.', url: '/?abrir=investments' },
 ];
 
-/** More than one page, so "ver mais" shows: the first three are unread. */
-const sampleList = () => Array.from({ length: noticePage + 8 }, (_, i): AppNotice => ({
+const silent: Sample = { kind: 'investment_silent', title: silentTitle(1), body: 'Mantivemos o último valor. Confira se houve resgate.', url: '/?abrir=investments' };
+
+/** More than one page, so "ver mais" shows: the first three are unread, and so are the investments that stopped. */
+const sampleList = () => [
+  ...Array.from({ length: 7 }, (_, i): AppNotice => ({ ...silent, id: String(noticePage + 15 - i), createdAt: new Date().toISOString(), read: false })),
+  ...Array.from({ length: noticePage + 8 }, (_, i): AppNotice => ({
   ...samples[i % samples.length],
   id: String(noticePage + 8 - i),
   createdAt: new Date(Date.now() - (i * 19 + 1) * 3_600_000).toISOString(),
   read: i >= 3,
-}));
+})),
+];
 
 /** Demo: the list lives while the page is open. */
 export function demoNotices(notices: AppNotice[] = sampleList()): Notices {
   return {
     async list(after) {
       const from = after ? notices.findIndex((item) => item.id === after) + 1 : 0;
-      return { items: notices.slice(from, from + noticePage).map((item) => ({ ...item })), more: notices.length > from + noticePage };
+      const page = notices.slice(from, from + noticePage).map((item) => ({ ...item }));
+      const items = joinNotices(page, notices.filter(({ kind }) => kind === joinedKind));
+      return { items, next: notices.length > from + noticePage ? page.at(-1)!.id : undefined };
     },
-    async unread() { return notices.filter((item) => !item.read).length; },
-    async markRead(id) {
-      const item = notices.find((notice) => notice.id === id);
-      if (item) item.read = true;
+    async unread() {
+      const unread = notices.filter((item) => !item.read);
+      const joined = unread.filter(({ kind }) => kind === joinedKind);
+      return unread.length - joined.length + countJoined(joined.map(({ createdAt }) => createdAt));
+    },
+    async markRead(ids) {
+      for (const item of notices) if (ids.includes(item.id)) item.read = true;
     },
     async markAllRead() { notices.forEach((item) => { item.read = true; }); },
   };

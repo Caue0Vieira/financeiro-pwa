@@ -19,6 +19,7 @@ import type { OpenEditor, Page } from "../types";
 export default function Dashboard({
   data,
   placeholder,
+  monthFailed = false,
   monthControl,
   month,
   onMonth,
@@ -38,6 +39,8 @@ export default function Dashboard({
   data: DashboardData;
   /** Set while `data` is not the month chosen: shown in place of its numbers. */
   placeholder?: ReactNode;
+  /** The month chosen is not coming (the placeholder says why): nothing on screen looks like loading. */
+  monthFailed?: boolean;
   monthControl: ReactNode;
   /** The month chosen, which can be ahead of `data.month` while it loads. */
   month: string;
@@ -144,7 +147,9 @@ export default function Dashboard({
                 </span>
                 <MonthInput month={month} onMonth={onMonth} label="Escolher mês do saldo" />
               </label>
-              {placeholder ? <div className="home-balance-wait" aria-hidden="true" /> : <>
+              {placeholder ? monthFailed
+                ? <p className="home-balance-none">Saldo indisponível</p>
+                : <div className="home-balance-wait" aria-hidden="true" /> : <>
               <div className="home-balance-amount">
                 <strong style={{ "--amount-chars": balanceText.length } as CSSProperties}>{balanceText}</strong>
                 <button

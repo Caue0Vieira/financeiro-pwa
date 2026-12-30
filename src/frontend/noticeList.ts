@@ -3,6 +3,7 @@
  * Pure functions, so they can be tested without a browser.
  */
 import type { AppNotice } from "../contracts";
+import { idsOf } from "../backend/noticeGroups.ts";
 import { addDays, dayInSaoPaulo } from "../date.ts";
 
 /** Days the list opens on; the older ones come with "Ver mais". */
@@ -69,18 +70,34 @@ export const bellLabel = (unread: number) =>
  * if the server had not saved it yet when it answered.
  */
 export function mergeNewest(current: AppNotice[], page: AppNotice[]): { items: AppNotice[]; keptOlder: boolean } {
-  const readHere = new Set(current.filter(({ read }) => read).map(({ id }) => id));
-  const items = page.map((item) => (readHere.has(item.id) && !item.read ? { ...item, read: true } : item));
+  const readHere = new Set(current.filter(({ read }) => read).flatMap(idsOf));
+  const items = page.map((item) => (!item.read && idsOf(item).every((id) => readHere.has(id)) ? { ...item, read: true } : item));
   const last = page.at(-1);
   const meets = last ? current.findIndex(({ id }) => id === last.id) : -1;
-  const older = meets < 0 ? [] : current.slice(meets + 1);
+  // A notice of several rows that gained one is on the page under its newest: the one in hand goes.
+  const older = meets < 0 ? [] : appendOlder(page, current.slice(meets + 1)).slice(page.length);
   return { items: [...items, ...older], keptOlder: older.length > 0 };
 }
 
 /** The next page after what is in hand, without repeating anything. */
 export function appendOlder(current: AppNotice[], page: AppNotice[]): AppNotice[] {
-  const known = new Set(current.map(({ id }) => id));
+  const known = new Set(current.flatMap(idsOf));
   return [...current, ...page.filter(({ id }) => !known.has(id))];
+}
+
+/**
+ * Touching a notice: goes where it leads and marks it read. When this version of the app does not know
+ * the place (a kind that came later), it stays in the list, unread.
+ */
+export function touchNotice(item: AppNotice, act: {
+  /** False when the place is not known. */
+  open: (url: string) => boolean;
+  markRead: (item: AppNotice) => Promise<void>;
+  unknown: () => void;
+}) {
+  if (!act.open(item.url)) return act.unknown();
+  // Going there does not wait for it; if it fails, the notice is unread again.
+  void act.markRead(item).catch(() => {});
 }
 
 /** Sets `read` on the given notices (or on all of them). */

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { forgetLastNotices, lastNoticesKey, readLastNotices, saveLastNotices } from "../backend/lastNotices.ts";
-import { appendOlder, badgeText, bellLabel, firstShown, groupNotices, mergeNewest, noticeLook, noticeTime, withRead } from "./noticeList.ts";
+import { appendOlder, badgeText, bellLabel, firstShown, groupNotices, mergeNewest, noticeLook, noticeTime, touchNotice, withRead } from "./noticeList.ts";
 import { sectionOf, tabOf } from "./sections.ts";
 import { plainColor } from "./theme/themeColor.ts";
 
@@ -62,6 +62,30 @@ test("ver mais não repete aviso, e marcar não toca nos outros", () => {
   const marked = withRead([notice(3, at), notice(2, at)], new Set(["3"]), true);
   assert.deepEqual(marked.map(({ read }) => read), [true, false]);
   assert.deepEqual(withRead(marked, new Set(["3"]), false).map(({ read }) => read), [false, false]);
+});
+
+test("aviso de vários: reler não repete o que ganhou mais um, e só fica lido se todos foram lidos aqui", () => {
+  const at = "2026-12-30T12:00:00Z";
+  const joined = (id, ids, fields) => notice(id, at, { kind: "investment_silent", ids, ...fields });
+  const inHand = [notice(8, at), joined(7, ["7", "6", "5"], { read: true }), notice(4, at), notice(3, at)];
+  // O servidor respondeu antes de saber que os três foram lidos.
+  assert.equal(mergeNewest(inHand, [notice(8, at), joined(7, ["7", "6", "5"])]).items[1].read, true);
+  // Entrou o 9: o grupo mudou de lugar, está não lido e o antigo sai.
+  const merged = mergeNewest(inHand, [joined(9, ["9", "7", "6", "5"]), notice(8, at)]).items;
+  assert.deepEqual(merged.map(({ id, read }) => `${id}${read ? "l" : ""}`), ["9", "8", "4", "3"]);
+  assert.deepEqual(appendOlder(inHand, [notice(5, at), notice(2, at)]).map(({ id }) => id), ["8", "7", "4", "3", "2"]);
+});
+
+test("tocar abre e marca; destino que esta versão não conhece não marca e avisa", () => {
+  const touch = (known) => {
+    const did = [];
+    touchNotice(notice(1, "2026-12-30T12:00:00Z", { url: "/?abrir=tela-nova" }), {
+      open: (url) => { did.push(`abrir ${url}`); return known; }, markRead: async () => { did.push("lido"); }, unknown: () => did.push("aviso"),
+    });
+    return did;
+  };
+  assert.deepEqual(touch(true), ["abrir /?abrir=tela-nova", "lido"]);
+  assert.deepEqual(touch(false), ["abrir /?abrir=tela-nova", "aviso"]);
 });
 
 test("a lista abre nos últimos sete dias; sem nada recente, mostra os últimos", () => {

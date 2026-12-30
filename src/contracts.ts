@@ -602,6 +602,8 @@ export interface PushNotifications {
 /** One notice of the list behind the bell. The server writes the text; the app only marks it read. */
 export interface AppNotice {
   id: string;
+  /** Several rows shown as one notice (src/backend/noticeGroups.ts): all of them, `id` being the newest. */
+  ids?: string[];
   kind: import('./notices.ts').NoticeKind;
   title: string;
   body: string;
@@ -612,11 +614,11 @@ export interface AppNotice {
   read: boolean;
 }
 export interface Notices {
-  /** Newest first, 30 at a time; "ver mais" passes the id of the last one shown. Empty while the server has no list. */
-  list(after?: string): Promise<{ items: AppNotice[]; more: boolean }>;
+  /** Newest first, 30 rows at a time; "ver mais" passes the `next` of the last page, absent at the end. Empty while the server has no list. */
+  list(after?: string): Promise<{ items: AppNotice[]; next?: string }>;
   /** For the bell's badge: ask after the panel is on screen, never as part of opening the app. */
   unread(): Promise<number>;
-  markRead(id: string): Promise<void>;
+  markRead(ids: string[]): Promise<void>;
   markAllRead(): Promise<void>;
 }
 

@@ -88,6 +88,10 @@ export interface NoticeItem {
   bill?: { cardId: string; month: string };
 }
 
+/** Also the text of the ones the list joins (src/backend/noticeGroups.ts). */
+export const silentTitle = (count: number) =>
+  count === 1 ? 'O banco parou de informar um investimento' : `O banco parou de informar ${count} investimentos`;
+
 /** What the service worker shows. `url` opens the right screen (see FinanceApp). */
 interface PushMessage { title: string; body: string; url: string; tag: string }
 export interface Notice extends PushMessage { kind: NoticeKind; refs: string[] }
@@ -304,7 +308,7 @@ export function composeNotices(items: NoticeItem[]): Notice[] {
   if (silent.length) {
     notices.push({
       kind: 'investment_silent', refs: silent.map(({ ref }) => ref), tag: 'investimento-sem-informacao', url: screenUrl('investments'),
-      title: silent.length === 1 ? 'O banco parou de informar um investimento' : `O banco parou de informar ${silent.length} investimentos`,
+      title: silentTitle(silent.length),
       body: 'Mantivemos o último valor. Confira se houve resgate.',
     });
   }

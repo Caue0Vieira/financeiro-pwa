@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppNotice, Notices } from "../contracts";
+import { idsOf } from "../backend/noticeGroups";
 import { appendOlder, firstShown, mergeNewest, moreStep, withRead } from "./noticeList";
 import { todayInSaoPaulo } from "../date";
 
@@ -11,8 +12,8 @@ export type KeptNotices = {
 
 type List = {
   items: AppNotice[];
-  /** The server has older ones than the last in `items`. */
-  more: boolean;
+  /** Where the server goes on after `items`, when it has older ones. */
+  next?: string;
   status: "idle" | "loading" | "ready" | "failed";
   /** `items` is the copy of this device: the server has not answered since the app opened. */
   fromDevice: boolean;
@@ -29,7 +30,7 @@ const recountMs = 30_000;
 export function useNotices(source: Notices | undefined, kept: KeptNotices | undefined, revision: unknown) {
   const [list, setList] = useState<List>(() => {
     const items = kept?.read() ?? [];
-    return { items, more: false, status: "idle", fromDevice: items.length > 0 };
+    return { items, status: "idle", fromDevice: items.length > 0 };
   });
   const [unread, setUnread] = useState(() => list.items.filter(({ read }) => !read).length);
   const [extra, setExtra] = useState(0);
@@ -93,7 +94,7 @@ export function useNotices(source: Notices | undefined, kept: KeptNotices | unde
         const { items, keptOlder } = mergeNewest(current.items, page.items);
         // The copy of the device says nothing about what comes after it.
         const known = keptOlder && !current.fromDevice;
-        return { items: known ? items : items.slice(0, page.items.length), more: known ? current.more : page.more, status: "ready", fromDevice: false };
+        return { items: known ? items : items.slice(0, page.items.length), next: known ? current.next : page.next, status: "ready", fromDevice: false };
       });
       keep();
       void count();
@@ -106,11 +107,11 @@ export function useNotices(source: Notices | undefined, kept: KeptNotices | unde
   async function showMore() {
     if (loadingMore) return;
     const wanted = firstShown(latest.current.items, todayInSaoPaulo()) + extra + moreStep;
-    if (source && latest.current.more && latest.current.items.length < wanted) {
+    if (source && latest.current.next && latest.current.items.length < wanted) {
       setLoadingMore(true);
       try {
-        const page = await source.list(latest.current.items.at(-1)?.id);
-        change((current) => ({ ...current, items: appendOlder(current.items, page.items), more: page.more }));
+        const page = await source.list(latest.current.next);
+        change((current) => ({ ...current, items: appendOlder(current.items, page.items), next: page.next }));
       } finally {
         if (alive.current) setLoadingMore(false);
       }
@@ -140,6 +141,7 @@ export function useNotices(source: Notices | undefined, kept: KeptNotices | unde
 
   return {
     ...list,
+    more: Boolean(list.next),
     unread,
     loadingMore,
     shown: firstShown(list.items, todayInSaoPaulo()) + extra,
@@ -149,7 +151,7 @@ export function useNotices(source: Notices | undefined, kept: KeptNotices | unde
     restart: () => setExtra(0),
     markRead: async (item: AppNotice) => {
       if (!source || item.read || !navigator.onLine) return;
-      await mark([item], 1, () => source.markRead(item.id));
+      await mark([item], 1, () => source.markRead(idsOf(item)));
     },
     markAllRead: async () => {
       if (!source || !unread) return;

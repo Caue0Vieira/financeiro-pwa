@@ -473,6 +473,25 @@ test('reconnecting does not bring again a purchase kept with the amount of the o
   }
 });
 
+for (const [name, first, later] of [
+  ['another rate', 55.4, 56.1], ['a cent of difference', 55.4, 55.41], ['no converted amount any more', 55.4, undefined],
+]) {
+  test(`reconnecting does not repeat a purchase in another currency that comes back with ${name}`, async () => {
+    const abroad = (id, inReais) => ({ ...tx(id, 'STORE NEBULA', 10), currencyCode: 'USD', ...(inReais && { amountInAccountCurrency: inReais }) });
+    const db = memoryDb();
+    link(db, 'item-old');
+    await syncItem(db, pluggyItem('item-old', { 'pa-card': [abroad('o1', first)] }), user, 'item-old');
+    disconnect(db, 'item-old');
+    link(db, 'item-new');
+    // Two now: one is the purchase already there, the other is new.
+    const again = pluggyItem('item-new', { 'pa-card': [abroad('n1', later), abroad('n2', later)] });
+    assert.equal((await syncItem(db, again, user, 'item-new')).inserted, 1);
+    for (let reading = 2; reading <= 3; reading++) assert.equal((await syncItem(db, again, user, 'item-new')).inserted, 0, `read ${reading}`);
+    assert.equal(db.tables().transactions.length, 2);
+    assert.equal(db.tables().transactions.find((row) => row.external_id === 'o1').amount_cents, -5540, 'what was there stays as it was');
+  });
+}
+
 test('reconnecting matches the same amount first, the other currency only for what is left', () => {
   const row = (id, amount_cents) => ({ external_id: id, occurred_on: '2026-12-01', description: 'STORE NEBULA', amount_cents });
   const other = (item) => ({ n1: -1000 })[item.external_id];

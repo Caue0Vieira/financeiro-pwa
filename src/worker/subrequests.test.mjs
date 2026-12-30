@@ -435,14 +435,18 @@ for (const accounts of [5, 6]) {
 }
 
 // Banco religado: os mesmos lançamentos voltam com ids novos. Quase tudo parece novo e a proteção lê as contas irmãs.
-for (const [banks, cards, perAccount] of [[6, 6, 100], [2, 0, 6000]]) {
-  test(`banco religado, ${banks} conta(s) e ${cards} cartões com ${perAccount} lançamentos: nada entra de novo, dentro de 50 chamadas`, async (t) => {
-    const env = await environment({ banks, cards, perAccount, ai: false });
+for (const [banks, cards, perAccount, abroad] of [[6, 6, 100], [2, 0, 6000], [6, 6, 100, true]]) {
+  test(`banco religado, ${banks} conta(s) e ${cards} cartões com ${perAccount} lançamentos${abroad ? ', compras em dólar com outra cotação' : ''}: nada entra de novo, dentro de 50 chamadas`, async (t) => {
+    const env = await environment({ banks, cards, perAccount, abroad, ai: false });
     t.after(env.close);
     await drain(env, await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } }));
     const total = () => env.count('select count(*) as n from public.transactions');
     assert.equal(await total(), env.pluggy.total);
     await env.supabase.query("update public.transactions set external_id = 'antigo-' || external_id");
+    if (abroad) {
+      await env.supabase.query("update public.foreign_charges set external_id = 'antigo-' || external_id");
+      await env.supabase.query("update public.transactions set amount_cents = amount_cents - 70 where external_id in (select external_id from public.foreign_charges)");
+    }
     // A conexão nova é registrada depois de tudo o que já está gravado.
     await env.supabase.query('update public.pluggy_items set created_at = now()');
     const run = async (label) => {

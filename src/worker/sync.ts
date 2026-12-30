@@ -480,6 +480,9 @@ export async function syncItem(
         const own = new Set(fetched.map((tx) => tx.id));
         let before = there.filter((row) => (first || (row.source === "pluggy" && (!shared.has(target.id) || olderThanIt(row))))
           && !(row.external_id && own.has(row.external_id)));
+        // The bank may convert the same purchase at another rate under its new id: what was noted in the
+        // other currency when it came in still tells it is the same one.
+        const notes = await notedAbroad(db, userId, fresh, before, spoken, transactions, otherAmount);
         // The other accounts of this connection that feed this one are asked only when something stored
         // since it was registered looks like a new entry: it may be theirs, still being sent. It costs
         // requests, also when they wait for the next run.
@@ -487,8 +490,9 @@ export async function syncItem(
           const amount = otherAmount(row);
           return amount === undefined ? [fingerprint(row)] : [fingerprint(row), fingerprint({ ...row, amount_cents: amount })];
         }));
+        const alike = (row: Held) => looking.has(fingerprint(row)) || Boolean(row.external_id && notes.has(row.external_id));
         const others = feeding(target.id).filter((other) => other.id !== account.id);
-        if (others.length && before.some((row) => row.external_id && !spoken.has(row) && !olderThanIt(row) && looking.has(fingerprint(row)))) {
+        if (others.length && before.some((row) => row.external_id && !spoken.has(row) && !olderThanIt(row) && alike(row))) {
           const sent = new Set<string>();
           for (const other of others) {
             // From the earlier of the two windows, so the read also serves that account's own turn.
@@ -496,7 +500,7 @@ export async function syncItem(
           }
           before = before.filter((row) => !row.external_id || !sent.has(row.external_id));
         }
-        fresh = skipAlreadyThere(fresh, before, spoken, otherAmount);
+        fresh = skipAlreadyThere(fresh, before, spoken, otherAmount, (row) => row.external_id ? notes.get(row.external_id) : undefined);
       }
       const toInsert = fresh
         .map((row) => ({
@@ -629,11 +633,12 @@ const fingerprint = (row: { occurred_on: string; amount_cents: number; descripti
  * still come in twice when only one was there. `existing` must not include rows whose external id
  * the bank still sends, or an earlier run of the same item would eat its own rows. A row that
  * stood for one entry is added to `used` and skips no other, also for a sibling account.
- * `otherAmount` is a second amount a row may be held at, tried after every exact match.
+ * `noteOf` is the amount in another currency, of both sides, tried after every exact match; and
+ * `otherAmount` a second amount a row may be held at, tried last.
  */
-type Fingerprinted = { occurred_on: string; amount_cents: number; description: string };
+type Fingerprinted = { occurred_on: string; amount_cents: number; description: string; external_id?: string | null };
 export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: Fingerprinted[], used = new Set<Fingerprinted>(),
-  otherAmount: (row: T) => number | undefined = () => undefined) {
+  otherAmount: (row: T) => number | undefined = () => undefined, noteOf: (row: Fingerprinted) => string | undefined = () => undefined) {
   const held = new Map<string, Fingerprinted[]>();
   for (const row of existing) {
     if (used.has(row)) continue;
@@ -647,10 +652,49 @@ export function skipAlreadyThere<T extends Fingerprinted>(fresh: T[], existing: 
     if (match) used.add(match);
     return Boolean(match);
   };
-  return fresh.filter((row) => !take(fingerprint(row))).filter((row) => {
+  const left = fresh.filter((row) => !take(fingerprint(row)));
+  const noted = existing.filter((row) => noteOf(row));
+  return left.filter((row) => {
+    const note = noteOf(row);
+    const match = note && noted.find((other) => !used.has(other) && noteOf(other) === note && sameEntry(other, row));
+    if (!match) return true;
+    used.add(match);
+    const same = held.get(fingerprint(match));
+    same?.splice(same.indexOf(match), 1);
+    return false;
+  }).filter((row) => {
     const amount = otherAmount(row);
     return amount === undefined || !take(fingerprint({ ...row, amount_cents: amount }));
   });
+}
+
+/** Same day, description and direction, whatever the amount. */
+const sameEntry = (a: Fingerprinted, b: Fingerprinted) =>
+  fingerprint({ ...a, amount_cents: Math.sign(a.amount_cents) }) === fingerprint({ ...b, amount_cents: Math.sign(b.amount_cents) });
+
+/**
+ * The amount in another currency of new entries and of the stored ones they may be, by external id.
+ * One request, and only when a purchase in another currency would come in beside an entry of the
+ * same day and description.
+ */
+async function notedAbroad<T extends Fingerprinted & { external_id: string }>(db: SupabaseClient, userId: string, fresh: T[], before: Held[],
+  used: ReadonlySet<Fingerprinted>, transactions: PluggyTransaction[], otherAmount: (row: T) => number | undefined) {
+  const notes = new Map<string, string>();
+  for (const tx of transactions) {
+    const currency = tx.currencyCode?.toUpperCase() ?? "";
+    if (/^[A-Z]{3}$/.test(currency) && currency !== "BRL") notes.set(tx.id, `${currency} ${Math.round(Math.abs(tx.amount) * 100)}`);
+  }
+  const left = skipAlreadyThere(fresh.filter((row) => notes.has(row.external_id)), before, new Set(used), otherAmount);
+  const maybe = before.filter((row) => row.external_id && !used.has(row) && left.some((other) => sameEntry(other, row)));
+  if (!maybe.length) return notes;
+  const { data, error } = await db.from("foreign_charges").select("external_id, currency, amount_cents")
+    .eq("user_id", userId).in("external_id", maybe.map((row) => row.external_id!));
+  // Before the migration there is no table: only the amounts tell.
+  if (error && !["42P01", "PGRST205"].includes(error.code ?? "")) fail(error);
+  for (const row of (data ?? []) as { external_id: string; currency: string; amount_cents: number | string }[]) {
+    notes.set(row.external_id, `${row.currency} ${Number(row.amount_cents)}`);
+  }
+  return notes;
 }
 
 type Installment = Fingerprinted & { external_id: string; status: string; installment_number: number | null; installment_count: number | null };

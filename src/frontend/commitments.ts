@@ -65,6 +65,9 @@ export function recurringGroups(data: Pick<Dashboard, "recurrences" | "upcoming"
   return groups;
 }
 
+/** What is listed as coming up: an income with nothing left to receive only shows in the fixed ones. */
+export const dueSoon = (upcoming: Entry[]) => upcoming.filter((entry) => entry.amount !== 0);
+
 /** Monthly cost of the rules already running in the month (positive cents). */
 export const monthlyTotal = (items: RecurringItem[]) =>
   items.reduce((sum, { rule, started }) => sum + (started ? Math.abs(rule.amount) : 0), 0);

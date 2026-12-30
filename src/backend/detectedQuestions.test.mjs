@@ -5,10 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { day, joinedMatches, month, withPanel } from './fakePanel.mjs';
 import { owner } from '../../supabase/mockRest.mjs';
-import * as commitments from '../frontend/commitments.ts';
-
-const { recurringGroups } = commitments;
-const dueSoon = commitments.dueSoon ?? ((upcoming) => upcoming);
+import { dueSoon, recurringGroups } from '../frontend/commitments.ts';
 
 const rent = 'PIX ENVIADO IMOBILIARIA SOL ALUGUEL';
 const wage = 'SALARIO EMPRESA EXEMPLO';

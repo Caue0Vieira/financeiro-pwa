@@ -1095,10 +1095,10 @@ export function createSupabaseService(
       const open = matches.filter((row) => row.status === "suggested" && row.transactions?.amount_cents > 0);
       const receipt = (row: any) => `${row.transactions.occurred_on}:${Math.abs(row.transactions.amount_cents)}`;
       // A typed bill the bank shows as paid is not expected again (one with a question of its own is left to
-      // it). "Not this one" closes the question, so that bill counts like any other.
+      // it). "Not this one" closes an income's question; a bill stays whole, or that payment would prove it paid.
       const asked = new Map<string, number>();
       for (const row of matches) {
-        if (row.status === "rejected") continue;
+        if (row.status === "rejected" && row.transactions?.amount_cents > 0) continue;
         const key = `${row.recurring_rule_id}:${String(row.month).slice(0, 7)}`;
         asked.set(key, (asked.get(key) ?? 0) + (open.includes(row) ? Number(row.transactions.amount_cents) : 0));
       }

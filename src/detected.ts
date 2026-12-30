@@ -601,12 +601,14 @@ export function detectSeries(history: PastEntry[], decisions: Map<string, Subscr
 interface BankShows {
   /** What is still to come when it is proven paid (0: all of it). */
   expected: Map<string, number>;
+  /** How much of what `expected` already took out is a receipt the app is asking about. */
+  askedPaid: Map<string, number>;
   /** A payment that may be it: it stays to pay. */
   maybe: Map<string, Charge>;
 }
 
-function stillToCome(matched: ReturnType<typeof matchTyped>, series: Series[], { expected, maybe }: BankShows) {
-  const paid = new Map<string, { rule: Recurrence; sum: number }>();
+function stillToCome(matched: ReturnType<typeof matchTyped>, series: Series[], { expected, askedPaid, maybe }: BankShows, asked: ReadonlySet<string>) {
+  const paid = new Map<string, { rule: Recurrence; sum: number; asked: number }>();
   const parts = new Map<string, number>();
   const payees = new Map<string, number>();
   for (const item of series) payees.set(item.payee, (payees.get(item.payee) ?? 0) + 1);
@@ -621,15 +623,20 @@ function stillToCome(matched: ReturnType<typeof matchTyped>, series: Series[], {
       const proven = item.months.get(month) === charge && level === 'same';
       // A salary in parts: each one proven by its name, the value by their sum.
       const part = proven && billClass(rule.description) === 'salario' && !alone;
-      if (part || (proven && proves(rule, item, charge, alone))) paid.set(key, { rule, sum: (paid.get(key)?.sum ?? 0) + charge.amount });
+      if (part || (proven && proves(rule, item, charge, alone))) {
+        const before = paid.get(key);
+        paid.set(key, { rule, sum: (before?.sum ?? 0) + charge.amount,
+          asked: (before?.asked ?? 0) + (asked.has(`${charge.date}:${charge.amount}`) ? charge.amount : 0) });
+      }
       else if (rule.kind === 'income') addReceipt(maybe, key, charge);
       else if (charge.amount >= 0.5 * Math.abs(rule.amount) && charge.amount <= 3 * Math.abs(rule.amount)) maybe.set(key, charge);
     }
   }
-  for (const [key, { rule, sum }] of paid) {
+  for (const [key, { rule, sum, asked: questioned }] of paid) {
     const whole = Math.abs(rule.amount);
     if (sum >= 0.85 * whole) expected.set(key, 0);
     else if ((parts.get(rule.id) ?? 0) > 1) expected.set(key, whole - sum);
+    if (expected.has(key)) askedPaid.set(key, questioned);
   }
 }
 
@@ -669,16 +676,20 @@ function namedPayments(rules: Recurrence[], series: Series[], entries: MonthEntr
 /**
  * The typed bills' planned charges: without what the bank proves paid, and saying what may be.
  * `asked`: "rule:month" with a bank match of its own, which keeps its way of being answered, and the
- * cents of the receipt it is asking about (0 when it asks about none). Other receipts still count.
+ * cents of the receipt it is asking about (0 when it asks about none). A bill waits whole for the
+ * answer; an income still takes out the other receipts, and none of them twice.
  */
-export function withoutPaid(entries: Entry[], { expected, maybe }: BankShows, asked: ReadonlyMap<string, number> = new Map()) {
+export function withoutPaid(entries: Entry[], { expected, askedPaid, maybe }: BankShows, asked: ReadonlyMap<string, number> = new Map()) {
   return entries.flatMap((entry) => {
     if (entry.status !== 'planned' || entry.source !== 'recurrence' || !entry.recurrenceId) return [entry];
     const key = `${entry.recurrenceId}:${entry.date.slice(0, 7)}`;
     const hint = maybe.get(key);
     const question = asked.get(key);
-    if (question !== undefined) return [{ ...entry, amount: stillDue(entry.amount, question + (hint?.amount ?? 0)) }];
     const left = expected.get(key);
+    if (question !== undefined) {
+      const received = Math.max(0, question - (askedPaid.get(key) ?? 0)) + (hint?.amount ?? 0);
+      return [{ ...entry, amount: entry.amount > 0 ? stillDue(left ?? entry.amount, received) : entry.amount }];
+    }
     const amount = left === undefined ? entry.amount : Math.sign(entry.amount) * left;
     // An income with nothing left stays listed, to say which receipt may be it.
     return amount ? [{ ...entry, amount: stillDue(amount, hint?.amount), ...(hint && { maybePaid: { date: hint.date, amount: hint.amount } }) }] : [];
@@ -699,6 +710,8 @@ export interface DetectedMonth {
   together: SameBill[];
   /** "rule:month" of typed bills: still to come when proven paid, and payments that may be them. */
   expected: Map<string, number>;
+  /** What `expected` took out that the app is still asking about. */
+  askedPaid: Map<string, number>;
   maybe: Map<string, Charge>;
 }
 
@@ -725,7 +738,7 @@ export function detectedInMonth({ series, decisions, rules, linked = new Set(), 
 }): DetectedMonth {
   const period = month.slice(0, 7);
   const current = today.slice(0, 7);
-  const result: DetectedMonth = { recurrences: [], planned: [], dismissed: [], subscriptions: [], together: [], expected: new Map(), maybe: new Map() };
+  const result: DetectedMonth = { recurrences: [], planned: [], dismissed: [], subscriptions: [], together: [], expected: new Map(), askedPaid: new Map(), maybe: new Map() };
   const typed = monthEntries.filter((entry) => !entry.recurrenceId && (entry.source === 'manual' || entry.source === 'installment')
     && (entry.kind === 'expense' || entry.kind === 'income'));
   const kept = series.filter((item) => {
@@ -737,7 +750,7 @@ export function detectedInMonth({ series, decisions, rules, linked = new Set(), 
   });
   const running = rules.filter((rule) => !rule.endMonth || rule.endMonth >= period);
   const matched = matchTyped(running, kept, decisions, linked);
-  stillToCome(matched, kept, result);
+  stillToCome(matched, kept, result, asked);
   namedPayments(running, kept, monthEntries, period, result, asked, refused);
   // A receipt being asked about already takes from that question; a refused one is not that bill.
   const spare = (charge: Charge, rule = '') => without(charge, (one) =>

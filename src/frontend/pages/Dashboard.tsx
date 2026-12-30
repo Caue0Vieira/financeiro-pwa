@@ -6,7 +6,7 @@ import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
 import { Avatar, Entries, EntryBadge, EntryRow, Icon, type IconName } from "../components/common";
 import { HomeCardArt } from "../components/HomeCardArt";
-import { bankConnected } from "../commitments";
+import { bankConnected, dueSoon } from "../commitments";
 import { SummaryCard } from "../components/SummaryCard";
 import { addDays, todayInSaoPaulo } from "../../date";
 import { dateLabel, money } from "../format";
@@ -253,7 +253,7 @@ export default function Dashboard({
                 Ver contas a pagar <Icon name="arrowRight" size={15} />
               </button>
             </header>
-            {data.upcoming.slice(0, 3).map((entry) => (
+            {dueSoon(data.upcoming).slice(0, 3).map((entry) => (
               entry.recurrenceId && matchFor(data, { ruleId: entry.recurrenceId }, "suggested")
                 && !matchActions.hidden.has(matchFor(data, { ruleId: entry.recurrenceId }, "suggested")!.id) ? (
                 <button type="button" className="transaction card-row" key={entry.id} onClick={() => navigate("commitments")}>
@@ -268,7 +268,7 @@ export default function Dashboard({
                 <EntryRow key={entry.id} entry={entry} onEdit={editEntry} />
               )
             ))}
-            {!data.upcoming.length && <p className="empty">Nenhuma conta prevista neste mês.</p>}
+            {!dueSoon(data.upcoming).length && <p className="empty">Nenhuma conta prevista neste mês.</p>}
           </section>
         </aside>
       </div>

@@ -472,7 +472,7 @@ const contributionHour = '2027-01-04T15:00:00Z'; // o mesmo, na primeira segunda
 async function cronEnvironment(shape) {
   const env = await environment(shape);
   env.env.ADMIN_EMAILS = 'dono@example.test';
-  await env.supabase.query("insert into public.notification_log(user_id,kind,ref) values ($1,'diag_invest','000 inicio')", [owner]);
+  await env.supabase.query("insert into public.notification_log(user_id,kind,ref) values ($1,'diag_leitura','000 inicio')", [owner]);
   return env;
 }
 

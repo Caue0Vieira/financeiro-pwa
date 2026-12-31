@@ -1,4 +1,5 @@
 import { useEffect, useRef, type MouseEvent, type PointerEvent } from "react";
+import { gestureClick } from "./gestureClick";
 import { roundRect, scaleOptics } from "./lib/draw";
 import { pressedLens, saturate, sliderOptics, type LensState } from "./lib/physics";
 import type { GlassViewSpec } from "./lib/runtime";
@@ -167,7 +168,7 @@ export function useTabLens<H extends HTMLElement>({ look, selected, pick }: Opti
   const motion = useRef<ReturnType<typeof createTabBarMotion>>(null);
   const frame = useRef<TabBarFrame>(null);
   const gesture = useRef<{ id: number; x: number; y: number; time: number; dragging: boolean; box: DOMRect }>(null);
-  const ignoreClick = useRef(false);
+  const tail = useRef(gestureClick()).current;
 
   const finish = () => {
     motion.current = frame.current = gesture.current = null;
@@ -282,8 +283,7 @@ export function useTabLens<H extends HTMLElement>({ look, selected, pick }: Opti
     view.current?.invalidate();
     // A quick tap is chosen by the item's own click.
     if (!current.dragging && event.timeStamp - current.time <= holdTime) return;
-    ignoreClick.current = true;
-    window.setTimeout(() => { ignoreClick.current = false; }, 0);
+    tail.expect();
     if (picked) pick(over);
   };
 
@@ -333,7 +333,7 @@ export function useTabLens<H extends HTMLElement>({ look, selected, pick }: Opti
         if (event.target === event.currentTarget) end(event, false);
       },
       onClickCapture(event: MouseEvent) {
-        if (!ignoreClick.current) return;
+        if (!tail.take(event.nativeEvent)) return;
         event.preventDefault();
         event.stopPropagation();
       },

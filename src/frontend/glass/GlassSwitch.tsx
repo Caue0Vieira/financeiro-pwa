@@ -1,4 +1,5 @@
 import { useEffect, useRef, type PointerEvent } from "react";
+import { gestureClick } from "./gestureClick";
 import { drawTrack, scaleOptics } from "./lib/draw";
 import { PRESS, pressedLens, saturate, sliderOptics, stepSpring, type Spring } from "./lib/physics";
 import { useGlassView } from "./useGlassView";
@@ -35,8 +36,8 @@ export function GlassSwitch({ checked, onChange }: { checked: boolean; onChange:
     track: "#c6c5c9",
   });
   const drag = useRef<Drag>(null);
-  /** Where a drag let go, until the click that follows it (or the timer) applies it. */
-  const dropped = useRef<boolean>(null);
+  /** A drag applies itself on release; the click that follows it must not flip it back. */
+  const tail = useRef(gestureClick()).current;
 
   const finish = () => {
     const s = sim.current;
@@ -131,13 +132,9 @@ export function GlassSwitch({ checked, onChange }: { checked: boolean; onChange:
       const first = current.trail[0];
       const span = event.timeStamp - first.t;
       const speed = span > 0 && span <= flick.window * 2 ? (event.clientX - first.x) / span : 0;
-      dropped.current = Math.abs(speed) >= flick.speed ? speed > 0 : (s.dragPos ?? 0) > 0.5;
-      // Where no click follows the drag, this applies it.
-      window.setTimeout(() => {
-        const next = dropped.current;
-        dropped.current = null;
-        if (next !== null && next !== sim.current.on) onChange(next);
-      });
+      const next = Math.abs(speed) >= flick.speed ? speed > 0 : (s.dragPos ?? 0) > 0.5;
+      tail.expect();
+      if (next !== s.on) onChange(next);
     }
     s.dragPos = null;
     view.current?.invalidate();
@@ -152,9 +149,8 @@ export function GlassSwitch({ checked, onChange }: { checked: boolean; onChange:
         className="gswitch-input"
         checked={checked}
         onChange={(event) => {
-          const next = dropped.current ?? event.target.checked;
-          dropped.current = null;
-          if (next !== checked) onChange(next);
+          const next = event.target.checked;
+          if (!tail.take(event.nativeEvent) && next !== checked) onChange(next);
         }}
         onPointerDown={(event) => {
           if (!event.isPrimary || event.button !== 0 || drag.current || event.currentTarget.matches(":disabled")) return;
@@ -169,7 +165,8 @@ export function GlassSwitch({ checked, onChange }: { checked: boolean; onChange:
           current.trail.push({ x: event.clientX, t: event.timeStamp });
           while (current.trail.length > 2 && event.timeStamp - current.trail[0].t > flick.window) current.trail.shift();
           const dx = event.clientX - current.x;
-          if (!current.moved && Math.abs(dx) < 3) return;
+          // A finger that only trembles is a tap: its click toggles.
+          if (!current.moved && Math.abs(dx) < 6) return;
           current.moved = true;
           sim.current.dragPos = saturate(current.from + dx / (travel * unit));
           view.current?.invalidate();

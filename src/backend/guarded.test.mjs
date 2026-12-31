@@ -13,17 +13,17 @@ const month = today.slice(0, 7);
  * Two connections. Alfa tells what it keeps set aside (`parts`, in cents; null when it doesn't);
  * Beta says it keeps some and never sends a value. Both have money taken into savings pots.
  */
-async function banks({ mock, account, owner }, { parts = [40000, 30000], inBalance = false } = {}) {
+async function banks({ mock, account, owner }, { parts = [40000, 30000] } = {}) {
   const [{ id: other }] = await mock.query("insert into public.accounts(user_id, name) values ($1, 'Conta Beta') returning id", [owner]);
-  for (const [item, name, id, balance, held, counted] of [
-    ['item-alfa', 'Banco Alfa', account, 10000, parts, inBalance],
-    ['item-beta', 'Banco Beta', other, 5000, null, false],
+  for (const [item, name, id, balance, held] of [
+    ['item-alfa', 'Banco Alfa', account, 10000, parts],
+    ['item-beta', 'Banco Beta', other, 5000, null],
   ]) {
     await mock.query("insert into public.pluggy_items(user_id, item_id, connector_name, investments_status) values ($1,$2,$3,'reconnect')",
       [owner, item, name]);
     await mock.query(`insert into public.pluggy_accounts(user_id, item_id, pluggy_account_id, account_id, balance_cents, has_reserve,
-      reserved_parts, reserved_at, reserved_in_balance) values ($1,$2,$3,$4,$5,true,$6::text::bigint[],$7,$8)`,
-    [owner, item, `pa-${item}`, id, balance, held && `{${held.join(',')}}`, held && '2026-12-31T12:00:00Z', counted]);
+      reserved_parts, reserved_at) values ($1,$2,$3,$4,$5,true,$6::text::bigint[],$7)`,
+    [owner, item, `pa-${item}`, id, balance, held && `{${held.join(',')}}`, held && '2026-12-31T12:00:00Z']);
     await mock.query(`insert into public.transactions(user_id, account_id, occurred_on, description, amount_cents, kind, category, source)
       values ($1,$2,$3,'Dinheiro reservado',-2000,'transfer','Cofrinho','pluggy')`, [owner, id, `${month}-01`]);
   }
@@ -91,12 +91,6 @@ test('a reserve the bank also sends as a CDB is counted once', async () => {
   // Another bank's CDB, or another kind of investment, is other money.
   const other = await shown({}, insert([['item-beta', 'CDB', 40000], ['item-alfa', 'LCI', 30000]]));
   assert.equal(other.alfa.reserve.counted, 70000);
-});
-
-test('a balance that already counts the reserve does not count it again', async () => {
-  const { alfa, worth } = await shown({ parts: [4000], inBalance: true });
-  assert.deepEqual([alfa.reserve.cents, alfa.reserve.counted], [4000, 0]);
-  assert.equal(worth.total, 15000);
 });
 
 test('a reserve that was emptied leaves the total, with no warning about it', async () => {

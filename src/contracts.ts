@@ -44,8 +44,8 @@ export interface Account {
   balanceSyncedAt?: string;
   /**
    * Money the bank keeps set aside (savings pots), outside `balance`; cents. Absent while the bank
-   * told no value. `counted` is what net worth adds: less than `cents` when the balance or the
-   * investments already hold it. `at`: when the bank last told the value.
+   * told no value. `counted` is what net worth adds: less than `cents` when the
+   * investments already hold part of it. `at`: when the bank last told the value.
    */
   reserve?: { cents: number; counted: number; at?: string; stale?: boolean };
 }

@@ -85,10 +85,9 @@ begin
 end $$;
 
 drop view public.bank_reserves;
+drop table public.reserve_arrivals;
 drop function public.reserve_outside(bigint[], bigint[]);
 alter table public.net_worth_snapshots drop column reserved_cents;
 alter table public.pluggy_accounts
-  drop column reserved_parts, drop column reserved_at, drop column has_reserve, drop column reserved_in_balance,
-  drop column reserved_jump, drop column reserved_stale;
-alter table public.pluggy_items drop column reserve_arrived_on, drop column reserve_arrived_cents;
+  drop column reserved_parts, drop column reserved_at, drop column has_reserve, drop column reserved_stale;
 commit;

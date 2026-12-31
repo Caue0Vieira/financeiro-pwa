@@ -166,7 +166,7 @@ for (const legacy of [false, true]) test(`quem não entrou (anon) não tem permi
     and p.proname in ('notification_spending','monthly_summary_inputs','record_net_worth','consume_ai_quota','notice_audience','prune_notices','remember_notice_preferences') and has_function_privilege('authenticated',p.oid,'execute')`)).rows;
   assert.deepEqual(serverOnly, [], 'conta comum executa função do servidor');
   const writable = (await db.query(`select c.relname from pg_class c where c.relnamespace='public'::regnamespace
-    and c.relname in ('pluggy_items','pluggy_accounts','pluggy_events','pluggy_credentials','pluggy_event_retries','ai_usage','notification_log','notices','notice_preferences','net_worth_snapshots','market_rates','treasury_prices','market_refresh_log')
+    and c.relname in ('pluggy_items','pluggy_accounts','pluggy_events','pluggy_credentials','pluggy_event_retries','ai_usage','notification_log','notices','notice_preferences','net_worth_snapshots','reserve_arrivals','market_rates','treasury_prices','market_refresh_log')
     and (has_table_privilege('authenticated',c.oid,'insert') or has_table_privilege('authenticated',c.oid,'update') or has_table_privilege('authenticated',c.oid,'delete'))`)).rows;
   assert.deepEqual(writable, [], 'conta comum escreve em tabela do servidor');
 });

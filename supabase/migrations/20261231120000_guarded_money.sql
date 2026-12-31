@@ -5,18 +5,27 @@ alter table public.pluggy_accounts
   add column reserved_parts bigint[],
   add column reserved_at timestamptz,
   add column has_reserve boolean,
-  add column reserved_in_balance boolean not null default false,
-  add column reserved_jump bigint,
   add column reserved_stale boolean not null default false;
 comment on column public.pluggy_accounts.reserved_parts is 'Valor de cada reserva na última leitura que informou valor; vazio = nenhuma.';
-comment on column public.pluggy_accounts.reserved_in_balance is 'O saldo que o banco manda passou a já contar as reservas.';
-comment on column public.pluggy_accounts.reserved_jump is 'Salto do saldo sem lançamento, do tamanho das reservas, que sustenta (ou ainda pode sustentar) a marca acima.';
 comment on column public.pluggy_accounts.reserved_stale is 'A última leitura não informou as reservas: o valor é o anterior.';
-alter table public.pluggy_items
-  add column reserve_arrived_on date,
-  add column reserve_arrived_cents bigint;
-comment on column public.pluggy_items.reserve_arrived_on is 'Primeiro dia em que o guardado desta conexão entrou no patrimônio: ele já existia, não é ganho.';
 alter table public.net_worth_snapshots add column reserved_cents bigint;
+
+-- O primeiro dia em que o guardado de um banco entrou no patrimônio: ele já existia, não é ganho. Fica preso à
+-- conta do app, e não à conexão, que some quando o banco é removido; só o servidor grava.
+create table public.reserve_arrivals (
+  user_id uuid not null references auth.users(id) on delete cascade,
+  item_id text not null,
+  account_id uuid not null,
+  arrived_on date not null,
+  arrived_cents bigint not null,
+  primary key (user_id, item_id),
+  foreign key (user_id, account_id) references public.accounts (user_id, id) on delete cascade
+);
+alter table public.reserve_arrivals enable row level security;
+create policy owner_read on public.reserve_arrivals for select to authenticated using ((select auth.uid()) = user_id);
+revoke all on public.reserve_arrivals from public, anon, authenticated;
+grant select on public.reserve_arrivals to authenticated;
+grant all on public.reserve_arrivals to service_role;
 
 -- Quanto das reservas ainda não está somado nos investimentos. A reserva que o banco também manda como CDB
 -- (mesmo valor, com folga de 1% ou R$ 1 por causa do rendimento) já está somada lá.
@@ -49,7 +58,7 @@ revoke all on function public.reserve_outside(bigint[], bigint[]) from public, a
 grant execute on function public.reserve_outside(bigint[], bigint[]) to authenticated, service_role;
 
 -- Por conexão: o total que o banco informou, o que entra no patrimônio, se há reserva sem valor ou com valor
--- antigo, e o que chegou no primeiro dia.
+-- antigo, e o que chegou no primeiro dia. A soma ao patrimônio supõe a reserva fora do saldo.
 -- security_invoker: valem as regras de linha das tabelas, cada pessoa só vê o que é dela.
 create view public.bank_reserves with (security_invoker = true) as
 select a.user_id, a.item_id, (min(a.account_id::text))::uuid as account_id,
@@ -58,17 +67,17 @@ select a.user_id, a.item_id, (min(a.account_id::text))::uuid as account_id,
     where b.user_id = a.user_id and b.item_id = a.item_id and b.account_id is not null) end as total_cents,
   case when count(a.reserved_parts) > 0 then public.reserve_outside(
     array(select p from public.pluggy_accounts b, unnest(b.reserved_parts) as p
-      where b.user_id = a.user_id and b.item_id = a.item_id and b.account_id is not null and not b.reserved_in_balance),
+      where b.user_id = a.user_id and b.item_id = a.item_id and b.account_id is not null),
     array(select i.value_cents from public.investments i
       where i.user_id = a.user_id and i.pluggy_item_id = a.item_id and not i.closed and i.value_cents > 0
         and i.pluggy_subtype = 'CDB')) end as counted_cents,
   min(a.reserved_at) filter (where a.reserved_parts is not null) as reserved_at,
   coalesce(bool_or(a.has_reserve and a.reserved_parts is null), false) as missing,
   bool_or(a.reserved_stale) as stale,
-  min(i.reserve_arrived_on) as arrived_on,
-  min(i.reserve_arrived_cents) as arrived_cents
+  min(r.arrived_on) as arrived_on,
+  min(r.arrived_cents) as arrived_cents
 from public.pluggy_accounts a
-join public.pluggy_items i on i.user_id = a.user_id and i.item_id = a.item_id
+left join public.reserve_arrivals r on r.user_id = a.user_id and r.item_id = a.item_id
 where a.account_id is not null
 group by a.user_id, a.item_id;
 revoke all on public.bank_reserves from public, anon, authenticated;
@@ -91,13 +100,22 @@ language sql volatile security invoker set search_path = '' as $$
     investments_cents = excluded.investments_cents,
     cards_cents = excluded.cards_cents,
     reserved_cents = excluded.reserved_cents;
-  -- O dia e o valor com que o guardado de cada conexão passou a ser conhecido (zero também conta).
-  update public.pluggy_items i set
-    reserve_arrived_on = (now() at time zone 'America/Sao_Paulo')::date,
-    reserve_arrived_cents = r.counted_cents
+  -- Banco removido e ligado de novo: a conexão nova assume a chegada que ficou na mesma conta do app.
+  update public.reserve_arrivals a set item_id = fresh.item_id
+  from (select r.item_id, r.account_id, row_number() over (partition by r.account_id order by r.item_id) as n
+      from public.bank_reserves r
+      where r.user_id = p_user and r.counted_cents is not null and r.arrived_on is null) as fresh
+  join (select x.item_id, x.account_id, row_number() over (partition by x.account_id order by x.arrived_on, x.item_id) as n
+      from public.reserve_arrivals x
+      where x.user_id = p_user
+        and not exists (select 1 from public.pluggy_items i where i.user_id = p_user and i.item_id = x.item_id)) as freed
+    on freed.account_id = fresh.account_id and freed.n = fresh.n
+  where a.user_id = p_user and a.item_id = freed.item_id;
+  -- O dia e o valor com que o guardado de uma conexão passou a ser conhecido (zero também conta).
+  insert into public.reserve_arrivals (user_id, item_id, account_id, arrived_on, arrived_cents)
+  select p_user, r.item_id, r.account_id, (now() at time zone 'America/Sao_Paulo')::date, r.counted_cents
   from public.bank_reserves r
-  where r.user_id = p_user and i.user_id = p_user and i.item_id = r.item_id
-    and i.reserve_arrived_on is null and r.counted_cents is not null;
+  where r.user_id = p_user and r.counted_cents is not null and r.arrived_on is null;
 $$;
 
 -- A sincronização grava o dinheiro guardado junto com o saldo, sem chamada a mais.
@@ -121,11 +139,6 @@ begin
       begin
         if entry ? 'has_reserve' then
           update public.pluggy_accounts set has_reserve = (entry->>'has_reserve')::boolean
-          where pluggy_account_id = entry->>'pluggy_account_id' and user_id = p_user;
-        end if;
-        if entry ? 'in_balance' then
-          update public.pluggy_accounts set reserved_in_balance = (entry->>'in_balance')::boolean,
-            reserved_jump = (entry->>'jump')::bigint
           where pluggy_account_id = entry->>'pluggy_account_id' and user_id = p_user;
         end if;
         if entry ? 'stale' then

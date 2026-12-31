@@ -383,8 +383,6 @@ export async function syncItem(
   /** Every id each card's accounts sent in this run. */
   const sentByCard = new Map<string, Set<string>>();
   const oversized: PluggyAccount[] = [];
-  /** Sum of the entries this run brought to each bank account that was read. */
-  const entered = new Map<string, number>();
   budget?.hold(closing);
   for (const account of queue) {
     const link = links.get(account.id)!;
@@ -443,7 +441,6 @@ export async function syncItem(
       // The wider read only links invoices: the window that gets imported stays the same.
       const transactions = widerFrom ? fetched.filter((tx) => tx.date.slice(0, 10) >= dateFrom) : fetched;
       if (!transactions.length) {
-        entered.set(account.id, 0);
         done.add(account.id);
         continue;
       }
@@ -557,7 +554,6 @@ export async function syncItem(
       }
       // Another Pluggy account of the same bank account knows these ids, and they count for its installments.
       held.push(...toInsert);
-      entered.set(account.id, toInsert.reduce((sum, row) => sum + row.amount_cents, 0));
       done.add(account.id);
     } catch (failure) {
       // Out of requests: this account and the ones after it wait for the next call.
@@ -598,7 +594,7 @@ export async function syncItem(
       limit: cents(account.creditData?.creditLimit),
       available: cents(account.creditData?.availableCreditLimit),
       synced: done.has(account.id),
-      ...reserveFields(item, account, links.get(account.id)!, entered.get(account.id) ?? null, new Date().toISOString()),
+      ...reserveFields(item, account, links.get(account.id)!, new Date().toISOString()),
     })),
     p_cycles: cycles,
     p_arrived: arrived,

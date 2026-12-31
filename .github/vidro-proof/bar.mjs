@@ -41,8 +41,8 @@ for (const [build, dir] of Object.entries(builds)) {
   const assets = join(dir, 'assets');
   const css = readdirSync(assets).filter((f) => f.endsWith('.css')).map((f) => readFileSync(join(assets, f), 'utf8')).join('\n');
   built[build] = (css.match(/[^{}]*\.tabbar(?![-\w])[^{}]*\{[^{}]*\}/g) ?? [])
-    .filter((rule) => /backdrop-filter|--tab-fill/.test(rule))
-    .map((rule) => rule.slice(0, 80).split('{')[0] + ' { ' + (rule.match(/(--tab-fill|(-webkit-)?backdrop-filter):[^;}]+/g) ?? []).join('; ') + ' }');
+    .filter((rule) => /backdrop-filter|--tab-fill|--tab-tint/.test(rule))
+    .map((rule) => rule.slice(0, 80).split('{')[0] + ' { ' + (rule.match(/(--tab-fill|--tab-tint|background|(-webkit-)?backdrop-filter):[^;}]+/g) ?? []).join('; ') + ' }');
 }
 
 // A bare page: black text under a panel that asks for nothing but the blur.
@@ -156,7 +156,7 @@ console.log(JSON.stringify({ ...report, rows: undefined }, null, 1));
 for (const r of rows) console.log([r.build, r.theme, r.screen, r.state, r.failure ?? `sharp ${r.sharp} range ${r.range}${r.isBehind ? '' : ' (texto fora da barra)'}${r.state === 'toque' ? ` lens ${r.lens}` : ''}`].join(' | '));
 await browser.close();
 // The check: after the change, nothing behind the bar keeps an edge sharp enough to be a letter.
-const readable = rows.filter((r) => r.build === 'depois' && (r.failure || r.sharp > 1.05));
+const readable = rows.filter((r) => r.build === 'depois' && (r.failure || r.sharp > 1.01));
 console.log(`texto legível atrás da barra (depois): ${readable.length} de ${rows.filter((r) => r.build === 'depois').length}`);
 if (readable.length) process.exitCode = 1;
 for (const server of Object.values(servers)) server.close();

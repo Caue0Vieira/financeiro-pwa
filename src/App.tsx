@@ -20,6 +20,7 @@ import Login, { SetPassword } from './frontend/pages/Login';
 import Welcome from './frontend/pages/Welcome';
 import { lazyScreen } from './frontend/screen';
 import { forgetDevice } from './frontend/signOut';
+import { forgetPlace, session as deviceSession } from './update';
 import { updatedAtLabel } from './frontend/updatedAt';
 import type { FinanceCommands } from './frontend/types';
 import { endOpening, openingStays, type OpeningState } from './opening';
@@ -123,7 +124,11 @@ export default function App() {
         forgetLastPanel(deviceStore());
         forgetLastNotices(deviceStore());
       }
-      if (!user || (sessionOwner.current && sessionOwner.current !== user.id)) forgetMarketData();
+      if (!user || (sessionOwner.current && sessionOwner.current !== user.id)) {
+        forgetMarketData();
+        // What a reload was giving back to that account goes too, with the screen it was on.
+        if (forgetPlace(deviceSession)) window.history.replaceState(window.history.state, '', window.location.pathname);
+      }
       if (sessionOwner.current !== user?.id) {
         request.current++;
         sessionOwner.current = user?.id;

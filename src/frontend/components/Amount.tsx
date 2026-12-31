@@ -27,6 +27,7 @@ function HiddenAmount({ text }: { text: string }) {
     const element = room.current!;
     // Measured where it is, with that place's font. It comes and goes before anything is drawn or read aloud.
     const fit = () => {
+      if (!element.offsetWidth) return; // not shown at this screen size
       element.style.width = "";
       element.dataset.measure = text;
       // Laid out first: WebKit sometimes answers "auto" for a box that is still waiting for it.
@@ -38,12 +39,16 @@ function HiddenAmount({ text }: { text: string }) {
     fit();
     // Opened already hidden, the app's font may still be on its way.
     document.fonts.addEventListener("loadingdone", fit);
-    // What this screen size doesn't show has no width yet: it is measured when a wider one shows it.
-    const fitMissing = () => { if (!element.style.width) fit(); };
-    window.addEventListener("resize", fitMissing);
+    // What this screen size doesn't show is measured when another one shows it.
+    const shown = new ResizeObserver(() => {
+      if (!element.offsetWidth) return;
+      shown.disconnect();
+      if (!element.style.width) fit();
+    });
+    shown.observe(element);
     return () => {
       document.fonts.removeEventListener("loadingdone", fit);
-      window.removeEventListener("resize", fitMissing);
+      shown.disconnect();
     };
   }, [text]);
   return (

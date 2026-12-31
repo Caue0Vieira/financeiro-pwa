@@ -22,7 +22,7 @@ for (let i = 0; i < opens; i++) {
       const ready = build === 'depois' ? await glass(page) : null;
       await page.waitForTimeout(500);
       const from = await page.evaluate(() => performance.now());
-      await page.evaluate(() => (window.__p.lat = []));
+      await page.evaluate(() => ((window.__p.lat = []), (window.__p.delay = [])));
       // First use of each control of the screen, the moment the glass first has to draw.
       if (screen === 'analise') {
         const tabs = page.getByRole('group', { name: 'Período da análise' });
@@ -43,6 +43,14 @@ for (let i = 0; i < opens; i++) {
         build, screen, i, ready,
         gap: block(p.gaps), task: block(p.tasks),
         gapUse: block(p.gaps.filter((e) => e.at >= from)),
+        // A gap that began before the screen was up is the app starting; the rest is counted apart.
+        gapStart: block(p.gaps.filter((e) => e.at <= (p.shell ?? 0))),
+        gapAfter: block(p.gaps.filter((e) => e.at > (p.shell ?? 0))),
+        taskAfter: block(p.tasks.filter((e) => e.at > (p.shell ?? 0))),
+        // Whatever blocked while the glass was setting itself up.
+        gapSetUp: p.glass === null ? 0 : block(p.gaps.filter((e) => e.at + e.ms >= p.glass - 150 && e.at <= p.glass + 1500)),
+        shell: p.shell,
+        delay: p.delay,
         lat: p.lat.map((e) => e.ms),
         gl: Math.round(Math.max(0, ...p.gl.map((e) => e.ms))),
         glCalls: p.gl.map((e) => ({ ...e, ms: Math.round(e.ms) })).filter((e) => e.ms >= 10),
@@ -78,6 +86,12 @@ for (const build of Object.keys(builds)) {
     frameGapOnFirstUse: stats(mine.map((r) => r.gapUse)),
     opensOver500ms: mine.filter((r) => Math.max(r.gap, r.task) > 500).length,
     firstUseOver500ms: mine.filter((r) => r.gapUse > 500).length,
+    gapWhileAppStarts: stats(mine.map((r) => r.gapStart)),
+    gapAfterScreenUp: stats(mine.map((r) => r.gapAfter)),
+    longTaskAfterScreenUp: stats(mine.map((r) => r.taskAfter)),
+    afterScreenUpOver500ms: mine.filter((r) => Math.max(r.gapAfter, r.taskAfter) > 500).length,
+    gapWhileGlassSetsUp: build === 'depois' ? stats(mine.map((r) => r.gapSetUp)) : null,
+    fingerWait: stats(mine.flatMap((r) => r.delay)),
     tapToPaint: stats(mine.flatMap((r) => r.lat)),
     glassSetUpAt: build === 'depois' ? stats(mine.filter((r) => r.ready).map((r) => r.ready)) : null,
     glassNeverSetUp: build === 'depois' ? mine.filter((r) => !r.ready).length : null,

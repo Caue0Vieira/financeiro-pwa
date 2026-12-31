@@ -112,7 +112,8 @@ for (const build of Object.keys(builds)) {
             return { text: span.textContent, ink: [...draw.getImageData(0, 0, 1, 1).data], box: { x: r.x, y: r.y + 1, width: r.width, height: r.height - 2 } };
           });
         });
-        await page.addStyleTag({ content: '.tabbar-item, .tabbar-item > span { color: transparent !important; transition: none !important }' });
+        // The names are compared with what is behind them: their own ink and the round "+" above are put away.
+        await page.addStyleTag({ content: '.tabbar-item, .tabbar-item > span { color: transparent !important; transition: none !important } .tabbar-add-orb { visibility: hidden }' });
         await page.waitForTimeout(200);
         for (const { text, ink, box } of labels) {
           const png = PNG.sync.read(await page.screenshot({ clip: box, scale: 'css' }));

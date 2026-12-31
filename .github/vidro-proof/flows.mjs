@@ -1,5 +1,5 @@
 // What must work, with and without the glass.
-import { alertsOn, center, drag, engines, glass, open, save, serve, tab, tabbar } from './lib.mjs';
+import { alertsOn, center, drag, engines, glass, open, out, save, serve, tab, tabbar } from './lib.mjs';
 
 const engine = process.argv[2];
 const after = await serve('dist-depois');
@@ -19,13 +19,22 @@ async function check(name, path, options, work) {
     expect(!errors.length, errors.join(' | '));
     results.push({ name, ok: true, note });
   } catch (error) {
-    results.push({ name, ok: false, note: String(error.message ?? error).slice(0, 300) });
+    const seen = await session.page.evaluate(() => `${location.pathname}${location.search} | ${[...document.querySelectorAll('h1')].map((h) => h.textContent).join(', ')} | ${[...document.querySelectorAll('[role=tab]')].map((t) => `${t.textContent}=${t.getAttribute('aria-selected')}`).join(', ')}`).catch(() => '');
+    await session.page.screenshot({ path: `${out}/falha-${engine}-${results.length}.png` }).catch(() => {});
+    results.push({ name, ok: false, note: `${String(error.message ?? error).slice(0, 300)} [${seen}]` });
   }
   await session.ctx.close();
 }
 
 const current = (page) => tabbar(page).locator('.tabbar-row [aria-current="page"]').textContent();
-const lensUp = (locator) => locator.evaluate((el) => el.dataset.lens === 'up');
+// The lens comes up with its first frame: waits for it, since the runner's frames are slow.
+const lensUp = (locator) =>
+  locator.evaluate((el) => new Promise((resolve) => {
+    const start = performance.now();
+    const look = () => (el.dataset.lens === 'up' ? resolve(true) : performance.now() - start > 3000 ? resolve(false) : requestAnimationFrame(look));
+    look();
+  }));
+const lensNow = (locator) => locator.evaluate((el) => el.dataset.lens === 'up');
 const shown = (locator) => locator.evaluate((el) => getComputedStyle(el).display !== 'none');
 // The runner draws in software, a few frames a second at times: wait for the lens itself.
 const settle = async (page) => {
@@ -64,7 +73,7 @@ await check('barra: toque em cada aba', '/', {}, async (page) => {
     expect((await current(page)) === name, `toque em ${name} deu ${await current(page)}`);
   }
   await settle(page);
-  expect(!(await lensUp(tabbar(page))), 'a lente não baixou');
+  expect(!(await lensNow(tabbar(page))), 'a lente não baixou');
 });
 await check('barra: arrastar leva a lente e escolhe', '/', {}, async (page) => {
   await ready(page);
@@ -76,7 +85,7 @@ await check('barra: arrastar leva a lente e escolhe', '/', {}, async (page) => {
   await page.mouse.up();
   await settle(page);
   expect((await current(page)) === 'Metas', `deu ${await current(page)}`);
-  expect(!(await lensUp(tabbar(page))), 'a lente não baixou');
+  expect(!(await lensNow(tabbar(page))), 'a lente não baixou');
   expect(!(await shown(tabbar(page).locator('canvas'))), 'canvas ficou visível');
 });
 await check('barra: segurar sem mover escolhe', '/', {}, async (page) => {
@@ -115,7 +124,7 @@ await check('abas de período: toque e arrasto', '/?abrir=analytics', {}, async 
   await page.mouse.up();
   await settle(page);
   expect((await pressed(page)) === 'Ano', `arrasto deu ${await pressed(page)}`);
-  expect(!(await lensUp(periods(page))), 'a lente não baixou');
+  expect(!(await lensNow(periods(page))), 'a lente não baixou');
   await button('Ano').focus();
   await page.keyboard.press('ArrowLeft');
   expect((await pressed(page)) === 'Ano', 'a seta trocou o período');
@@ -173,7 +182,7 @@ await check('interruptor: sem conexão não muda', '/?abrir=settings-alerts', {}
 await check('menos movimento: só CSS', '/', { reducedMotion: 'reduce' }, async (page) => {
   await ready(page);
   await drag(page, await center(tab(page, 'Início')), await center(tab(page, 'Metas')), { hold: true });
-  expect(!(await lensUp(tabbar(page))), 'lente com menos movimento');
+  expect(!(await lensNow(tabbar(page))), 'lente com menos movimento');
   await page.mouse.up();
   const at = await center(tab(page, 'Perfil'));
   await page.touchscreen.tap(at.x, at.y);
@@ -190,7 +199,7 @@ const noWebgl = () => {
 const cssWorks = async (page) => {
   await page.waitForTimeout(4500);
   await drag(page, await center(tab(page, 'Início')), await center(tab(page, 'Metas')), { hold: true });
-  expect(!(await lensUp(tabbar(page))), 'lente sem vidro');
+  expect(!(await lensNow(tabbar(page))), 'lente sem vidro');
   await page.mouse.up();
   const at = await center(tab(page, 'Perfil'));
   await page.touchscreen.tap(at.x, at.y);
@@ -210,7 +219,7 @@ await check('WebGL perdido: fica o CSS e o vidro volta sozinho', '/', {}, async 
   expect(had, 'sem WEBGL_lose_context');
   await page.waitForTimeout(1600);
   await drag(page, await center(tab(page, 'Início')), await center(tab(page, 'Metas')), { hold: true });
-  expect(!(await lensUp(tabbar(page))), 'lente com o contexto perdido');
+  expect(!(await lensNow(tabbar(page))), 'lente com o contexto perdido');
   await page.mouse.up();
   await page.waitForTimeout(600);
   await page.evaluate(() => window.__lose.restoreContext());

@@ -52,7 +52,13 @@ export const engines = {
 
 /** Runs before the page: frame gaps, long tasks, GL call times, what canvases write, tap delay. */
 function probe() {
-  const p = (window.__p = { csp: [], gaps: [], tasks: [], gl: [], texts: {}, contexts: [], glass: null, parallel: null, lat: [] });
+  const p = (window.__p = { csp: [], gaps: [], tasks: [], gl: [], texts: {}, contexts: [], glass: null, parallel: null, lat: [], delay: [], shell: null });
+  // When the app first put its screen up: what happens before is the app starting, with or without glass.
+  new MutationObserver((_, watcher) => {
+    if (!document.querySelector('.app-shell:not([aria-busy="true"])')) return;
+    p.shell = Math.round(performance.now());
+    watcher.disconnect();
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-busy', 'class'] });
   document.addEventListener('securitypolicyviolation', (e) => p.csp.push(`${e.violatedDirective} ${e.blockedURI.slice(0, 40)}`));
   let last = performance.now();
   const frame = () => {
@@ -99,8 +105,10 @@ function probe() {
   };
   // Time from a finger event to the second frame after it: what the person waits to see.
   for (const type of ['pointerdown', 'pointerup']) {
-    window.addEventListener(type, () => {
+    window.addEventListener(type, (event) => {
       const start = performance.now();
+      // How long the finger waited for the page to be free.
+      p.delay.push(Math.max(0, Math.round(start - event.timeStamp)));
       requestAnimationFrame(() => requestAnimationFrame(() => p.lat.push({ type, ms: Math.round(performance.now() - start) })));
     }, { capture: true, passive: true });
   }

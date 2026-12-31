@@ -10,7 +10,7 @@
     --tab-text: var(--text);
     --tab-on: color-mix(in srgb, var(--accent) 85%, #000000);
     --tab-tint: color-mix(in srgb, var(--a-500) 8%, #ffffff);
-    --tab-fill: color-mix(in srgb, var(--tab-tint) 97%, transparent);
+    --tab-fill: color-mix(in srgb, var(--tab-tint) 99%, transparent);
     --tab-edge: #0f1f1a24;
     --tab-pill: #0f1f1a0f;
     --tab-rim: linear-gradient(115deg, #ffffff 0%, #ffffff66 22%, #ffffff26 50%, #ffffff66 78%, #ffffffd9 100%);
@@ -59,8 +59,8 @@
   :root[data-theme="dark"] .tabbar {
     --tab-text: #ffffff;
     --tab-on: color-mix(in srgb, var(--accent) 60%, #ffffff);
-    --tab-tint: color-mix(in srgb, var(--a-300) 10%, #2b3b42);
-    --tab-fill: color-mix(in srgb, var(--tab-tint) 98%, transparent);
+    --tab-tint: color-mix(in srgb, var(--a-300) 3%, #2e4147);
+    --tab-fill: color-mix(in srgb, var(--tab-tint) 99%, transparent);
     --tab-edge: #ffffff33;
     --tab-pill: #00000059;
     --tab-rim: linear-gradient(115deg, #ffffff73 0%, #ffffff1f 22%, #ffffff0a 50%, #ffffff1f 78%, #ffffff59 100%);

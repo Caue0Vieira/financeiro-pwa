@@ -42,7 +42,8 @@ async function shown(options, prepare, rewrite) {
     data = await service.dashboard(month);
     await mock.query('select public.record_net_worth(id) from auth.users');
     [stored] = await mock.query('select reserved_cents::int as reserved from public.net_worth_snapshots where snapshot_on = $1', [today]);
-    assert.deepEqual(mock.failures.filter((failure) => !rewrite || !failure.includes('bank_reserves')), []);
+    // The fake database can't answer the list of bank matches (it embeds the transaction); every other query must pass.
+    assert.deepEqual(mock.failures.filter((failure) => !failure.includes('/bank_matches?')), []);
   }, rewrite);
   const named = (name) => data.accounts.find((account) => account.name === name);
   return { data, stored: stored.reserved, alfa: named('Conta Fictícia'), beta: named('Conta Beta'), worth: netWorth(data), gaps: netWorthGaps(data.banks) };

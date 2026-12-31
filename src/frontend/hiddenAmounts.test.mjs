@@ -80,8 +80,8 @@ const home = (hidden, changes = {}) => inBrowser(hidden, () => renderToStaticMar
   preview: false, email: "", onSignOut: nothing,
 })).replace(/\s| /g, " "));
 
-/** Reais written anywhere in the page: text, labels or attributes. The room kept for a hidden amount only has zeros. */
-const amounts = (html) => html.replace(/ data-room="[^1-9"]*"/g, "").match(/R\$[^<"]*|\d[\d.]*,\d{2}(?!\d)/g) ?? [];
+/** Reais written anywhere in the page: text, labels or attributes. */
+const amounts = (html) => html.match(/R\$[^<"]*|\d[\d.]*,\d{2}(?!\d)/g) ?? [];
 
 const states = {
   "tudo na tela, com pagamento a confirmar": {},
@@ -157,5 +157,5 @@ test("as outras telas não mudam com o olho fechado: a mesma linha mostra o valo
   const { Entries } = await vite.ssrLoadModule("/src/frontend/components/common.tsx");
   const html = renderToStaticMarkup(createElement(Entries, { entries: panel.recent, onEdit() {} }));
   assert.match(html, /67,89/);
-  assert.doesNotMatch(html, /data-room/);
+  assert.doesNotMatch(html, /amount-hidden/);
 });

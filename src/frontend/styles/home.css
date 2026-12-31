@@ -112,10 +112,10 @@
 .ic-tile[data-tone="calm"] { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
 
 /* ——— Amounts hidden by the eye (components/Amount.tsx) ——— */
-/* Digits of one width everywhere on Início: hiding an amount moves nothing around it. */
-.home-layout { font-variant-numeric: tabular-nums; }
-.amount-hidden { position: relative; }
-.amount-hidden::before { content: attr(data-room); visibility: hidden; }
+/* Its width comes from the component; the 0 only holds the height of the line. */
+.amount-hidden { position: relative; display: inline-block; white-space: nowrap; }
+.amount-hidden::before { content: "0"; visibility: hidden; }
+.amount-hidden[data-measure]::before { content: attr(data-measure); }
 .amount-hidden > [aria-hidden] { position: absolute; top: 50%; left: 0; color: inherit; font-size: inherit; line-height: 1; white-space: nowrap; transform: translateY(-50%); }
 :is(.transaction-amount, dd) > .amount-hidden > [aria-hidden], .transaction-amount small > .amount-hidden > [aria-hidden] { right: 0; left: auto; }
 

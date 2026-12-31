@@ -77,8 +77,8 @@ export type UpdateEnv = {
 
 export function createUpdater(env: UpdateEnv) {
   let checkedAt = -Infinity;
-  /** The last look found another version that did not open yet. */
-  let behind = false;
+  /** The version the last look found and that did not open yet. */
+  let waiting: string | undefined;
   let round = 0;
   let recovering: Promise<boolean> | undefined;
 
@@ -117,24 +117,31 @@ export function createUpdater(env: UpdateEnv) {
   return {
     /** The app came to the front. Fails in silence: the running version goes on. */
     async check(): Promise<void> {
-      if (!env.visible() || (!behind && env.now() - checkedAt < checkEvery)) return;
+      if (!env.visible()) return;
+      const recent = env.now() - checkedAt < checkEvery;
+      if (recent && !waiting) return;
       const mine = ++round;
       const still = () => mine === round && env.visible();
+      if (recent && waiting) return void await reloadWhenFree(waiting, still);
+      // Counted from the start: one return may fire more than one event.
+      checkedAt = env.now();
+      waiting = undefined;
       for (const delay of tries) {
         if (delay) await env.wait(delay);
-        if (!still()) return;
+        if (!still()) break;
         if (!env.online()) continue;
         try {
           const files = await published();
-          if (!still()) return;
-          checkedAt = env.now();
-          behind = files !== undefined;
-          if (files) await reloadWhenFree(files, still);
+          if (mine !== round) return;
+          waiting = files;
+          if (files && still()) await reloadWhenFree(files, still);
           return;
         } catch {
           // Offline, or in the middle of a deploy: tried again, then left for the next return.
         }
       }
+      // Nothing was learned: the next return looks again.
+      if (mine === round) checkedAt = -Infinity;
     },
 
     /** A file of this version didn't come. True when that is because of a new version, which is opening. */
@@ -153,8 +160,11 @@ export function createUpdater(env: UpdateEnv) {
   };
 }
 
-/** What the reload gives back: the screen, whether the balance was hidden (never a value) and the month chosen. */
-export type Place = { link: string; hidden: boolean; month?: string };
+/**
+ * What the reload gives back to the account that was open: the screen, whether the balance was hidden
+ * (never a value) and the months chosen, the app's and the one of Lançamentos.
+ */
+export type Place = { owner: string; link: string; hidden: boolean; month?: string; activityMonth?: string };
 
 let place: Place | undefined;
 export function rememberPlace(now: Place): () => void {
@@ -166,22 +176,28 @@ export function rememberPlace(now: Place): () => void {
 const placeKey = "cintila-volta";
 type History = Pick<globalThis.History, "state" | "replaceState">;
 
-export function keepPlace(history: History, { link, hidden, month }: Place) {
-  history.replaceState({ ...history.state, [placeKey]: { hidden, month } }, "", link);
+export function keepPlace(history: History, { link, ...kept }: Place) {
+  history.replaceState({ ...history.state, [placeKey]: kept }, "", link);
 }
 
-/** What this opening gives back; undefined when nobody reloaded the app. In doubt, the balance stays hidden. */
-export function placeKept(history: History): Omit<Place, "link"> | undefined {
+const monthOf = (value: unknown) => (typeof value === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? value : undefined);
+
+/** What this opening gives back; undefined when the app was not reloaded for this account. In doubt, the balance stays hidden. */
+export function placeKept(history: History, owner: string): Omit<Place, "link" | "owner"> | undefined {
   const kept = history.state?.[placeKey];
-  if (kept === undefined) return undefined;
-  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(kept?.month) ? kept.month as string : undefined;
-  return { hidden: kept?.hidden !== false, month };
+  if (kept === undefined || (typeof kept?.owner === "string" && kept.owner !== owner)) return undefined;
+  return { hidden: kept?.hidden !== false, month: monthOf(kept?.month), activityMonth: monthOf(kept?.activityMonth) };
 }
 
 /** Used once: from here on the app opens as always, without the link that brought it. */
 export function forgetPlace(history: History, path: string) {
   const { [placeKey]: _used, ...state } = history.state ?? {};
   history.replaceState(state, "", path);
+}
+
+/** Signed out before it was used: nothing of that account waits for the next one. */
+export function dropPlace(history: History, path: string) {
+  if (history.state?.[placeKey] !== undefined) forgetPlace(history, path);
 }
 
 /** The only way the app reloads itself: an opening of its own for updates belongs here. */

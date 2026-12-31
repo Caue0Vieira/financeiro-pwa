@@ -141,7 +141,7 @@ test("olho fechado: revisão da semana", async () => {
       data: { ...panel, matches: [], summary: null }, month, onMonth() {}, monthControl: null, unread: 0, onAskNix() {}, invoiceReminders: null,
       openEditor() {}, navigate() {}, matchActions: { hidden: new Set() }, refresh: nothing, balanceVisible: visible, onToggleBalance() {},
       onDismissSummary() {}, onSummaryHistory() {},
-      review: createElement(ReviewCard, { entries: nothing, revision: null, visible, onOpen() {} }),
+      review: createElement(ReviewCard, { entries: nothing, revision: null, onOpen() {} }),
     })).replace(/\s| /g, " "));
     assert.match(render(true), /Saíram R\$ 345,67/);
     assert.match(render(true), /a mais que o normal/);

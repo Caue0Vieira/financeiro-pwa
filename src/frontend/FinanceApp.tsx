@@ -483,7 +483,7 @@ export default function FinanceApp({
         navigate={navigate}
         matchActions={matchActions}
         refresh={commands.refresh}
-        review={<ReviewCard entries={commands.entries} revision={data} visible={balanceVisible} onOpen={() => navigate("review")} />}
+        review={<ReviewCard entries={commands.entries} revision={data} onOpen={() => navigate("review")} />}
         balanceVisible={balanceVisible}
         onToggleBalance={() => setBalanceVisible((visible) => !visible)}
         onDismissSummary={(summaryMonth) => {

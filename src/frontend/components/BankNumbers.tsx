@@ -7,6 +7,7 @@ import {
 } from "../numbers";
 import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
+import { Amount } from "./Amount";
 import { Icon } from "./common";
 import { Overlay } from "./Overlay";
 
@@ -56,7 +57,7 @@ export function OldDataNotice({ data }: { data: PanelDashboard }) {
 
 const signed = (amount: number) => `${amount > 0 ? "+" : "−"} ${money(Math.abs(amount))}`;
 
-function MatchEntry({ data, match, hideValues }: { data: PanelDashboard; match: PanelMatch; hideValues?: boolean }) {
+function MatchEntry({ data, match }: { data: PanelDashboard; match: PanelMatch }) {
   return (
     <div className="transaction">
       <span className="transaction-icon tone-mint" data-tone="mint"><Icon name="receipt" size={18} /></span>
@@ -65,18 +66,17 @@ function MatchEntry({ data, match, hideValues }: { data: PanelDashboard; match: 
         <span>{entryDetail(data, match)}</span>
       </span>
       <span className={`transaction-amount${match.entry.amount > 0 ? " income" : ""}`}>
-        {hideValues ? "••••" : signed(match.entry.amount)}
+        <Amount text={signed(match.entry.amount)} />
       </span>
     </div>
   );
 }
 
 /** "Was it paid?": one question at a time, answered with one tap. */
-export function MatchQuestion({ data, match, actions, hideValues }: {
+export function MatchQuestion({ data, match, actions }: {
   data: PanelDashboard;
   match: PanelMatch;
   actions: MatchActions;
-  hideValues?: boolean;
 }) {
   const online = useOnline();
   const disabled = !online || actions.busy;
@@ -85,7 +85,7 @@ export function MatchQuestion({ data, match, actions, hideValues }: {
     <section className="panel evo-suggest evo-in" aria-label="Pagamento a confirmar" key={match.id}>
       <p className="evo-kicker">{income ? "Parece que já caiu" : "Parece que já foi paga"}</p>
       <h2>{questionTitle(data, match)}</h2>
-      <MatchEntry data={data} match={match} hideValues={hideValues} />
+      <MatchEntry data={data} match={match} />
       <div className="evo-actions">
         <button type="button" className="button evo-tonal" disabled={disabled} onClick={() => void actions.accept(match, matchName(data, match), income)}>
           <Icon name="check" size={16} /> Sim, é

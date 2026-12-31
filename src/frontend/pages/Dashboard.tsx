@@ -4,6 +4,7 @@ import { MatchQuestion, OldDataNotice, PartError } from "../components/BankNumbe
 import { failed, matchFor, missingText, oldBank, paidByItself, partialBanks, questions, toPayNow, totalDoubts } from "../numbers";
 import type { MatchActions } from "../useMatchActions";
 import { useOnline } from "../useOnline";
+import { Amount, HideAmounts } from "../components/Amount";
 import { AskNix } from "../components/AskNix";
 import { Bell } from "../components/Bell";
 import { Avatar, Entries, EntryBadge, EntryRow, Icon, MonthInput, type IconName } from "../components/common";
@@ -79,7 +80,7 @@ export default function Dashboard({
     { icon: "more", label: "Mais", page: "more" },
   ];
   const confirmedBalance = data.received - data.expenses;
-  const balanceText = balanceVisible ? money(data.projectedSurplus) : "••••••";
+  const balanceText = money(data.projectedSurplus);
   const today = todayInSaoPaulo();
   const yesterday = addDays(today, -1);
   const online = useOnline();
@@ -129,7 +130,7 @@ export default function Dashboard({
   }
 
   return (
-    <>
+    <HideAmounts hidden={!balanceVisible}>
       {placeholder ? null : <OldDataNotice data={data} />}
       {heading}
       <div className="home-layout">
@@ -151,25 +152,21 @@ export default function Dashboard({
                 ? <p className="home-balance-none">Saldo indisponível</p>
                 : <div className="home-balance-wait" aria-hidden="true" /> : <>
               <div className="home-balance-amount">
-                <strong style={{ "--amount-chars": balanceText.length } as CSSProperties}>{balanceText}</strong>
+                <strong style={{ "--amount-chars": balanceText.length } as CSSProperties}><Amount text={balanceText} /></strong>
                 <button
                   type="button"
                   onClick={onToggleBalance}
-                  aria-label={balanceVisible ? "Ocultar saldo previsto" : "Mostrar saldo previsto"}
+                  aria-label={balanceVisible ? "Ocultar valores" : "Mostrar valores"}
                 >
                   <Icon name={balanceVisible ? "eye" : "eyeOff"} size={16} />
                 </button>
               </div>
-              {balanceVisible && (
-                <p className="home-confirmed">
-                  <Icon name={confirmedBalance >= 0 ? "arrowUp" : "arrowDown"} size={14} />
-                  <strong>
-                    {confirmedBalance > 0 ? "+" : ""}
-                    {money(confirmedBalance)}
-                  </strong>{" "}
-                  confirmado no mês
-                </p>
-              )}
+              <p className="home-confirmed">
+                {/* The arrow would tell whether the month is short. */}
+                <Icon name={!balanceVisible ? "eyeOff" : confirmedBalance >= 0 ? "arrowUp" : "arrowDown"} size={14} />
+                <strong><Amount text={`${confirmedBalance > 0 ? "+" : ""}${money(confirmedBalance)}`} /></strong>{" "}
+                confirmado no mês
+              </p>
               {balanceDoubts && <p className={balanceDoubts === doubts ? "home-doubt home-doubt-repeated" : "home-doubt"}>{balanceDoubts}</p>}
               </>}
             </div>
@@ -201,15 +198,15 @@ export default function Dashboard({
           <dl>
             <div>
               <dt>Recebido</dt>
-              <dd className="income">{money(data.received)}</dd>
+              <dd className="income"><Amount text={money(data.received)} /></dd>
             </div>
             <div>
               <dt>Despesas</dt>
-              <dd>{money(data.expenses)}</dd>
+              <dd><Amount text={money(data.expenses)} /></dd>
             </div>
             <div>
               <dt>A pagar</dt>
-              <dd>{toPay.incomplete ? "incompleto" : money(toPay.value)}</dd>
+              <dd>{toPay.incomplete ? "incompleto" : <Amount text={money(toPay.value)} />}</dd>
             </div>
           </dl>
           {doubts && <small className="evo-warn">{doubts}</small>}
@@ -224,11 +221,10 @@ export default function Dashboard({
         </section>
         <div className="screen-stack home-main-stack">
           {question ? (
-            <MatchQuestion data={data} match={question} actions={matchActions} hideValues={!balanceVisible} />
+            <MatchQuestion data={data} match={question} actions={matchActions} />
           ) : data.summary && !data.summary.dismissed ? (
             <SummaryLine
               summary={data.summary}
-              visible={balanceVisible}
               onOpen={onSummaryHistory}
               onDismiss={() => onDismissSummary(data.summary!.month)}
             />
@@ -267,7 +263,7 @@ export default function Dashboard({
         </div>
         <aside className="screen-stack home-aside" aria-label="Patrimônio e vencimentos">
           {/* A total without the banks would look right and be wrong. */}
-          {!failed(data, "banks") && <NetWorthCard data={data} visible={balanceVisible} onOpen={() => navigate("networth")} />}
+          {!failed(data, "banks") && <NetWorthCard data={data} onOpen={() => navigate("networth")} />}
           {failed(data, "banks") && (
             <section className="panel">
               <PartError onRetry={refresh}>Os bancos não vieram. O patrimônio fica escondido até voltar.</PartError>
@@ -289,7 +285,7 @@ export default function Dashboard({
                     <strong>{entry.description}</strong>
                     <span className="evo-warn">{entry.kind === "income" ? "Parece recebida" : "Parece paga"} · confirmar</span>
                   </span>
-                  <span className="transaction-amount">{balanceVisible ? money(Math.abs(entry.amount)) : "••••"}</span>
+                  <span className="transaction-amount"><Amount text={money(Math.abs(entry.amount))} /></span>
                 </button>
               ) : (
                 <EntryRow key={entry.id} entry={entry} onEdit={editEntry} />
@@ -300,6 +296,6 @@ export default function Dashboard({
         </aside>
         </>}
       </div>
-    </>
+    </HideAmounts>
   );
 }

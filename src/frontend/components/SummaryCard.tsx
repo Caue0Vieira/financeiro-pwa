@@ -3,6 +3,7 @@ import type { MonthlySummary, Summaries } from "../../contracts";
 import { currentMonth, shiftMonth } from "../../date";
 import { monthLabel, monthOnly } from "../../summary";
 import { dateLabel, money } from "../format";
+import { useAmountsHidden } from "./Amount";
 import { Icon } from "./common";
 
 /** The numbers of a monthly summary (computed by the app) and the comment. */
@@ -61,21 +62,21 @@ function SummaryDetails({ summary, onSetGoal }: { summary: MonthlySummary; onSet
 }
 
 /** Last month's summary in one line on the home screen, until dismissed; the whole of it is in Análise. */
-export function SummaryLine({ summary, visible, onOpen, onDismiss }: {
+export function SummaryLine({ summary, onOpen, onDismiss }: {
   summary: MonthlySummary;
-  /** False while the amounts are hidden. */
-  visible: boolean;
   onOpen: () => void;
   onDismiss: () => void;
 }) {
   const month = monthOnly(summary.month);
+  // Whether it was left over or short is as telling as the amount: the whole line goes.
+  const hidden = useAmountsHidden();
   return (
     <section className="panel ic-resumo" aria-label={`Resumo de ${month}`}>
       <button type="button" className="ic-resumo-open" onClick={onOpen}>
         <span className="ic-tile"><Icon name="calendar" /></span>
         <span>
           <strong>Seu resumo de {month}</strong>
-          <small>{visible ? `${summary.balance < 0 ? "Faltou" : "Sobrou"} ${money(Math.abs(summary.balance))}` : "Valor oculto"}</small>
+          <small>{hidden ? "Valor oculto" : `${summary.balance < 0 ? "Faltou" : "Sobrou"} ${money(Math.abs(summary.balance))}`}</small>
         </span>
         <Icon name="chevronRight" size={17} />
       </button>

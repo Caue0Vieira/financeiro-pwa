@@ -4,15 +4,14 @@ import { todayInSaoPaulo } from "../../date";
 import { money } from "../format";
 import { markReviewSeen, reviewDay, reviewSeen, reviewWeek, weekHistoryFrom, weekReview } from "../insights/week";
 import { useEntries } from "../useEntries";
+import { Amount } from "./Amount";
 import { Icon } from "./common";
 import { Difference } from "./Difference";
 
 /** Home highlight from Sunday to Tuesday, until the review is opened or dismissed. */
-export function ReviewCard({ entries, revision, visible, onOpen }: {
+export function ReviewCard({ entries, revision, onOpen }: {
   entries: FinanceService["entries"];
   revision: unknown;
-  /** False when the person hid the values with the eye. */
-  visible: boolean;
   onOpen: () => void;
 }) {
   const today = todayInSaoPaulo();
@@ -28,14 +27,14 @@ export function ReviewCard({ entries, revision, visible, onOpen }: {
       <header className="panel-head">
         <div>
           <p className="evo-kicker">Revisão da semana</p>
-          <h2 id="review-card">{visible ? `Saíram ${money(review.total)}` : "Saíram ••••••"}</h2>
+          <h2 id="review-card">Saíram <Amount text={money(review.total)} /></h2>
         </div>
         <button type="button" className="icon-button evo-tap" aria-label="Dispensar revisão" onClick={() => { markReviewSeen(end); setDismissed(true); }}>
           <Icon name="close" size={17} />
         </button>
       </header>
       {review.difference !== null && (
-        <p><Difference value={review.difference} less="a menos que o normal" more="a mais que o normal" hidden={!visible} /></p>
+        <p><Difference value={review.difference} less="a menos que o normal" more="a mais que o normal" /></p>
       )}
       <button type="button" className="text-button evo-link" onClick={onOpen}>
         Ver a revisão <Icon name="chevronRight" size={15} />

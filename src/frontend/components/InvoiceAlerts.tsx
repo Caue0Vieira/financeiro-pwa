@@ -3,6 +3,7 @@ import type { Dashboard, FinanceService, Invoice } from "../../contracts";
 import { addDays, todayInSaoPaulo } from "../../date";
 import { dateLabel, money } from "../format";
 import { invoiceAlertMonths, selectInvoiceAlerts, type InvoiceAlert } from "../invoiceAlerts";
+import { Amount } from "./Amount";
 import { BankIcon } from "./BankIcon";
 import { LeftOfTotal } from "./common";
 
@@ -69,7 +70,7 @@ export default function InvoiceAlerts({
             <BankIcon bank={bank} />
             <span className="transaction-info">
               <strong>{card?.name || bank || "Cartão"}</strong>
-              <span>{when}{paid > 0 && ` · ${money(paid)} já pago`}</span>
+              <span>{when}{paid > 0 && <> · <Amount text={money(paid)} /> já pago</>}</span>
             </span>
             <LeftOfTotal left={remaining} total={total} />
           </button>

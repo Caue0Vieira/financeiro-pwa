@@ -25,6 +25,8 @@ jobs:
           - { engine: chromium, part: barra, os: ubuntu-latest }
           - { engine: webkit, part: barra, os: ubuntu-latest }
           - { engine: webkit, part: barra, os: macos-latest }
+          - { engine: chromium, part: telas, os: ubuntu-latest }
+          - { engine: webkit, part: telas, os: ubuntu-latest }
     env:
       PROOF_TOOLS: .proof-tools
       # O antes: a master de hoje.

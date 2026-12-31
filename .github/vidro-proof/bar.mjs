@@ -62,7 +62,15 @@ async function bare() {
   return result;
 }
 
+// The hardest case: black text on white and white on black, both behind the bar.
+const worst = () => {
+  const block = document.createElement('div');
+  block.style.cssText = 'position:fixed;left:0;right:0;bottom:0;height:130px;z-index:5;font:700 20px sans-serif;overflow:hidden;background:#fff';
+  block.innerHTML = Array.from({ length: 8 }, (_, i) => `<div style="white-space:nowrap;padding:0 6px;${i % 2 ? 'background:#000;color:#fff' : 'color:#000'}">Moradia R$ 1.880,00 Salario Hoje + R$ 1.200,00</div>`).join('');
+  document.querySelector('nav.tabbar').before(block);
+};
 const scenes = [
+  ['pior', '/', null, 'Início'],
   ['inicio', '/', 'Salário', 'Início'],
   ['avisos', '/?abrir=settings-alerts', 'Dia de aporte', 'Perfil'],
   ['analise', '/?abrir=analytics', 'Moradia', 'Orçamento'],
@@ -79,16 +87,23 @@ for (const [build] of Object.entries(builds)) {
         if (build === 'depois') await glass(page);
         const nav = tabbar(page);
         let bar = await nav.boundingBox();
+        if (!text) await page.evaluate(worst);
         // The line of text goes right behind the bar's names.
-        const behind = page.getByText(text).first();
-        await behind.evaluate((node, middle) => {
+        // The one on this screen: the other panel of a swiped page holds the same names off to the side.
+        const matches = page.getByText(text);
+        const onScreen = await matches.evaluateAll((nodes) => nodes.findIndex((n) => {
+          const r = n.getBoundingClientRect();
+          return r.width > 0 && r.left >= 0 && r.right <= 390;
+        }));
+        const behind = matches.nth(Math.max(0, onScreen));
+        if (text) await behind.evaluate((node, middle) => {
           const box = node.getBoundingClientRect();
           window.scrollBy(0, box.top + box.height / 2 - middle);
         }, bar.y + bar.height * 0.6);
         await page.waitForTimeout(700);
         bar = await nav.boundingBox();
-        const target = await behind.boundingBox();
-        const isBehind = !!target && target.y < bar.y + bar.height && target.y + target.height > bar.y;
+        const target = text ? await behind.boundingBox() : null;
+        const isBehind = !text || (!!target && target.y < bar.y + bar.height && target.y + target.height > bar.y);
         why ??= await nav.evaluate((el) => {
           const style = getComputedStyle(el);
           const ancestors = [];
@@ -140,4 +155,8 @@ save(`barra-${name}.json`, report);
 console.log(JSON.stringify({ ...report, rows: undefined }, null, 1));
 for (const r of rows) console.log([r.build, r.theme, r.screen, r.state, r.failure ?? `sharp ${r.sharp} range ${r.range}${r.isBehind ? '' : ' (texto fora da barra)'}${r.state === 'toque' ? ` lens ${r.lens}` : ''}`].join(' | '));
 await browser.close();
+// The check: after the change, nothing behind the bar keeps an edge sharp enough to be a letter.
+const readable = rows.filter((r) => r.build === 'depois' && (r.failure || r.sharp > 1.15));
+console.log(`texto legível atrás da barra (depois): ${readable.length} de ${rows.filter((r) => r.build === 'depois').length}`);
+if (readable.length) process.exitCode = 1;
 for (const server of Object.values(servers)) server.close();

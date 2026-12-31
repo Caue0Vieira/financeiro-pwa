@@ -30,8 +30,8 @@ jobs:
           - { engine: chromium, part: custo }
     env:
       PROOF_TOOLS: .proof-tools
-      # O antes: a base do #44.
-      BASE: 0b355828c6599c18e47e23fa1f092fb9a264625c
+      # O antes: a master de hoje.
+      BASE: eecb4cd99d522e73593f0ebe4711902f9d0473e5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

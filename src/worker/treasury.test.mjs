@@ -62,10 +62,11 @@ test('the category the person taught for that description wins', () => {
   assert.deepEqual(mapped('Resgate Tesouro Direto', 100, { learned: 'Investimentos' }), ['investment', 'Investimentos', 10000]);
 });
 
-const serviceClient = (mock) => createClient('http://supabase.ficticio', 'service-ficticia', {
+const serviceClient = (mock, broken = () => false) => createClient('http://supabase.ficticio', 'service-ficticia', {
   auth: { persistSession: false }, db: { retry: false },
   global: { fetch: async (input, init) => {
     const request = new Request(input, init);
+    if (broken(request)) return Response.json({ code: '57014', message: 'fora do ar' }, { status: 500 });
     return mock.fetch(new URL(request.url), request.method, request.headers, await request.text());
   } },
 });
@@ -86,7 +87,8 @@ const daysAgo = (days) => new Date(Date.now() - days * 86_400_000).toISOString()
 /** A connected account holding entries imported long ago as ordinary spending and income. */
 async function environment(rows) {
   const mock = await mockSupabase();
-  const db = serviceClient(mock);
+  const outage = { writes: false };
+  const db = serviceClient(mock, (request) => outage.writes && request.method === 'PATCH' && request.url.includes('/transactions?'));
   await mock.query('insert into public.pluggy_items(user_id, item_id, connector_name) values ($1,$2,$3)', [owner, itemId, 'Banco Fictício']);
   const sync = async () => {
     await syncItem(db, quietBank, owner, itemId);
@@ -113,7 +115,7 @@ async function environment(rows) {
       await mock.query("select set_config('request.jwt.claim.sub', '', false)");
     }
   };
-  return { mock, sync, stored, fixes, asOwner };
+  return { mock, sync, stored, fixes, asOwner, outage };
 }
 
 test('the next sync corrects what was already stored, however old, and only that', async () => {
@@ -172,6 +174,23 @@ test('a category the person chose is never overwritten, and an undone correction
   }
 });
 
+test('a correction that could not be written does not fail the sync and is done by the next one', async () => {
+  const e = await environment([['Debito Online Td - Prot.000000004 Selic 2029', -100000]]);
+  try {
+    e.outage.writes = true;
+    await e.sync();
+    assert.equal((await e.stored())[0][1], 'expense');
+    e.outage.writes = false;
+    await e.sync();
+    assert.equal((await e.stored())[0][1], 'investment');
+    const fixes = await e.fixes();
+    assert.equal(fixes.length, 1);
+    assert.deepEqual(fixes[0].old, { kind: 'expense', category: 'Sem categoria', category_source: null });
+  } finally {
+    await e.mock.db.close();
+  }
+});
+
 test('on the dashboard the purchase leaves the month result and nothing is counted twice in the net worth', async () => {
   const month = todayInSaoPaulo().slice(0, 7);
   await withPanel(async ({ mock, account, owner: user }) => {
@@ -183,6 +202,7 @@ test('on the dashboard the purchase leaves the month result and nothing is count
     await mock.query(`insert into public.transactions(user_id, account_id, occurred_on, description, amount_cents, kind, category, source, external_id) values
       ($1,$2,$3,'Salario ficticio',300000,'income','Salário','pluggy','s'), ($1,$2,$3,'Debito Online Td - Prot.000000003 Selic 2029',-100000,'expense','Sem categoria','pluggy','t')`,
     [user, account, `${month}-01`]);
+    await mock.query('select public.record_net_worth($1)', [user]);
   }, async ({ service, mock }) => {
     const before = await service.dashboard(month);
     await syncItem(serviceClient(mock), quietBank, owner, itemId);
@@ -191,6 +211,7 @@ test('on the dashboard the purchase leaves the month result and nothing is count
     assert.equal(after.projectedSurplus, 300000);
     assert.deepEqual(after.investments, before.investments);
     assert.equal(after.investments.length, 1);
-    assert.deepEqual(after.netWorthHistory.at(-1), before.netWorthHistory.at(-1));
+    assert.equal(before.netWorthHistory.length, 1);
+    assert.deepEqual(after.netWorthHistory, before.netWorthHistory);
   });
 });

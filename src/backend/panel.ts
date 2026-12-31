@@ -25,7 +25,7 @@ export interface PanelBank {
   failed?: boolean;
   /** pluggy_items.investments_status. */
   investments?: string | null;
-  /** Money moved to a savings pot lately (netWorth.movedToPots). */
+  /** There is money in a savings pot (netWorth.moneyInPots). */
   pots?: boolean;
 }
 

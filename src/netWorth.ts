@@ -1,5 +1,4 @@
 import type { Account, Card, NetWorthPoint } from './contracts';
-import { addDays } from './date.ts';
 
 export interface NetWorth {
   total: number;
@@ -36,29 +35,29 @@ export function netWorth(data: { accounts: readonly Account[]; cards: readonly C
 /** What a bank connection leaves out of the total, as far as the app can tell. */
 export interface GapSource {
   name: string;
-  /** How the connection's investments came: "reconnect" and "error" mean they are not coming. */
+  /** How the connection's investments came. "reconnect" means they are not coming; "error" is one
+   * failed read, and what was read before is still in the total. */
   investments?: string | null;
-  /** Money was moved to a savings pot lately; the bank's balance doesn't count what is there. */
+  /** There is money in a savings pot; the bank's balance doesn't count it. */
   pots?: boolean;
 }
 
 export function netWorthGaps(banks: readonly GapSource[] = []) {
   const names = (list: readonly GapSource[]) => [...new Set(list.map(({ name }) => name))];
   return {
-    investments: names(banks.filter(({ investments }) => investments === 'reconnect' || investments === 'error')),
+    investments: names(banks.filter(({ investments }) => investments === 'reconnect')),
     // A synced portfolio may already hold the pot (a bank's CDB): then nothing is said.
     pots: names(banks.filter(({ pots, investments }) => pots && investments !== 'synced')),
   };
 }
 
-/** Whether these accounts moved money to or from a savings pot in the last 90 days. */
-export function movedToPots(
+/** Whether more went from these accounts into savings pots than came back, in the history that was read. */
+export function moneyInPots(
   accountIds: readonly string[],
-  entries: readonly { category: string; accountId?: string; date: string }[],
-  today: string,
+  entries: readonly { category: string; accountId?: string; amount: number }[],
 ) {
-  const since = addDays(today, -90);
-  return entries.some((entry) => entry.category === 'Cofrinho' && entry.date >= since && accountIds.includes(entry.accountId ?? ''));
+  return entries.reduce((kept, entry) =>
+    entry.category === 'Cofrinho' && accountIds.includes(entry.accountId ?? '') ? kept - entry.amount : kept, 0) > 0;
 }
 
 export const pointTotal = ({ accounts, investments, cards }: NetWorthPoint) => accounts + investments - cards;

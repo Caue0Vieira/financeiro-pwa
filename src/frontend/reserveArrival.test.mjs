@@ -5,22 +5,22 @@ import { after, before, test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
+import { addDays, shiftMonth, todayInSaoPaulo } from "../date.ts";
 
-let vite, NetWorth, NetWorthCard, netWorthLib, dates, demo, today;
+const today = todayInSaoPaulo();
+let vite, NetWorth, NetWorthCard, netWorthLib, demo;
 before(async () => {
   vite = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false }, appType: "custom", logLevel: "silent" });
   ({ default: NetWorth } = await vite.ssrLoadModule("/src/frontend/pages/NetWorth.tsx"));
   ({ NetWorthCard } = await vite.ssrLoadModule("/src/frontend/components/NetWorthCard.tsx"));
   netWorthLib = await vite.ssrLoadModule("/src/netWorth.ts");
-  dates = await vite.ssrLoadModule("/src/date.ts");
-  today = dates.todayInSaoPaulo();
   const { createDemoService } = await vite.ssrLoadModule("/src/backend/demo.ts");
   demo = await createDemoService().dashboard(today.slice(0, 7));
 });
 after(() => vite.close());
 
 const text = (html) => html.replace(/<svg[\s\S]*?<\/svg>/g, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-const day = (back) => dates.addDays(today, -back);
+const day = (back) => addDays(today, -back);
 const point = (back, accounts, reserved) => ({ date: day(back), accounts, investments: 0, cards: 0, ...(reserved !== undefined && { reserved }) });
 const bank = (id, balance, reserve) => ({ id, name: `Banco ${id}`, balance,
   ...(reserve !== undefined && { reserve: { cents: reserve, counted: reserve, at: `${today}T12:00:00Z` } }) });
@@ -53,7 +53,7 @@ for (const [name, scene] of Object.entries(cases)) {
     const now = netWorthLib.netWorth(data);
     // 1M, 3M, 6M, 1A e Tudo, como o Patrimônio corta; o cartão do Início usa 1M.
     for (const months of [1, 3, 6, 12, 0]) {
-      const from = months ? dates.shiftMonth(today.slice(0, 7), -months) + today.slice(7) : "";
+      const from = months ? shiftMonth(today.slice(0, 7), -months) + today.slice(7) : "";
       const series = netWorthLib.netWorthSeries(data.netWorthHistory, now, today, from);
       assert.equal(netWorthLib.netWorthChange(series, data.reserveArrivals).change, 0, `${months}M`);
     }

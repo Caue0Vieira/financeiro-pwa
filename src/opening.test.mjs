@@ -61,8 +61,8 @@ test("the policy lets exactly this one inline script run", () => {
 test("nothing of the app comes before the opening", () => {
   assert.doesNotMatch(head, /<script[^>]*src|rel="stylesheet"/);
   const drawn = html.indexOf('id="abertura"');
-  assert.ok(drawn > 0 && drawn < html.indexOf("/assets/abertura-cintila-v1.js") && drawn < html.indexOf('id="root"'));
-  assert.ok(existsSync(new URL("../public/assets/abertura-cintila-v1.js", import.meta.url)));
+  assert.ok(drawn > 0 && drawn < html.indexOf("/assets/abertura-cintila-v2.js") && drawn < html.indexOf('id="root"'));
+  assert.ok(existsSync(new URL("../public/assets/abertura-cintila-v2.js", import.meta.url)));
 });
 
 test("WebKit draws at once: more than 200 letters inside the opening", () => {
@@ -81,6 +81,15 @@ test("a still image for each iPhone, light and dark, of the size the link says",
     // The drawing is centred on the whole screen, as in the image.
     assert.ok(head.includes(`(device-height:${height}px){#abertura{--cy:calc(100% - ${height / 2}px)}}`), href);
   }
+});
+
+test("with less motion, everything that moves is turned off by its own selector", () => {
+  // A shorter selector loses to the rule that starts the animation, and the piece goes on moving.
+  const [usual, less] = head.split("@media (prefers-reduced-motion:reduce){");
+  const moving = [...usual.matchAll(/^(#abertura [^{]+)\{animation:[^}]*infinite\}/gm)].map(([, selector]) => selector);
+  const off = /^(.+)\{animation:none\}/m.exec(less)[1].split(",");
+  assert.equal(moving.length, 3);
+  assert.deepEqual(off.toSorted(), moving.toSorted());
 });
 
 test("the theme is set before the first drawing; the colour around is the opening's", () => {

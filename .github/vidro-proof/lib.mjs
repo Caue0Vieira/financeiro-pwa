@@ -140,6 +140,8 @@ export async function open(browser, base, path = '/', { width = 390, height = 84
   }
   await page.goto(base + path, { waitUntil: 'load' });
   await page.locator('.app-shell:not([aria-busy="true"])').first().waitFor({ timeout: 30000 }).catch(() => {});
+  // The opening covers the app until it has left.
+  await page.waitForFunction(() => !document.getElementById('abertura'), null, { timeout: 15000 });
   // The period tabs live on the second tab of "Orçamento e Análise".
   if (path.includes('analytics')) {
     await page.getByRole('tab', { name: 'Análise' }).click({ timeout: 30000 });

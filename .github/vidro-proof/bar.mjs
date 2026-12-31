@@ -140,10 +140,16 @@ for (const [build] of Object.entries(builds)) {
         const clip = { x: 0, y: bar.y - 30, width: 390, height: Math.min(bar.height + 44, 844 - bar.y + 30) };
         const inside = { x: bar.x + 30, y: bar.y + 4, width: bar.width - 60, height: bar.height - 8 };
         const bare = async () => {
-          const style = await page.addStyleTag({ content: 'nav.tabbar .tabbar-row, nav.tabbar .tabbar-pill, nav.tabbar > .lens-glass { visibility: hidden !important }' });
+          const put = (hide) => nav.evaluate((el, hide) => {
+            for (const part of el.querySelectorAll('.tabbar-row, .tabbar-pill, .lens-glass')) {
+              if (hide) part.style.setProperty('visibility', 'hidden', 'important');
+              else part.style.removeProperty('visibility');
+            }
+          }, hide);
+          await put(true);
           await page.waitForTimeout(300);
           const value = measure(await page.screenshot({ clip: inside }));
-          await style.evaluate((node) => node.remove());
+          await put(false);
           await page.waitForTimeout(200);
           return value;
         };

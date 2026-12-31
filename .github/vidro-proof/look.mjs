@@ -113,7 +113,13 @@ for (const build of Object.keys(builds)) {
           });
         });
         // The names are compared with what is behind them: their own ink and the round "+" above are put away.
-        await page.addStyleTag({ content: '.tabbar-item, .tabbar-item > span { color: transparent !important; transition: none !important } .tabbar-add-orb { visibility: hidden }' });
+        await page.evaluate(() => {
+          for (const el of document.querySelectorAll('.tabbar-item, .tabbar-item > span')) {
+            el.style.setProperty('transition', 'none', 'important');
+            el.style.setProperty('color', 'transparent', 'important');
+          }
+          for (const orb of document.querySelectorAll('.tabbar-add-orb')) orb.style.visibility = 'hidden';
+        });
         await page.waitForTimeout(200);
         for (const { text, ink, box } of labels) {
           const png = PNG.sync.read(await page.screenshot({ clip: box, scale: 'css' }));

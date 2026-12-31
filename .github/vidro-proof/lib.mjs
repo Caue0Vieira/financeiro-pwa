@@ -170,7 +170,9 @@ export async function still(locator) {
   for (let i = 0; i < 50; i++) {
     await locator.page().waitForTimeout(200);
     const next = await locator.boundingBox();
-    if (box && next && Math.abs(next.x - box.x) < 0.5 && Math.abs(next.y - box.y) < 0.5) break;
+    // Inside the screen too: before the slide starts the panel also holds still, off to the side.
+    const inside = next && next.x >= 0 && next.x + next.width <= locator.page().viewportSize().width + 0.5;
+    if (inside && box && Math.abs(next.x - box.x) < 0.5 && Math.abs(next.y - box.y) < 0.5) break;
     box = next;
   }
 }

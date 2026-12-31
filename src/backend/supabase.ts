@@ -305,20 +305,33 @@ export function createSupabaseService(
       const { publicKey } = await response.json().catch(() => ({}));
       return typeof publicKey === "string" && publicKey ? publicKey : null;
     },
-    async preferences(endpoint) {
-      const { data, error } = await db.from("push_subscriptions").select("preferences").eq("endpoint", endpoint).maybeSingle();
+    async preferences(endpoint, signal) {
+      const query = db.from("push_subscriptions").select("preferences").eq("endpoint", endpoint);
+      if (signal) query.abortSignal(signal);
+      const { data, error } = await query.maybeSingle();
       fail(error);
       return data ? normalizePreferences(data.preferences) : null;
     },
-    async save({ endpoint, p256dh, auth }, preferences) {
-      const { error } = await db.from("push_subscriptions").upsert(
+    async save({ endpoint, p256dh, auth }, preferences, signal) {
+      const query = db.from("push_subscriptions").upsert(
         { endpoint, p256dh, auth, preferences, user_agent: navigator.userAgent.slice(0, 300) },
         { onConflict: "endpoint" },
       );
+      if (signal) query.abortSignal(signal);
+      const { error } = await query;
       fail(error);
     },
-    async remove(endpoint) {
-      const { error } = await db.from("push_subscriptions").delete().eq("endpoint", endpoint);
+    async update(endpoint, preferences, signal) {
+      const query = db.from("push_subscriptions").update({ preferences }).eq("endpoint", endpoint).select("endpoint");
+      if (signal) query.abortSignal(signal);
+      const { data, error } = await query;
+      fail(error);
+      if (!data?.length) throw new Error("");
+    },
+    async remove(endpoint, signal) {
+      const query = db.from("push_subscriptions").delete().eq("endpoint", endpoint);
+      if (signal) query.abortSignal(signal);
+      const { error } = await query;
       fail(error);
     },
     test: (endpoint) => api<void>("/api/push/test", "POST", { endpoint }),
@@ -551,13 +564,14 @@ export function createSupabaseService(
       const { error } = await db.auth.updateUser({ password: next });
       fail(error);
     },
-    async saveProfile(name, avatar) {
+    async saveProfile(name, avatar, signal) {
       const u = await user();
-      const { data: existing, error: readError } = await db
+      const current = db
         .from("profiles")
         .select("user_id,avatar_path")
-        .eq("user_id", u.id)
-        .maybeSingle();
+        .eq("user_id", u.id);
+      if (signal) current.abortSignal(signal);
+      const { data: existing, error: readError } = await current.maybeSingle();
       fail(readError);
       let avatar_path: string | null | undefined;
       if (avatar) {
@@ -578,11 +592,16 @@ export function createSupabaseService(
         }
         avatar_path = null;
       }
-      const row: Record<string, unknown> = { name };
+      const row: Record<string, unknown> = {};
+      if (name !== undefined) row.name = name;
       if (avatar_path !== undefined) row.avatar_path = avatar_path;
-      const result = existing
-        ? await db.from("profiles").update(row).eq("user_id", u.id)
-        : await db.from("profiles").insert({ user_id: u.id, ...row });
+      // Nothing is written after the screen gave up waiting.
+      signal?.throwIfAborted();
+      const write = existing
+        ? db.from("profiles").update(row).eq("user_id", u.id)
+        : db.from("profiles").insert({ user_id: u.id, ...row });
+      if (signal) write.abortSignal(signal);
+      const result = await write;
       if (result.error) {
         if (avatar_path) await db.storage.from("avatars").remove([avatar_path]);
         fail(result.error);

@@ -19,7 +19,7 @@ function inBrowser(run) {
   const had = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
   const set = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   const listens = { addEventListener() {}, removeEventListener() {} };
-  set("window", { ...listens, location: new URL("http://localhost/"), history: { state: null }, matchMedia: () => ({ ...listens, matches: false }) });
+  set("window", { ...listens, location: new URL("http://localhost/"), matchMedia: () => ({ ...listens, matches: false }) });
   set("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
   try {
     return run();

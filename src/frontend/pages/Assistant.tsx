@@ -105,7 +105,9 @@ export default function Assistant({ data, commands, showNotice }: Props) {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState("");
-  useEffect(() => (busy || saving ? holdUpdate() : undefined), [busy, saving]);
+  // The draft too: a suggested question fills the field without anyone typing.
+  const working = busy || saving !== "" || draft.trim() !== "";
+  useEffect(() => (working ? holdUpdate() : undefined), [working]);
   const savingRef = useRef(false);
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);

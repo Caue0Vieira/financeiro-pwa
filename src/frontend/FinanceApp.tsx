@@ -14,7 +14,7 @@ import { Bell } from "./components/Bell";
 import { PartError } from "./components/BankNumbers";
 import { currentMonth } from "../date";
 import { linkTarget } from "../notices";
-import { forgetPlace, holdUpdate, placeKept, reloadApp, rememberPlace } from "../update";
+import { forgetPlace, holdUpdate, placeKept, reloadApp, rememberPlace, session } from "../update";
 import { screenLink } from "./sections";
 import { ReviewCard } from "./components/ReviewCard";
 import { observeGoals } from "./nix/goals";
@@ -131,7 +131,9 @@ export default function FinanceApp({
   const [opened] = useState(() => linkTarget(window.location.href, data.cards));
   const [page, setPage] = useState<Page>(() => (opened?.bill ? "bill" : pageFromLink(window.location.href) ?? "home"));
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
-  const [activityMonth, setActivityMonth] = useState(data.month);
+  /** Set when the app reloaded itself: read before the first drawing, so a hidden balance never shows. */
+  const [kept] = useState(() => placeKept(session, commands.assistantHistoryScope));
+  const [activityMonth, setActivityMonth] = useState(kept?.activityMonth ?? data.month);
   const [commitmentView, setCommitmentView] = useState<CommitmentView>("fixed");
   /** Tab Orçamento e Análise opens on (the summary card goes straight to Análise). */
   const [planningTab, setPlanningTab] = useState<"budget" | "analytics">(opened?.summaries ? "analytics" : "budget");
@@ -139,8 +141,6 @@ export default function FinanceApp({
   const trail = useRef<Page[]>(opened?.bill ? ["commitments"] : []);
   const [modal, setModal] = useState<EditModal>();
   const [notice, setNotice] = useState<Notice>();
-  /** Set when the app reloaded itself: read before the first drawing, so a hidden balance never shows. */
-  const [kept] = useState(() => placeKept(window.history));
   const [balanceVisible, setBalanceVisible] = useState(!kept?.hidden);
   const [editorError, setEditorError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -203,7 +203,8 @@ export default function FinanceApp({
   // "Novo gasto" (manifest shortcut) opens the entry editor straight away.
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("novo") === "gasto") openEditor({ type: "entry", kind: "expense" });
-    if (window.location.search || kept) forgetPlace(window.history, window.location.pathname);
+    if (window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname);
+    forgetPlace(session);
     if (kept?.month && !opened?.bill) onMonth(kept.month);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -335,9 +336,15 @@ export default function FinanceApp({
   // An update reloads the app by itself: on this screen, and not while "Já paguei" waits to be written.
   const link = screenLink(page, linkPages, { bill: billRef, summaries: planningTab === "analytics" });
   // Only a month that was chosen: the current one may be another by the time the app opens again.
-  const chosenMonth = selectedMonth === currentMonth() ? undefined : selectedMonth;
-  useEffect(() => rememberPlace({ link, hidden: !balanceVisible, month: chosenMonth }), [link, balanceVisible, chosenMonth]);
+  const chosen = (value: string) => (value === currentMonth() ? undefined : value);
+  const place = {
+    owner: commands.assistantHistoryScope, link, hidden: !balanceVisible, month: chosen(selectedMonth),
+    activityMonth: page === "activity" ? chosen(activityMonth) : undefined,
+  };
+  useEffect(() => rememberPlace(place), Object.values(place));
   useEffect(() => (answered.size ? holdUpdate() : undefined), [answered]);
+  // "Desfazer" is only on this page: the reload waits for it to go.
+  useEffect(() => (notice?.undo ? holdUpdate() : undefined), [notice]);
   // Going back to an invoice after choosing another month elsewhere asks for its month again.
   useEffect(() => {
     if (page === "bill" && billRef && selectedMonth !== billRef.month) onMonth(billRef.month);

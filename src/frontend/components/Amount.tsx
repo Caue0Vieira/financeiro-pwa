@@ -36,6 +36,7 @@ function HiddenAmount({ text }: { text: string }) {
       delete element.dataset.measure;
       element.style.width = `${parseFloat(width) / parseFloat(fontSize)}em`;
     };
+    element.style.width = ""; // another amount: the old width goes, even where it can't be measured now
     fit();
     // Opened already hidden, the app's font may still be on its way.
     document.fonts.addEventListener("loadingdone", fit);

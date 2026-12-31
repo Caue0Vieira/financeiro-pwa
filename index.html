@@ -107,7 +107,8 @@ html[data-ac-troca][data-theme=dark] #abertura{--fundo:#070f0f;--texto:#8aa9a9}
 #abertura.ac-parada *{animation:none!important}
 @media (prefers-reduced-motion:reduce){
 #abertura .ac-bloco,#abertura .ac-rastro,#abertura svg.ac-sobe{animation:none}
-#abertura .ac-g{animation:ac-respira 2s ease-in-out 1.2s infinite}
+/* app.css cuts every animation to .01ms: without this, the slow breathing turns into flashing. */
+#abertura .ac-g{animation:ac-respira 2s ease-in-out 1.2s infinite;animation-duration:2s!important}
 }
 </style>
 <noscript><style>#abertura{display:none}</style></noscript>

@@ -90,6 +90,9 @@ test("with less motion, everything that moves is turned off by its own selector"
   const off = /^(.+)\{animation:none\}/m.exec(less)[1].split(",");
   assert.equal(moving.length, 3);
   assert.deepEqual(off.toSorted(), moving.toSorted());
+  // app.css cuts every animation to .01ms: one that repeats has to keep its own time, or it flashes.
+  assert.match(read("src/frontend/styles/app.css"), /animation-duration: \.01ms !important/);
+  for (const [rule] of less.slice(0, less.indexOf("</style>")).matchAll(/\{[^{}]*infinite[^{}]*\}/g)) assert.match(rule, /animation-duration:\d+s!important/);
 });
 
 test("the theme is set before the first drawing; the colour around is the opening's", () => {

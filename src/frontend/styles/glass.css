@@ -49,10 +49,14 @@
 .cfg-switches { overflow-x: clip; }
 @media (prefers-reduced-motion: reduce) { .gswitch-input, .gswitch-input::after { transition: none; } }
 
-/* Period tabs: a capsule, as the lens is. */
+/* Period tabs: a capsule, as the lens is, with the flat track and pill of the approved design. */
 .segmented.period-glass { position: relative; touch-action: pan-y; color: var(--page-muted, var(--muted)); }
 :root[data-theme] .screen .segmented.period-glass,
 :root[data-theme] .screen .segmented.period-glass > button { border-radius: 999px; }
+:root[data-theme] .screen .segmented.period-glass { padding: 2px; border: 0; background: #0000000f; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; }
+:root[data-theme="dark"] .screen .segmented.period-glass { background: #ffffff14; }
+:root[data-theme] .screen .segmented.period-glass > button:not([aria-pressed="true"]) { color: var(--muted); }
+:root[data-theme] .screen .segmented.period-glass > button[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); box-shadow: none; }
 @media (min-width: 821px) { :root[data-theme] .screen .segmented.period-glass { width: min(100%, 340px); } }
 /* The canvas's colours are what the lens reads: the selected ink, the pill and what lies behind. */
 .period-glass > .lens-glass {

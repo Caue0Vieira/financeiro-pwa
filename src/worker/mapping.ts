@@ -15,6 +15,11 @@ export type PluggyAccount = {
   balance?: number | null;
   /** Account holder's name; Pix to or from it is a transfer between the user's own accounts. */
   owner?: string | null;
+  /** BANK: what else the bank says about the account. `balance` doesn't count the reservations. */
+  bankData?: {
+    hasReservedBalance?: boolean | null;
+    reservedBalances?: unknown[] | null;
+  } | null;
   creditData?: {
     balanceCloseDate?: string | null;
     balanceDueDate?: string | null;

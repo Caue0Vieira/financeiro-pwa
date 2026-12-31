@@ -25,7 +25,7 @@ export interface PanelBank {
   failed?: boolean;
   /** pluggy_items.investments_status. */
   investments?: string | null;
-  /** There is money in a savings pot (netWorth.moneyInPots). */
+  /** There is money set aside at the bank and the app doesn't have its value. */
   pots?: boolean;
 }
 

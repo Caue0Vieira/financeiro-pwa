@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Card } from "../../contracts";
 import type { PanelBank, PanelDashboard } from "../../backend/panel";
+import { Amount, HideAmounts } from "../components/Amount";
 import { BankIcon } from "../components/BankIcon";
 import { OldDataNotice, PartError } from "../components/BankNumbers";
 import { Icon, PageHeading } from "../components/common";
@@ -26,6 +27,7 @@ export default function Cards({
   navigate,
   showNotice,
   openBill,
+  hidden = false,
 }: {
   data: PanelDashboard;
   /** The cards in use (not excluded). */
@@ -35,6 +37,8 @@ export default function Cards({
   navigate: (page: Page) => void;
   showNotice: (message: string, kind?: "success" | "error" | "warning") => void;
   openBill: (cardId: string, month: string) => void;
+  /** The eye on Início: here it hides only what is set aside at the banks. */
+  hidden?: boolean;
 }) {
   const { accounts, invoices, month } = data;
   const online = useOnline();
@@ -207,6 +211,16 @@ export default function Cards({
                 <strong className={`bank-balance${account.balance < 0 ? " negative" : ""}`}>{money(account.balance)}</strong>
               )}
             </header>
+            {!!account.reserve?.cents && (
+              <p className="evo-source">
+                <Icon name="piggy" size={14} />
+                <span>
+                  Guardado: <HideAmounts hidden={hidden}><Amount text={money(account.reserve.cents)} /></HideAmounts>
+                  {account.reserve.counted === account.reserve.cents ? ", fora do saldo" : ", sem somar de novo no patrimônio"}
+                  {account.reserve.at ? `. Informado ${bankMoment(account.reserve.at)}.` : "."}
+                </span>
+              </p>
+            )}
             {!partial && connection?.failed && (
               <p className="evo-source"><Icon name="alert" size={14} /> {failedSyncText}</p>
             )}

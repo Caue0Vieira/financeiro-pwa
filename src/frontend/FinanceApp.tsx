@@ -578,7 +578,7 @@ export default function FinanceApp({
       />
     ),
     cards: (
-      <Cards data={data} cards={activeCards} commands={commands} openEditor={openEditor} navigate={navigate} showNotice={showNotice} openBill={openBill} />
+      <Cards data={data} cards={activeCards} commands={commands} openEditor={openEditor} navigate={navigate} showNotice={showNotice} openBill={openBill} hidden={!balanceVisible} />
     ),
     review: (
       <WeekReview
@@ -649,7 +649,7 @@ export default function FinanceApp({
       <CommitmentDetail view={commitmentView} data={data} placeholder={monthPending} monthControl={monthControl} setModal={openEditor} matchActions={matchActions} openBill={openBill} refresh={commands.refresh} confirmPaid={paid.confirm} onRestore={restoreDetected} onSeparate={separateDetected} />
     ),
     investments: <Investments data={data} setModal={openEditor} commands={commands} onConnections={() => navigate("connections")} onChanged={commands.refresh} />,
-    networth: <NetWorth data={data} navigate={navigate} />,
+    networth: <NetWorth data={data} navigate={navigate} hidden={!balanceVisible} />,
     goals: <Goals data={data} openEditor={openEditor} />,
     subscriptions: (
       <Subscriptions detector={commands.subscriptions} loadRules={commands.expenseRecurrences} rulesVersion={data.recurrences}

@@ -3,12 +3,13 @@ import { accountCents, bankFeeOf, bankNameFor, billsDueDay, dayOf, invoiceMonthF
 import { inferCategory } from "../frontend/merchants.ts";
 import { descriptionKey, loadRules } from "./categorize.ts";
 import type { Pluggy, PluggyBill, PluggyItem } from "./pluggy.ts";
+import { reserveFields, type StoredReserve } from "./reserves.ts";
 import { syncInvestments } from "./investments.ts";
 import type { SyncStage } from "./syncErrors.ts";
 import { DatabaseError, errorDetail } from "./connections.ts";
 import type { SubrequestBudget } from "./notifications.ts";
 
-type Link = { pluggy_account_id: string; account_id: string | null; card_id: string | null; synced_at?: string | null };
+type Link = { pluggy_account_id: string; account_id: string | null; card_id: string | null; synced_at?: string | null } & StoredReserve;
 type CardDays = {
   id: string; closing_day: number | null; due_day: number | null;
   closing_day_source?: string | null; due_day_source?: string | null; bills_read_at?: string | null; last_bill_due_on?: string | null;
@@ -92,7 +93,7 @@ async function orphanCards(db: SupabaseClient, userId: string, bankId: string) {
  * holds the accounts and cards that another connection still linked also feeds.
  */
 async function linkAccounts(db: SupabaseClient, userId: string, item: PluggyItem, accounts: PluggyAccount[]) {
-  const { data, error } = await db.from("pluggy_accounts").select("pluggy_account_id, account_id, card_id, synced_at, item_id").eq("user_id", userId);
+  const { data, error } = await db.from("pluggy_accounts").select("*").eq("user_id", userId);
   fail(error);
   const stored = data as (Link & { item_id: string })[];
   const links = new Map<string, Link>(stored.filter((link) => link.item_id === item.id).map((link) => [link.pluggy_account_id, link]));
@@ -382,6 +383,8 @@ export async function syncItem(
   /** Every id each card's accounts sent in this run. */
   const sentByCard = new Map<string, Set<string>>();
   const oversized: PluggyAccount[] = [];
+  /** Sum of the entries this run brought to each bank account that was read. */
+  const entered = new Map<string, number>();
   budget?.hold(closing);
   for (const account of queue) {
     const link = links.get(account.id)!;
@@ -440,6 +443,7 @@ export async function syncItem(
       // The wider read only links invoices: the window that gets imported stays the same.
       const transactions = widerFrom ? fetched.filter((tx) => tx.date.slice(0, 10) >= dateFrom) : fetched;
       if (!transactions.length) {
+        entered.set(account.id, 0);
         done.add(account.id);
         continue;
       }
@@ -553,6 +557,7 @@ export async function syncItem(
       }
       // Another Pluggy account of the same bank account knows these ids, and they count for its installments.
       held.push(...toInsert);
+      entered.set(account.id, toInsert.reduce((sum, row) => sum + row.amount_cents, 0));
       done.add(account.id);
     } catch (failure) {
       // Out of requests: this account and the ones after it wait for the next call.
@@ -593,6 +598,7 @@ export async function syncItem(
       limit: cents(account.creditData?.creditLimit),
       available: cents(account.creditData?.availableCreditLimit),
       synced: done.has(account.id),
+      ...reserveFields(item, account, links.get(account.id)!, entered.get(account.id) ?? null, new Date().toISOString()),
     })),
     p_cycles: cycles,
     p_arrived: arrived,

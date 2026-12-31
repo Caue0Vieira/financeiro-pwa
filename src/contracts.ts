@@ -42,6 +42,12 @@ export interface Account {
   balance?: number;
   /** When that balance was last synced (ISO timestamp). */
   balanceSyncedAt?: string;
+  /**
+   * Money the bank keeps set aside (savings pots), outside `balance`; cents. Absent while the bank
+   * told no value. `counted` is what net worth adds: less than `cents` when the balance or the
+   * investments already hold it. `at`: when the bank last told the value.
+   */
+  reserve?: { cents: number; counted: number; at?: string };
 }
 export interface Card {
   id: string;
@@ -292,7 +298,8 @@ export interface EntrySearch {
 }
 
 /** Net worth stored at the end of a day; cents. */
-export interface NetWorthPoint { date: string; accounts: number; investments: number; cards: number }
+/** `reserved`: money set aside at the banks; absent on days the app didn't know it. */
+export interface NetWorthPoint { date: string; accounts: number; investments: number; cards: number; reserved?: number }
 export interface Dashboard {
   month: string;
   profile: Profile;

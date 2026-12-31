@@ -96,6 +96,27 @@ const recurrence = (r: {
 const historyIncomplete = (rows: { account_id: string | null; card_id?: string | null; history_incomplete?: boolean }[], id: string) =>
   rows.some((row) => row.history_incomplete && (row.account_id === id || row.card_id === id)) && { historyIncomplete: true };
 
+/** One connection's money set aside, as the bank_reserves view adds it up (absent until its migration). */
+type ReserveRow = {
+  item_id: string; account_id: string | null; total_cents: number | string | null; counted_cents: number | string | null;
+  reserved_at: string | null; missing: boolean;
+};
+
+function withReserve(account: Account, rows: ReserveRow[]): Account {
+  const told = rows.filter((row) => row.account_id === account.id && row.total_cents != null);
+  if (!told.length) return account;
+  // The oldest date of the parts: the sum is only as fresh as that.
+  const at = told.map((row) => row.reserved_at).filter((x): x is string => !!x).sort()[0];
+  return {
+    ...account,
+    reserve: {
+      cents: told.reduce((sum, row) => sum + Number(row.total_cents), 0),
+      counted: told.reduce((sum, row) => sum + Number(row.counted_cents), 0),
+      ...(at && { at }),
+    },
+  };
+}
+
 /** Adds the balance Open Finance reported for the bank account(s) linked to this app account. */
 function withBankBalance(
   account: Account,
@@ -1040,7 +1061,7 @@ export function createSupabaseService(
       const pastAhead = loadPastEntries(db, addDays(today, -lookbackDays), today).catch(() => null);
       const keptSince = keptRatesSince();
       const ratesAhead = keptSince ? loadMarketData(db, keptSince) : undefined;
-      const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances, worth, bankMatches, bankItems, bankFailures, decisions, lastBudget] = await Promise.all([
+      const [{ data, error }, planning, adjustedDates, categoryLimits, lastSummary, bankBalances, worth, bankMatches, bankItems, bankFailures, decisions, lastBudget, reserves] = await Promise.all([
         db.rpc("monthly_dashboard", { p_month: first(month) }),
         db.rpc("nitido_planning", { p_month: first(month) }),
         db.from("card_invoice_dates").select("card_id, closing_on, due_on").eq("month", first(month)),
@@ -1048,7 +1069,8 @@ export function createSupabaseService(
         db.from("monthly_summaries").select(summaryColumns)
           .eq("month", first(shiftMonth(currentMonth(), -1))).is("dismissed_at", null).maybeSingle(),
         db.from("pluggy_accounts").select("*"),
-        db.from("net_worth_snapshots").select("snapshot_on, accounts_cents, investments_cents, cards_cents")
+        // Every column: reserved_cents only exists after its migration.
+        db.from("net_worth_snapshots").select("*")
           .order("snapshot_on", { ascending: false }).limit(1000),
         // Every question still open, plus what happened to the bills of this month.
         db.from("bank_matches").select(matchColumns).or(`status.eq.suggested,month.eq.${first(month)}`)
@@ -1059,7 +1081,9 @@ export function createSupabaseService(
         // This month's own value (zero included) or the newest one before it.
         db.from("monthly_budgets").select("month, amount_cents").lte("month", first(month))
           .order("month", { ascending: false }).limit(1),
+        db.from("bank_reserves").select("item_id, account_id, total_cents, counted_cents, reserved_at, missing"),
       ]);
+      const reserveRows = (reserves.error ? [] : reserves.data ?? []) as ReserveRow[];
       fail(error);
       fail(planning.error);
       // Until the card_invoice_dates migration is applied, fall back to the cards' usual days.
@@ -1278,12 +1302,14 @@ export function createSupabaseService(
       ];
       return {
         matches: extras.matches,
-        banks: extras.banks.map((bank) => ({
-          ...bank,
-          lastEntryOn: lastEntries.get(bank.itemId) ?? null,
-          // The history already holds this month's entries: adding both would count them twice.
-          ...(moneyInPots(bank.accountIds, past ?? entries) && { pots: true }),
-        })),
+        banks: extras.banks.map((bank) => {
+          const mine = reserveRows.filter((row) => row.item_id === bank.itemId);
+          // What the bank says wins over the guess from the entries. The history already holds this
+          // month's ones: adding both would count them twice.
+          const pots = mine.some((row) => row.missing)
+            || (!mine.some((row) => row.total_cents != null) && moneyInPots(bank.accountIds, past ?? entries));
+          return { ...bank, lastEntryOn: lastEntries.get(bank.itemId) ?? null, ...(pots && { pots: true }) };
+        }),
         month,
         profile: { name: profile[0]?.name ?? "", avatarUrl },
         received,
@@ -1304,6 +1330,7 @@ export function createSupabaseService(
         // Until the net_worth migration is applied there is no history, only today's value.
         netWorthHistory: (worth.error ? [] : worth.data ?? []).map((x) => ({
           date: x.snapshot_on, accounts: Number(x.accounts_cents), investments: Number(x.investments_cents), cards: Number(x.cards_cents),
+          ...(x.reserved_cents != null && { reserved: Number(x.reserved_cents) }),
         })).reverse(),
         recent: confirmed.slice(0, 8),
         upcoming: entries.filter((e) => e.status === "planned"),
@@ -1320,8 +1347,8 @@ export function createSupabaseService(
           name,
           amount,
         })),
-        accounts: accounts.map((x) => withBankBalance({ id: x.id, name: x.name, ...historyIncomplete(bankBalances.data ?? [], x.id) },
-          bankBalances.error ? [] : bankBalances.data ?? [])),
+        accounts: accounts.map((x) => withReserve(withBankBalance({ id: x.id, name: x.name, ...historyIncomplete(bankBalances.data ?? [], x.id) },
+          bankBalances.error ? [] : bankBalances.data ?? []), reserveRows)),
         cards: cards.map((x) => ({
           id: x.id,
           name: x.name,

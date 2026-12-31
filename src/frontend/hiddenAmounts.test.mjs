@@ -219,3 +219,28 @@ test("as outras telas não mudam com o olho fechado: a mesma linha mostra o valo
   assert.match(html, /67,89/);
   assert.doesNotMatch(html, /amount-hidden/);
 });
+
+test("olho fechado: o guardado some também no Patrimônio e em Contas; os outros valores dessas telas seguem", async () => {
+  const { default: NetWorth } = await vite.ssrLoadModule("/src/frontend/pages/NetWorth.tsx");
+  const { default: Cards } = await vite.ssrLoadModule("/src/frontend/pages/Cards.tsx");
+  const { addDays, todayInSaoPaulo } = await vite.ssrLoadModule("/src/date.ts");
+  const account = { ...panel.accounts[0], reserve: { cents: 76543, counted: 76543, at: `${todayInSaoPaulo()}T12:00:00Z` } };
+  const data = { ...panel, matches: [], accounts: [account] };
+  // Yesterday knew nothing of it: the note about the step is on screen too.
+  const history = [{ date: addDays(todayInSaoPaulo(), -1), accounts: 400000, investments: 0, cards: 0 }];
+  const screens = {
+    networth: (hidden) => createElement(NetWorth, { data: { ...data, netWorthHistory: history }, navigate() {}, hidden }),
+    cards: (hidden) => createElement(Cards, { data, cards: data.cards, commands: { refresh: nothing }, openEditor() {}, navigate() {},
+      showNotice() {}, openBill() {}, hidden }),
+  };
+  for (const [name, screen] of Object.entries(screens)) {
+    const render = (hidden) => inBrowser(undefined, () => renderToStaticMarkup(screen(hidden))).replace(/\s| /g, " ");
+    const open = render(false);
+    assert.match(open, /Guardado/, name);
+    assert.match(open, /765,43/, name);
+    const closed = render(true);
+    assert.match(closed, /Guardado/, name);
+    assert.doesNotMatch(closed, /765,43/, name);
+    assert.match(closed, /5\.555,55/, name);
+  }
+});

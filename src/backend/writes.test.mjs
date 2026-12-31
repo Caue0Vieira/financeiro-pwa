@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { lastPanelKey, forgetLastPanel, saveLastPanel } from "./lastPanel.ts";
 import { watchWrites } from "./writes.ts";
+import { heldUpdates } from "../update.ts";
 
 const names = {
   mutate: null, confirmImport: null, saveProfile: null,
@@ -66,4 +67,17 @@ test("cada conta recebe sua própria cópia do que guarda sobre cobranças", () 
   assert.notEqual(watched.charges, service.charges);
   assert.notEqual(watchWrites(service, () => {}).charges, watched.charges);
   assert.equal(watched.charges.load, service.charges.load);
+});
+
+test("uma gravação segura a atualização do app até terminar, mesmo quando falha", async () => {
+  for (const fails of [false, true]) {
+    let finish;
+    const service = { ...fake([]), mutate: () => new Promise((resolve, reject) => { finish = fails ? () => reject(new Error("caiu")) : resolve; }) };
+    const before = heldUpdates();
+    const saving = watchWrites(service, () => {}).mutate().catch(() => {});
+    assert.equal(heldUpdates(), before + 1);
+    finish();
+    await saving;
+    assert.equal(heldUpdates(), before);
+  }
 });

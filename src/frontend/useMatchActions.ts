@@ -1,6 +1,7 @@
 /** The answers about recognised payments, each one with a way back. */
 import { useEffect, useRef, useState } from "react";
 import type { BankNumbers, PanelMatch } from "../backend/panel";
+import { holdUpdate } from "../update";
 
 /** How long "Desfazer" stays on screen; "Não é" is only sent after it. */
 export const undoMs = 6000;
@@ -74,6 +75,8 @@ export function useMatchActions(numbers: BankNumbers | undefined, refresh: () =>
     ),
     deny(match: PanelMatch, income = false) {
       hide(match.id, true);
+      // Until the answer is sent; from there on the save itself holds it.
+      window.setTimeout(holdUpdate(), undoMs + 1000);
       waiting.current.set(match.id, window.setTimeout(() => void send(match.id), undoMs));
       latest.current.notify(`Certo, segue a ${income ? "receber" : "pagar"}.`, "success", () => {
         window.clearTimeout(waiting.current.get(match.id));

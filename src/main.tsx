@@ -13,6 +13,7 @@ import './frontend/styles/components/skeleton.css';
 import { ThemeProvider } from './frontend/theme/ThemeProvider';
 import { applyAppIcon, readAppIcon } from './frontend/theme/appIcon';
 import App from './App';
+import { watchUpdates } from './update';
 
 applyAppIcon(readAppIcon());
 
@@ -23,6 +24,8 @@ createRoot(document.getElementById('root')!).render(
     </ThemeProvider>
   </StrictMode>,
 );
+
+if (import.meta.env.PROD) watchUpdates();
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {

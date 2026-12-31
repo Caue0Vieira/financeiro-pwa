@@ -17,6 +17,7 @@ import {
 import { describeSimulation, forecastSubscription, simulatePurchase, type PurchaseSimulation } from "../purchase";
 import { allocationRequest, assistantFacts, assistantMonth, assistantTopic, contributionAllocation, contributionForecast, contributionRequest, fixedIncomeComparison, goalChangeRequest, investmentMovementRequest, movementLabel, normalizeRequest, plannedAllocation, portfolioMovementSummary, portfolioStress, riskLabel } from "../assistantContext";
 import type { FinanceCommands } from "../types";
+import { holdUpdate } from "../../update";
 import { nixHistoryPrefix } from "../signOut";
 import "./assistant.css";
 
@@ -104,6 +105,9 @@ export default function Assistant({ data, commands, showNotice }: Props) {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState("");
+  // The draft too: a suggested question fills the field without anyone typing.
+  const working = busy || saving !== "" || draft.trim() !== "";
+  useEffect(() => (working ? holdUpdate() : undefined), [working]);
   const savingRef = useRef(false);
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);

@@ -1,4 +1,5 @@
 import { Component, use, useEffect, type ComponentType, type ReactNode } from "react";
+import { recoverMissingFile } from "../update";
 
 type Download = { start: () => Promise<unknown>; forget: () => void };
 const downloads: Download[] = [];
@@ -19,7 +20,9 @@ export function lazyScreen<P extends object>(load: () => Promise<ComponentType<P
     const tracked: Promise<ComponentType<P>> = load().then((component) => {
       Object.assign(tracked, { status: "fulfilled", value: component });
       return component;
-    }, (error) => {
+    }, async (error) => {
+      // Replaced by a new version: the placeholder stays while the app reloads on it.
+      if (await recoverMissingFile()) await new Promise((resolve) => setTimeout(resolve, 10_000));
       failed = true;
       Object.assign(tracked, { status: "rejected", reason: error });
       throw error;

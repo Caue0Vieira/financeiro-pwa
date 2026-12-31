@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { checkEvery, createUpdater, filesOf, forgetPlace, heldUpdates, holdUpdate, keepPlace, keepsTyping, placeKept, sendingFetch } from "./update.ts";
+import { checkEvery, createUpdater, dropPlace, filesOf, forgetPlace, heldUpdates, holdUpdate, keepPlace, keepsTyping, placeKept, sendingFetch } from "./update.ts";
 import { screenLink } from "./frontend/sections.ts";
 
 const page = (js, css = "index-a.css") => `<!doctype html><link rel="icon" href="/icons/favicon.svg?v=6">
@@ -72,6 +72,22 @@ test("busy: never reloads; opens the new version on the next return, even within
   phone.busy = false;
   await updater.check();
   assert.equal(phone.reloads, 1);
+});
+
+test("a new version waiting: still one look a minute, whatever the returns, and two events of one return ask once", async () => {
+  const phone = app({ busy: true });
+  const updater = phone.open();
+  await Promise.all([updater.check(), updater.check()]);
+  const waited = phone.clock;
+  for (let i = 0; i < 5; i++) {
+    phone.clock = waited + i;
+    await updater.check();
+  }
+  assert.equal(phone.asked, 1);
+  phone.clock = waited + checkEvery;
+  await updater.check();
+  assert.equal(phone.asked, 2);
+  assert.equal(phone.reloads, 0);
 });
 
 test("busy only for a moment: waits and reloads", async () => {
@@ -205,29 +221,47 @@ function tab(state = null) {
   return { state, url: "/", replaceState(next, _title, url) { this.state = structuredClone(next); this.url = url; } };
 }
 
-test("the reload gives back the hidden balance and the month chosen, once, and keeps no value", () => {
+const place = { owner: "ana", link: "/?abrir=goals", hidden: true, month: "2026-11", activityMonth: "2026-10" };
+
+test("the reload gives back the hidden balance and the months chosen, once, and keeps no value", () => {
   const history = tab({ other: 1 });
-  keepPlace(history, { link: "/?abrir=goals", hidden: true, month: "2026-11" });
+  keepPlace(history, place);
   assert.equal(history.url, "/?abrir=goals");
-  assert.deepEqual(history.state, { other: 1, "cintila-volta": { hidden: true, month: "2026-11" } });
-  assert.deepEqual(placeKept(history), { hidden: true, month: "2026-11" });
+  assert.deepEqual(history.state, { other: 1, "cintila-volta": { owner: "ana", hidden: true, month: "2026-11", activityMonth: "2026-10" } });
+  assert.deepEqual(placeKept(history, "ana"), { hidden: true, month: "2026-11", activityMonth: "2026-10" });
   forgetPlace(history, "/");
   assert.deepEqual([history.url, history.state], ["/", { other: 1 }]);
-  assert.equal(placeKept(history), undefined);
+  assert.equal(placeKept(history, "ana"), undefined);
 });
 
 test("a balance on screen comes back on screen; opened by hand, nothing is given back", () => {
   const history = tab();
-  assert.equal(placeKept(history), undefined);
-  keepPlace(history, { link: "/", hidden: false });
-  assert.deepEqual(placeKept(history), { hidden: false, month: undefined });
+  assert.equal(placeKept(history, "ana"), undefined);
+  keepPlace(history, { owner: "ana", link: "/", hidden: false });
+  assert.deepEqual(placeKept(history, "ana"), { hidden: false, month: undefined, activityMonth: undefined });
+});
+
+test("what one account left is never given to another", () => {
+  const history = tab();
+  keepPlace(history, place);
+  assert.equal(placeKept(history, "bia"), undefined);
+});
+
+test("signed out after the reload: the mark and its link are dropped; the link of a notice is not", () => {
+  const history = tab({ other: 1 });
+  keepPlace(history, place);
+  dropPlace(history, "/");
+  assert.deepEqual([history.url, history.state], ["/", { other: 1 }]);
+  const notice = { ...tab(), url: "/?abrir=commitments" };
+  dropPlace(notice, "/");
+  assert.equal(notice.url, "/?abrir=commitments");
 });
 
 test("in doubt, the balance opens hidden", () => {
-  for (const strange of [null, "x", 0, {}, { hidden: "false" }, { month: "2026-11" }]) {
-    assert.equal(placeKept(tab({ "cintila-volta": strange })).hidden, true, JSON.stringify(strange));
+  for (const strange of [null, "x", 0, {}, { hidden: "false" }, { month: "2026-11" }, { owner: "ana" }]) {
+    assert.equal(placeKept(tab({ "cintila-volta": strange }), "ana").hidden, true, JSON.stringify(strange));
   }
-  assert.equal(placeKept(tab({ "cintila-volta": { hidden: true, month: "2026-13" } })).month, undefined);
+  assert.equal(placeKept(tab({ "cintila-volta": { owner: "ana", hidden: true, month: "2026-13" } }), "ana").month, undefined);
 });
 
 test("the app reloads itself in a single place", async () => {

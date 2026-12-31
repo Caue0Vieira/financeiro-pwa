@@ -13,6 +13,7 @@ import { buildInvoices, cardDaysOf, invoicesToPay, loadBills, loadInvoices, load
 import { investmentFromRow, keptRatesSince, loadHistory, loadMarketData, loadMovements, loadPerformance, noMarketData, ratesNeededSince, redeemedRecently, withAnalysis } from "./investmentData";
 import { detectAnnualPlans, detectSubscriptions, lookbackDays, sortSubscriptions, type ChargeGroup } from "../subscriptions";
 import { detectedInMonth, detectSeries, linkedRules, withoutPaid } from "../detected";
+import { moneyInPots } from "../netWorth";
 import { monthBudget } from "../budget";
 import { loadPastEntries } from "./history";
 import { endSession } from "../frontend/signOut";
@@ -1278,7 +1279,12 @@ export function createSupabaseService(
       ];
       return {
         matches: extras.matches,
-        banks: extras.banks.map((bank) => ({ ...bank, lastEntryOn: lastEntries.get(bank.itemId) ?? null })),
+        banks: extras.banks.map((bank) => ({
+          ...bank,
+          lastEntryOn: lastEntries.get(bank.itemId) ?? null,
+          // The history already holds this month's entries: adding both would count them twice.
+          ...(moneyInPots(bank.accountIds, past ?? entries) && { pots: true }),
+        })),
         month,
         profile: { name: profile[0]?.name ?? "", avatarUrl },
         received,

@@ -47,7 +47,7 @@ test("the AI comment is used only without numbers", () => {
 test("prompt carries the computed numbers and forbids repeating them", () => {
   const [system, user] = summaryPrompt(buildSummary(october), "2026-10");
   assert.match(system.content, /NÃO escreva nenhum número/);
-  assert.match(user.content, /Saldo: R\$ 2150,00/);
+  assert.match(user.content, /Sobra do mês: R\$ 2150,00/);
   assert.match(user.content, /Lazer \(de R\$ 200,00 para R\$ 600,00\)/);
   assert.equal(monthLabel("2026-10"), "outubro de 2026");
 });

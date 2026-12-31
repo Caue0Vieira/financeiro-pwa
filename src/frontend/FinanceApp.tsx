@@ -14,7 +14,7 @@ import { Bell } from "./components/Bell";
 import { PartError } from "./components/BankNumbers";
 import { currentMonth } from "../date";
 import { linkTarget } from "../notices";
-import { forgetPlace, holdUpdate, placeKept, reloadApp, rememberPlace } from "../update";
+import { forgetPlace, holdUpdate, placeKept, reloadApp, rememberPlace, session } from "../update";
 import { screenLink } from "./sections";
 import { ReviewCard } from "./components/ReviewCard";
 import { observeGoals } from "./nix/goals";
@@ -132,7 +132,7 @@ export default function FinanceApp({
   const [page, setPage] = useState<Page>(() => (opened?.bill ? "bill" : pageFromLink(window.location.href) ?? "home"));
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>("all");
   /** Set when the app reloaded itself: read before the first drawing, so a hidden balance never shows. */
-  const [kept] = useState(() => placeKept(window.history, commands.assistantHistoryScope));
+  const [kept] = useState(() => placeKept(session, commands.assistantHistoryScope));
   const [activityMonth, setActivityMonth] = useState(kept?.activityMonth ?? data.month);
   const [commitmentView, setCommitmentView] = useState<CommitmentView>("fixed");
   /** Tab Orçamento e Análise opens on (the summary card goes straight to Análise). */
@@ -203,7 +203,8 @@ export default function FinanceApp({
   // "Novo gasto" (manifest shortcut) opens the entry editor straight away.
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("novo") === "gasto") openEditor({ type: "entry", kind: "expense" });
-    forgetPlace(window.history, window.location.pathname);
+    if (window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname);
+    forgetPlace(session);
     if (kept?.month && !opened?.bill) onMonth(kept.month);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

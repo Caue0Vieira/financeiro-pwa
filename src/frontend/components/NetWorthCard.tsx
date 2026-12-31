@@ -21,7 +21,7 @@ export function NetWorthCard({ data, onOpen }: { data: Dashboard & Pick<PanelDas
   const stale = staleTotal(data.investments);
   const gaps = netWorthGaps(data.banks);
   // Short: the card keeps one line. The screen it opens says which banks.
-  const kinds = [gaps.investments.length && "sem investimentos", gaps.pots.length && "sem cofrinhos", gaps.old.length && "cofrinho desatualizado"]
+  const kinds = [gaps.investments.length && "sem investimentos", gaps.pots.length && "sem cofrinhos", gaps.old.length && "cofrinho antigo"]
     .filter(Boolean);
   const missing = kinds.length > 1 ? "faltam dados" : kinds[0];
   const line = series.length > 1 && linePoints(moved.line, 96, 4, 36);

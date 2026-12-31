@@ -86,5 +86,5 @@ test("um valor que o banco deixou de mandar aparece como incompleto, sem pedir n
   const page = text(renderToStaticMarkup(createElement(NetWorth, { data, navigate() {} })));
   assert.match(page, /Total incompleto\..*O cofrinho do Banco Alfa não veio agora: vale o último valor\./);
   assert.doesNotMatch(page, /[Rr]econect|[Aa]tualize/);
-  assert.match(text(renderToStaticMarkup(createElement(NetWorthCard, { data, onOpen() {} }))), /Incompleto: cofrinho desatualizado/);
+  assert.match(text(renderToStaticMarkup(createElement(NetWorthCard, { data, onOpen() {} }))), /Incompleto: cofrinho antigo/);
 });

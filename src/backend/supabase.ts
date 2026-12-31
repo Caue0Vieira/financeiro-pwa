@@ -19,6 +19,7 @@ import { endSession } from "../frontend/signOut";
 import { deviceStore } from "./lastPanel";
 import { errorColumns, itemColumns, matchColumns, notMigrated, panelExtras, type BankNumbers, type ErrorRow, type LinkRow, type PanelDashboard, type PanelService } from "./panel";
 import { readStoredSession, sessionKeyFor } from "./storedSession";
+import { sendingFetch } from "../update";
 import type {
   Account,
   Assistant,
@@ -138,7 +139,7 @@ export function createSupabaseService(
   if (link.setup) sessionStorage.setItem(passwordSetupKey, link.setup);
   let linkError = link.error;
   const sessionKey = sessionKeyFor(url);
-  const db = createClient(url, key, { auth: { storageKey: sessionKey } });
+  const db = createClient(url, key, { auth: { storageKey: sessionKey }, global: { fetch: sendingFetch } });
   let avatarCache: { path: string; url: string; expires: number } | undefined;
   const user = async () => {
     const { data, error } = await db.auth.getUser();
@@ -169,7 +170,7 @@ export function createSupabaseService(
   const api = async <T>(path: string, method = "POST", body?: unknown): Promise<T> => {
     const { data } = await db.auth.getSession();
     if (!data.session) throw new Error("Sessão encerrada");
-    const response = await fetch(path.startsWith("/") ? path : `/api/pluggy/${path}`, {
+    const response = await sendingFetch(path.startsWith("/") ? path : `/api/pluggy/${path}`, {
       method,
       headers: { authorization: `Bearer ${data.session.access_token}`, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -277,7 +278,7 @@ export function createSupabaseService(
     async ask(question, context, history, onText, options) {
       const { data } = await db.auth.getSession();
       if (!data.session) throw new Error("Sessão encerrada");
-      const response = await fetch("/api/chat", {
+      const response = await sendingFetch("/api/chat", {
         method: "POST",
         headers: { authorization: `Bearer ${data.session.access_token}`, "content-type": "application/json" },
         body: JSON.stringify({ question, context, history, ...options }),

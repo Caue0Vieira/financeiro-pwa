@@ -12,3 +12,13 @@ export function sectionOf(page: Page): Page {
   if (page === "review" || page === "stores" || page === "charges" || page === "installments") return "analytics";
   return tabOf(page);
 }
+
+/** The link that opens a screen again (the reload of an update), or the section of one that has no link. */
+export function screenLink(page: Page, linkable: Page[], extra?: { bill?: { cardId: string; month: string }; summaries?: boolean }): string {
+  if (page === "bill" && extra?.bill) {
+    return `/?${new URLSearchParams({ abrir: "commitments", cartao: extra.bill.cardId, mes: extra.bill.month })}`;
+  }
+  const target = [page, sectionOf(page)].find((candidate) => linkable.includes(candidate)) ?? "home";
+  if (target === "home") return "/";
+  return `/?abrir=${target}${target === "analytics" && extra?.summaries ? "&aba=resumos" : ""}`;
+}

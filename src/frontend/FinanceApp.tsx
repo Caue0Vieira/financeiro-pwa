@@ -14,6 +14,8 @@ import { Bell } from "./components/Bell";
 import { PushSettings } from "./components/PushSettings";
 import { PartError } from "./components/BankNumbers";
 import { linkTarget } from "../notices";
+import { holdUpdate, reloadApp, rememberScreen } from "../update";
+import { screenLink } from "./sections";
 import { ReviewCard } from "./components/ReviewCard";
 import { observeGoals } from "./nix/goals";
 import { ScreenSkeleton } from "./components/Skeleton";
@@ -319,6 +321,10 @@ export default function FinanceApp({
     if (billMonth !== month) onMonth(billMonth);
     navigate("bill");
   }
+  // An update reloads the app by itself: on this screen, and not while "Já paguei" waits to be written.
+  const link = screenLink(page, linkPages, { bill: billRef, summaries: planningTab === "analytics" });
+  useEffect(() => rememberScreen(link), [link]);
+  useEffect(() => (answered.size ? holdUpdate() : undefined), [answered]);
   // Going back to an invoice after choosing another month elsewhere asks for its month again.
   useEffect(() => {
     if (page === "bill" && billRef && selectedMonth !== billRef.month) onMonth(billRef.month);
@@ -713,7 +719,7 @@ export default function FinanceApp({
                     fallback={(
                       <div className="notice" data-kind="error">
                         <span role="alert">Não foi possível abrir esta tela. Confira a conexão e recarregue o app.</span>
-                        <button className="button secondary" onClick={() => window.location.reload()}>Recarregar</button>
+                        <button className="button secondary" onClick={reloadApp}>Recarregar</button>
                       </div>
                     )}
                   >

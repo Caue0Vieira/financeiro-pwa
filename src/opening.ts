@@ -1,6 +1,6 @@
 /**
- * The opening (the spark going round the C) is drawn by index.html before any file of the app, and
- * public/assets/abertura-cintila-v1.js plays its way out. Here is the app's side: start after it is on
+ * The opening (the icon, with the light going up its arrow) is drawn by index.html before any file of the app, and
+ * public/assets/abertura-cintila-v2.js plays its way out. Here is the app's side: start after it is on
  * the screen, and say when there is something to show. It never decides access and never delays a request.
  */
 declare global {

@@ -23,6 +23,10 @@ export interface PanelBank {
   stale: BankProduct[];
   /** A sync failed after the last one that went through. */
   failed?: boolean;
+  /** pluggy_items.investments_status. */
+  investments?: string | null;
+  /** There is money in a savings pot (netWorth.moneyInPots). */
+  pots?: boolean;
 }
 
 /** A failure still matters while it is newer than the last sync that went through. */
@@ -66,7 +70,7 @@ type MatchRow = {
   confirmed_at: string | null; created_at: string;
   transactions: { occurred_on: string; description: string; amount_cents: number | string; account_id: string | null } | null;
 };
-type ItemRow = { item_id: string; connector_name: string; bank_updated_at: string | null; stale_products: string[] | null; last_synced_at?: string | null };
+type ItemRow = { item_id: string; connector_name: string; bank_updated_at: string | null; stale_products: string[] | null; last_synced_at?: string | null; investments_status?: string | null };
 /** Newest first (table sync_errors). */
 export type ErrorRow = { item_id: string; stage: string; code: string; created_at: string };
 export type LinkRow = { item_id?: string | null; account_id: string | null; card_id: string | null };
@@ -74,7 +78,7 @@ type Read<T> = { data: T[] | null; error: DbError };
 
 export const matchColumns = 'id, kind, status, transaction_id, card_id, recurring_rule_id, month, reason, confirmed_at, created_at, '
   + 'transactions(occurred_on, description, amount_cents, account_id)';
-export const itemColumns = 'item_id, connector_name, bank_updated_at, stale_products, last_synced_at';
+export const itemColumns = 'item_id, connector_name, bank_updated_at, stale_products, last_synced_at, investments_status';
 export const errorColumns = 'item_id, stage, code, created_at';
 
 export function matchFromRow(row: MatchRow): PanelMatch | null {
@@ -113,6 +117,7 @@ export function panelExtras({ matches, items, links, cards, errors }: {
       .filter((id): id is string => Boolean(id)))],
     bankUpdatedAt: item.bank_updated_at,
     stale: (item.stale_products ?? []) as BankProduct[],
+    ...(item.investments_status && { investments: item.investments_status }),
     ...(failedSince(errors?.data?.find((row) => row.item_id === item.item_id)?.created_at, item.last_synced_at) && { failed: true }),
   }));
   return {

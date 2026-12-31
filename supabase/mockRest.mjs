@@ -62,6 +62,7 @@ export async function mockSupabase({ until } = {}) {
     let out;
     if (plain[op]) out = `${name} ${plain[op]} ${bind(unquote(value))}`;
     else if (op === 'is') out = `${name} is ${value}`;
+    else if (op === 'imatch') out = `${name} ~* ${bind(value)}`;
     else if (op === 'in') {
       const list = split(value.slice(1, -1)).map(unquote);
       out = list.length ? `${name} in (${list.map(bind).join(',')})` : 'false';

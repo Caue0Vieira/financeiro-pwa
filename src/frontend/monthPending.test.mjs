@@ -115,10 +115,10 @@ test("orçamento e contas a pagar trocam os números pelo mesmo aviso", async ()
 test("o cartão de saldo só parece carregando enquanto o mês carrega", () => {
   const waiting = home({ selectedMonth: "2026-11" });
   assert.match(waiting, /home-balance-wait/);
-  assert.doesNotMatch(waiting, /Saldo indisponível/);
+  assert.doesNotMatch(waiting, /Sobra indisponível/);
   for (const monthProblem of ["failed", "offline"]) {
     const html = home({ selectedMonth: "2026-11", monthProblem });
     assert.doesNotMatch(html, /home-balance-wait/);
-    assert.match(html, /Saldo indisponível/);
+    assert.match(html, /Sobra indisponível/);
   }
 });

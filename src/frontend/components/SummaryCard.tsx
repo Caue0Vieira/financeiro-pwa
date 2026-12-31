@@ -20,7 +20,7 @@ function SummaryDetails({ summary, onSetGoal }: { summary: MonthlySummary; onSet
           <dd>{money(summary.expenses)}</dd>
         </div>
         <div>
-          <dt>Saldo</dt>
+          <dt>Sobra</dt>
           <dd className={summary.balance < 0 ? "negative" : "income"}>{money(summary.balance)}</dd>
         </div>
       </dl>

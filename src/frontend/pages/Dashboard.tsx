@@ -137,25 +137,25 @@ export default function Dashboard({
             iPhone's month wheel) stays on them. The numbers of another month never show. */}
         <div className="home-hero-stack">
           <AskNix onAsk={onAskNix} />
-          <section className="home-balance" aria-label="Saldo do mês">
+          <section className="home-balance" aria-label="Sobra do mês">
             <div className="home-balance-content">
-              <span className="home-balance-label">Saldo previsto</span>
+              <span className="home-balance-label">Sobra do mês</span>
               <label className="ic-month">
                 <span aria-live="polite">
-                  Previsto em {month.slice(0, 4) === currentMonth().slice(0, 4) ? monthOnly(month) : monthLabel(month)}
+                  Sobra de {month.slice(0, 4) === currentMonth().slice(0, 4) ? monthOnly(month) : monthLabel(month)}
                   <Icon name="chevronDown" size={14} />
                 </span>
-                <MonthInput month={month} onMonth={onMonth} label="Escolher mês do saldo" />
+                <MonthInput month={month} onMonth={onMonth} label="Escolher o mês" />
               </label>
               {placeholder ? monthFailed
-                ? <p className="home-balance-none">Saldo indisponível</p>
+                ? <p className="home-balance-none">Sobra indisponível</p>
                 : <div className="home-balance-wait" aria-hidden="true" /> : <>
               <div className="home-balance-amount">
                 <strong style={{ "--amount-chars": balanceText.length } as CSSProperties}>{balanceText}</strong>
                 <button
                   type="button"
                   onClick={onToggleBalance}
-                  aria-label={balanceVisible ? "Ocultar saldo previsto" : "Mostrar saldo previsto"}
+                  aria-label={balanceVisible ? "Ocultar a sobra do mês" : "Mostrar a sobra do mês"}
                 >
                   <Icon name={balanceVisible ? "eye" : "eyeOff"} size={16} />
                 </button>
@@ -172,6 +172,7 @@ export default function Dashboard({
               )}
               {balanceDoubts && <p className={balanceDoubts === doubts ? "home-doubt home-doubt-repeated" : "home-doubt"}>{balanceDoubts}</p>}
               </>}
+              <p className="home-explain">Entradas menos gastos do mês. Não é o saldo do banco.</p>
             </div>
             {!placeholder && <HomeCardArt data={data} />}
           </section>

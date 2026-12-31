@@ -60,7 +60,8 @@ export function useSpotlight(root: RefObject<HTMLElement | null>) {
 /**
  * Entrance animation of the shell, once per mount. It has to start before the first paint: when the
  * library is not here yet the screen just appears, instead of showing up, hiding and coming back.
+ * Under the opening it stays still: the opening already is the entrance, and shows it whole.
  */
 export function useEntrance(root: RefObject<HTMLElement | null>) {
-  useLayoutEffect(() => (root.current ? playEntrance?.(root.current, isCovered()) : undefined), [root]);
+  useLayoutEffect(() => (root.current && !isCovered() ? playEntrance?.(root.current) : undefined), [root]);
 }

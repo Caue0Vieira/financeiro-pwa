@@ -1,11 +1,11 @@
 import type { CSSProperties, ReactNode } from "react";
 
 /**
- * The one Nix sprite (32×21 pixel grid) shared by the session check and every scene.
+ * The one Nix sprite (32×21 pixel grid) shared by every scene.
  * Parts are plain groups so each scene's CSS can switch eyes, arms and tail by class:
  * eyes .e-open/.e-happy/.e-half/.e-closed, arms .aR/.aL (down), .aU1/.aU2 (right up), .aUL/.aUL2 (left up).
  */
-export function NixBody({ tail = true, rim = false, eyeLight }: { tail?: boolean; rim?: boolean; eyeLight?: ReactNode }) {
+export function NixBody({ tail = true, rim = false }: { tail?: boolean; rim?: boolean }) {
   return (
     <g className="hp">
       {tail && <g className="tail"><path fill="#474B54" d="M26 15h1v2h-1zM27 16h1v2h-1zM28 17h1v2h-1z" /></g>}
@@ -26,7 +26,6 @@ export function NixBody({ tail = true, rim = false, eyeLight }: { tail?: boolean
           <path fill="#A3A9B5" d="M7 4h1v2h-1zM24 4h1v2h-1zM8 5h1v2h-1zM23 5h1v2h-1zM9 6h1v1h-1zM22 6h1v1h-1z" />
           <path fill="#F2F5F8" d="M14 14h1v1h-1zM17 14h1v1h-1z" />
           <g className="look">
-            {eyeLight}
             <g className="e-open"><path fill="#5EE6A8" d="M12 10h1v2h-1zM20 10h1v2h-1zM11 11h1v1h-1zM19 11h1v1h-1z" /><path fill="#F2F5F8" d="M11 10h1v1h-1zM19 10h1v1h-1z" /></g>
             <g className="e-happy"><path fill="#5EE6A8" d="M11 10h2v1h-2zM19 10h2v1h-2zM10 11h1v1h-1zM13 11h1v1h-1zM18 11h1v1h-1zM21 11h1v1h-1z" /></g>
             <g className="e-half"><path fill="#474B54" d="M11 10h2v1h-2zM19 10h2v1h-2z" /><path fill="#5EE6A8" d="M11 11h2v1h-2zM19 11h2v1h-2z" /></g>

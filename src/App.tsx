@@ -13,10 +13,8 @@ import { watchWrites } from './backend/writes';
 import FinanceApp, { pageFromLink } from './frontend/FinanceApp';
 import { Brand } from './frontend/components/common';
 import { AppSkeleton } from './frontend/components/Skeleton';
-import type { GateState } from './frontend/nix/gate';
-import { SessionGate } from './frontend/nix/gate/SessionGate';
 import { retryAfter, type RetryState } from './frontend/nix/retry';
-import { useCoverWaiting } from './frontend/nix/stage';
+import { useCovered, useCoverWaiting } from './frontend/nix/stage';
 import { ConnectionScene, LoadErrorScene } from './frontend/nix/scenes/StatusScenes';
 import Login, { SetPassword } from './frontend/pages/Login';
 import Welcome from './frontend/pages/Welcome';
@@ -25,6 +23,7 @@ import { forgetDevice } from './frontend/signOut';
 import { forgetPlace, session as deviceSession } from './update';
 import { updatedAtLabel } from './frontend/updatedAt';
 import type { FinanceCommands } from './frontend/types';
+import { endOpening, openingStays, type OpeningState } from './opening';
 
 const ImportView = lazyScreen(() => import('./frontend/pages/ImportView').then((module) => module.default));
 const backend = configuredBackend();
@@ -48,24 +47,19 @@ export default function App() {
     previewAllowed && !backend && !sim?.signedOut ? simulatedService(demoService(), sim?.failures ?? 0) : null);
   const [session, setSession] = useState<Session | null>(null);
   const [ready, setReady] = useState(!backend && sim?.gate === undefined);
-  const [gate, setGate] = useState(Boolean(backend) || sim?.gate !== undefined);
+  // The opening drawn by index.html is still on the screen.
+  const covered = useCovered();
   // The app's first load, the only one that may open on the screen a link asks for.
-  const [opening, setOpening] = useState(gate);
+  const [opening, setOpening] = useState(true);
   const [openingPage] = useState(() => pageFromLink(location.href) ?? 'home');
   const [retry, setRetry] = useState<RetryState>('idle');
   const [connectionBack, setConnectionBack] = useState(false);
-  // The cover waits for what it is about to reveal: the screen's code and, on lists, the list itself.
+  // The opening waits for what it is about to reveal: the screen's code and, on lists, the list itself.
   const [screenUp, setScreenUp] = useState(false);
   const listPending = useCoverWaiting();
   const [welcomeLeaving, setWelcomeLeaving] = useState(false);
   const wasOffline = useRef(false);
-  // When the session check started and answered, for the cover: it skips itself when the answer is instant.
-  const checkStarted = useRef(performance.now());
-  const checkAnswered = useRef(0);
-  const answer = useCallback(() => {
-    if (!checkAnswered.current) checkAnswered.current = performance.now();
-    setReady(true);
-  }, []);
+  const answer = useCallback(() => setReady(true), []);
   const offlineMatters = !demo || Boolean(sim?.offline);
   const [online, setOnline] = useState(navigator.onLine);
   const [month, setMonth] = useState(currentMonth);
@@ -337,34 +331,29 @@ export default function App() {
     return async (..._args: A): Promise<R> => { throw new Error(why); };
   }
 
-  // What the opening cover is waiting on; it only reads the app, never changes it.
-  const cover: GateState = !ready ? 'checking'
+  // What the opening is waiting on; it only reads the app, never changes it.
+  const cover: OpeningState = !ready ? 'checking'
     : offlineScene ? 'offline'
     : !service ? 'signed-out'
     : (session && passwordSetup && backend?.setNewPassword) || (!data && error) ? 'direct'
     : data && screenUp && !listPending ? 'panel' : 'loading';
-  const coverSince = useRef({ state: cover, at: 0 });
-  if (coverSince.current.state !== cover) {
-    coverSince.current = { state: cover, at: (performance.now() - checkStarted.current) / 1000 };
-  }
+  useEffect(() => {
+    const stays = openingStays(cover);
+    if (stays === undefined) return;
+    if (!stays) return endOpening();
+    const timer = setTimeout(endOpening, stays);
+    return () => clearTimeout(timer);
+  }, [cover]);
   useEffect(() => {
     if (cover === 'panel' || cover === 'signed-out') setOpening(false);
   }, [cover]);
   return (
     <>
-      {ready && renderScreen()}
+      {/* The opening gave up waiting (10 s without a session answer): never an empty screen. */}
+      {ready ? renderScreen() : !covered && <AppSkeleton page={openingPage} />}
       {connectionBack && <ConnectionScene back />}
       {retry === 'ok' && <LoadErrorScene retry="ok" onRetry={retryLoad} />}
       {welcomeLeaving && <Welcome leaving />}
-      {gate && (
-        <SessionGate
-          state={cover}
-          answeredAfter={(checkAnswered.current - checkStarted.current) / 1000}
-          changedAfter={coverSince.current.at}
-          brief={shown.fromDevice}
-          onDone={() => setGate(false)}
-        />
-      )}
     </>
   );
 
@@ -429,7 +418,7 @@ export default function App() {
         } : undefined}
       />;
     }
-    return <AppSkeleton page={opening ? openingPage : 'home'} covered={gate} />;
+    return <AppSkeleton page={opening ? openingPage : 'home'} covered={covered} />;
   }
   const commands: FinanceCommands = {
     assistantHistoryScope: accountScope,

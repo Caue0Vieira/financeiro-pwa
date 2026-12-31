@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { LazyMotion, MotionConfig } from "motion/react";
-import type { Action, Invoice, Recurrence, SameBill, SubscriptionStatus } from "../contracts";
+import type { Action, Recurrence, SameBill, SubscriptionStatus } from "../contracts";
 import { paidQueue, withAnswered, type Answered } from "./paidConfirm";
 import type { PanelDashboard as DashboardData } from "../backend/panel";
 import { useMatchActions, undoMs } from "./useMatchActions";
@@ -18,6 +18,7 @@ import { forgetPlace, holdUpdate, placeKept, reloadApp, rememberPlace, session }
 import { screenLink } from "./sections";
 import { ReviewCard } from "./components/ReviewCard";
 import { observeGoals } from "./nix/goals";
+import { useCovered } from "./nix/stage";
 import { ScreenSkeleton } from "./components/Skeleton";
 import type { ActivityFilter } from "./pages/Activity";
 import Dashboard from "./pages/Dashboard";
@@ -201,14 +202,24 @@ export default function FinanceApp({
   });
 
   // A link opened the app on a screen: drop the parameter so a reload starts at home.
-  // "Novo gasto" (manifest shortcut) opens the entry editor straight away.
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("novo") === "gasto") openEditor({ type: "entry", kind: "expense" });
     if (window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname);
     forgetPlace(session);
     if (kept?.month && !opened?.bill) onMonth(kept.month);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // "Novo gasto" (manifest shortcut) opens the entry editor as soon as the opening is gone: a dialog would
+  // show over it. Until then an update waits, or the reload would lose what was asked.
+  const covered = useCovered();
+  const newExpense = useRef(new URLSearchParams(window.location.search).get("novo") === "gasto");
+  useEffect(() => {
+    if (!newExpense.current) return;
+    if (covered) return holdUpdate();
+    newExpense.current = false;
+    openEditor({ type: "entry", kind: "expense" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [covered]);
 
   // Goals are watched on every load, so a deposit made from any screen can cross its target.
   useEffect(() => { observeGoals(data.targets); }, [data.targets]);
@@ -491,7 +502,7 @@ export default function FinanceApp({
         navigate={navigate}
         matchActions={matchActions}
         refresh={commands.refresh}
-        review={<ReviewCard entries={commands.entries} revision={data} visible={balanceVisible} onOpen={() => navigate("review")} />}
+        review={<ReviewCard entries={commands.entries} revision={data} onOpen={() => navigate("review")} />}
         balanceVisible={balanceVisible}
         onToggleBalance={() => setBalanceVisible((visible) => !visible)}
         onDismissSummary={(summaryMonth) => {

@@ -54,7 +54,7 @@ test("o cartão do Início diz Sobra do mês e que não é o saldo do banco, sob
     assert.match(html, /home-balance-label">Sobra do mês</);
     assert.match(html, /Sobra de dezembro/);
     assert.match(html, /Entradas menos gastos do mês\. Não é o saldo do banco\./);
-    assert.match(html, /Ocultar a sobra do mês/);
+    assert.match(html, /Ocultar valores/);
     assert.doesNotMatch(html, /Saldo previsto|Previsto em|saldo previsto|mês do saldo/);
   }
 });

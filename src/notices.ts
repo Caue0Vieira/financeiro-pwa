@@ -1,5 +1,5 @@
 import type { DetectedSubscription, PushPreferences } from './contracts.ts';
-import { addDays, dateInMonth, dayInSaoPaulo, invoiceDates, shiftMonth } from './date.ts';
+import { addDays, dayInSaoPaulo, invoiceDates, shiftMonth } from './date.ts';
 import { chargeDate } from './recurring.ts';
 import { fold } from './search.ts';
 

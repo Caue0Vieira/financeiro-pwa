@@ -88,6 +88,7 @@ import brandMark from "../assets/cintila-mark.svg";
 import { brandName } from "../brand";
 import { dateLabel, kindLabel, money, monthName } from "../format";
 import { findMerchant, isShopping } from "../merchants";
+import { Amount, useSpokenAmount } from "./Amount";
 import { NixButton, NixNavigation } from "./AskNix";
 
 function PixGlyph({
@@ -273,8 +274,8 @@ export function HeaderMenu({
 export function LeftOfTotal({ left, total }: { left: number; total: number }) {
   return (
     <span className="transaction-amount">
-      {money(left)}
-      {left !== total && <small>de {money(total)}</small>}
+      <Amount text={money(left)} />
+      {left !== total && <small>de <Amount text={money(total)} /></small>}
     </span>
   );
 }
@@ -426,6 +427,7 @@ export function EntryRow({
   dateText?: string;
 }) {
   const amountText = (entry.amount > 0 ? "+ " : entry.amount < 0 ? "− " : "") + money(Math.abs(entry.amount));
+  const spokenAmount = useSpokenAmount();
   const badge = <EntryBadge entry={entry} compact={compact} />;
   if (compact) {
     const recentDate = grouped
@@ -435,7 +437,7 @@ export function EntryRow({
       <button
         className="transaction home-entry-row"
         onClick={() => onEdit(entry)}
-        aria-label={`Editar ${entry.description}, ${recentDate}, ${amountText}`}
+        aria-label={`Editar ${entry.description}, ${recentDate}, ${spokenAmount(amountText)}`}
       >
         {badge}
         <span className="transaction-info">
@@ -446,7 +448,7 @@ export function EntryRow({
             {entry.tags?.length ? ` · ${entry.tags.map((tag) => `#${tag}`).join(" ")}` : ""}
           </span>
         </span>
-        <span className={`transaction-amount ${entry.amount > 0 ? "income" : ""}`}>{amountText}</span>
+        <span className={`transaction-amount ${entry.amount > 0 ? "income" : ""}`}><Amount text={amountText} /></span>
       </button>
     );
   }
@@ -471,11 +473,11 @@ export function EntryRow({
         <span>{detail}</span>
         {entry.maybePaid && (
           <span className="evo-warn">
-            Talvez já {entry.kind === "income" ? "recebida" : "paga"}: {money(entry.maybePaid.amount)} em {dateLabel(entry.maybePaid.date)}
+            Talvez já {entry.kind === "income" ? "recebida" : "paga"}: <Amount text={money(entry.maybePaid.amount)} /> em {dateLabel(entry.maybePaid.date)}
           </span>
         )}
       </div>
-      <span className={`transaction-amount ${entry.amount > 0 ? "income" : ""}`}>{amountText}</span>
+      <span className={`transaction-amount ${entry.amount > 0 ? "income" : ""}`}><Amount text={amountText} /></span>
       <button
         className="icon-button row-edit"
         onClick={() => onEdit(entry)}

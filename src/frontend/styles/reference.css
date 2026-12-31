@@ -132,9 +132,6 @@
 [data-page="investments"] .portfolio-list .transaction-icon[data-portfolio-tone="2"] { background: #eb8715; }
 
 .profile-budget { background: linear-gradient(150deg, #00302f, #015a44 59%, #037b4f 100%); }
-.profile-budget-ring > strong { background: color-mix(in srgb, var(--a-900) 80%, var(--a-700)); }
-.profile-reminders { padding-left: 18px; color: var(--page-muted); font-size: .84rem; }
-[data-page="profile"] .profile-section + .profile-section { border-color: var(--ref-line); }
 
 @media (max-width: 820px) {
   .app-shell:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) {
@@ -221,22 +218,8 @@
   [data-page="investments"] .portfolio-row { border-color: var(--ref-line); min-height: 68px; }
   [data-page="investments"] .portfolio-row .income { color: var(--ref-positive); }
 
-  [data-page="profile"] .profile-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  [data-page="profile"] .profile-side,
-  [data-page="profile"] .profile-main { gap: 10px; }
-  [data-page="profile"] .profile-hero-card { padding: 0 0 2px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-  [data-page="profile"] .profile-hero { margin: 0; gap: 12px; }
-  [data-page="profile"] .profile-hero .avatar { width: 54px; height: 54px; }
-  [data-page="profile"] .profile-hero p { color: var(--page-muted); font-size: .8rem; margin-top: 2px; }
-  [data-page="profile"] .profile-theme-pill { display: inline-flex; padding: 2px; }
-  [data-page="profile"] .profile-theme-pill .theme-toggle { width: 44px; height: 44px; }
   [data-page="profile"] .profile-budget { min-height: 98px; padding: 15px 16px; margin: 0; border-radius: 15px; }
   [data-page="profile"] .profile-budget > span > strong { font-family: inherit; font-size: 1.14rem; }
-  [data-page="profile"] .profile-shortcuts { gap: 8px; }
-  [data-page="profile"] .profile-shortcut-tile { min-height: 46px; padding: 9px 12px; border-color: var(--ref-line); font-size: .84rem; }
-  [data-page="profile"] .profile-section > summary { min-height: 47px; font-size: .87rem; }
-  [data-page="profile"] .profile-section > summary > svg { color: var(--page-muted); }
-  [data-page="profile"] .profile-signout { min-height: 45px; border: 0; border-radius: 999px; margin-top: 2px; background: var(--ref-action-soft); color: var(--ref-green); }
 }
 @media (max-width: 355px) {
   .screen:is([data-page="analytics"],[data-page="activity"],[data-page="goals"],[data-page="investments"],[data-page="profile"]) { padding-inline: 12px; }

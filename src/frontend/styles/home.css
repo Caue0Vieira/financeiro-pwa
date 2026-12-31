@@ -67,20 +67,12 @@
 :root[data-theme="dark"] .ic-ask > .nix-spot { background: color-mix(in srgb, var(--a-500) 28%, transparent); }
 .ic-top + .ic-ask { margin-bottom: 16px; }
 
-/* ——— Nix's place: where he waits and where the opening cover's Nix lands ——— */
+/* ——— Nix's place: where he waits ——— */
 .nix-spot { position: relative; transition: opacity .3s ease-out; }
 .nix-spot .nix { width: 30px; aspect-ratio: 32 / 21; transition: opacity .3s ease-out; }
 /* A Nix scene is on screen: he steps aside (0.2 s) and comes back (0.3 s). The field keeps its circle. */
 .ic-nixbtn.is-away { opacity: 0; pointer-events: none; transition-duration: .2s; }
 .ic-ask > .is-away .nix { opacity: 0; transition-duration: .2s; }
-/* The circle pops in under him, then a ring (nix/gate). */
-.nix-spot.is-receiving, .nix-spot.is-receiving .nix { transition: none; }
-.nix-spot.is-receiving { animation: nix-spot-in .3s cubic-bezier(.22, .9, .3, 1) calc(.34s - var(--since)) both; }
-.nix-spot.is-receiving .nix { animation: nix-spot-nix .01s calc(.66s - var(--since)) both; }
-.nix-spot.is-receiving::after { content: ""; position: absolute; inset: 0; border: 2px solid var(--accent); border-radius: inherit; opacity: 0; pointer-events: none; animation: nix-spot-ring .34s ease-out calc(.66s - var(--since)); }
-@keyframes nix-spot-in { from { opacity: 0; transform: scale(.6); } }
-@keyframes nix-spot-nix { from { opacity: 0; } }
-@keyframes nix-spot-ring { from { opacity: .55; transform: scale(1); } to { opacity: 0; transform: scale(1.45); } }
 
 :is(.ic-ask, .ic-me > button, .ic-bell, .ic-nixbtn, .ic-resumo-open, .ic-x, .ic-notice) { -webkit-tap-highlight-color: transparent; }
 .ic-me:has(> button:active), button:is(.ic-ask, .home-bell, .ic-nixbtn):active { transform: scale(.98); }
@@ -89,7 +81,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .nix-spot, .nix-spot .nix { transition: none; }
-  .nix-spot.is-receiving, .nix-spot.is-receiving .nix, .nix-spot.is-receiving::after { animation: none; }
   .ic-me:has(> button:active), button:is(.ic-ask, .home-bell, .ic-nixbtn):active { transform: none; }
 }
 
@@ -110,6 +101,14 @@
 .ic-tile[data-tone="warn"] { background: var(--warning-soft); color: var(--warning); }
 .ic-tile[data-tone="bad"] { background: var(--danger-soft); color: var(--danger); }
 .ic-tile[data-tone="calm"] { background: color-mix(in srgb, var(--muted) 14%, transparent); color: var(--muted); }
+
+/* ——— Amounts hidden by the eye (components/Amount.tsx) ——— */
+/* Its width comes from the component; the 0 only holds the height of the line. */
+.amount-hidden { position: relative; display: inline-block; white-space: nowrap; }
+.amount-hidden::before { content: "0"; visibility: hidden; }
+.amount-hidden[data-measure]::before { content: attr(data-measure); }
+.amount-hidden > [aria-hidden] { position: absolute; top: 50%; left: 0; color: inherit; font-size: inherit; line-height: 1; white-space: nowrap; transform: translateY(-50%); }
+:is(.transaction-amount, dd) > .amount-hidden > [aria-hidden], .transaction-amount small > .amount-hidden > [aria-hidden] { right: 0; left: auto; }
 
 /* ——— Heading of the other screens ——— */
 .page-heading-title { margin-right: auto; }

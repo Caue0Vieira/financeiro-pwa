@@ -1,7 +1,7 @@
-/* Liquid Glass tab bar (phones): a floating frosted capsule with a thin light rim and a soft
+/* Liquid Glass tab bar (phones): a floating frosted-looking capsule with a thin light rim and a soft
    pill on the current tab. This is the whole bar at rest; while it is pressed or dragged the lib's
-   glass lens is drawn over it (glass/useTabLens.ts). The fill is nearly solid, so no text behind
-   can be read even where the blur is not drawn (headless WebKit claims it and draws nothing). */
+   glass lens is drawn over it (glass/useTabLens.ts). The fill is solid: no text behind can be read,
+   in any browser. A see-through fill would lean on backdrop-filter, which some claim and never draw. */
 
 .tabbar { display: none; }
 
@@ -10,7 +10,6 @@
     --tab-text: var(--text);
     --tab-on: color-mix(in srgb, var(--accent) 85%, #000000);
     --tab-tint: color-mix(in srgb, var(--a-500) 8%, #ffffff);
-    --tab-fill: color-mix(in srgb, var(--tab-tint) 99%, transparent);
     --tab-edge: #0f1f1a24;
     --tab-pill: #0f1f1a0f;
     --tab-rim: linear-gradient(115deg, #ffffff 0%, #ffffff66 22%, #ffffff26 50%, #ffffff66 78%, #ffffffd9 100%);
@@ -33,14 +32,12 @@
     user-select: none;
     -webkit-touch-callout: none;
     isolation: isolate;
-    background: var(--tab-fill);
+    background: var(--tab-tint);
     box-shadow:
       inset 0 1px 0 #ffffff80,
       inset 0 -1px 0 #ffffff26,
       0 0 0 1px var(--tab-edge),
       var(--tab-shadow);
-    -webkit-backdrop-filter: blur(20px) saturate(180%);
-    backdrop-filter: blur(20px) saturate(180%);
   }
   /* Rim of light: brighter on the edges that catch the light. */
   .tabbar::before {
@@ -60,7 +57,6 @@
     --tab-text: #ffffff;
     --tab-on: color-mix(in srgb, var(--accent) 60%, #ffffff);
     --tab-tint: color-mix(in srgb, var(--a-300) 3%, #2e4147);
-    --tab-fill: color-mix(in srgb, var(--tab-tint) 99%, transparent);
     --tab-edge: #ffffff33;
     --tab-pill: #00000059;
     --tab-rim: linear-gradient(115deg, #ffffff73 0%, #ffffff1f 22%, #ffffff0a 50%, #ffffff1f 78%, #ffffff59 100%);

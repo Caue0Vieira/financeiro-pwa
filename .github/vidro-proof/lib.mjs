@@ -144,6 +144,8 @@ export async function open(browser, base, path = '/', { width = 390, height = 84
   if (path.includes('analytics')) {
     await page.getByRole('tab', { name: 'Análise' }).click({ timeout: 30000 });
     await page.getByRole('group', { name: 'Período da análise' }).waitFor({ timeout: 30000 });
+    // The panel slides in: a finger aimed before it stops lands beside the control.
+    await still(page.getByRole('group', { name: 'Período da análise' }));
   }
   return { ctx, page, log, cdp };
 }
@@ -160,6 +162,17 @@ export async function alertsOn(page) {
 export async function glass(page, limit = 20000) {
   await page.waitForFunction(() => window.__p.glass !== null, null, { timeout: limit }).catch(() => {});
   return page.evaluate(() => window.__p.glass);
+}
+
+/** Waits until the element stops moving. */
+export async function still(locator) {
+  let box = await locator.boundingBox();
+  for (let i = 0; i < 50; i++) {
+    await locator.page().waitForTimeout(200);
+    const next = await locator.boundingBox();
+    if (box && next && Math.abs(next.x - box.x) < 0.5 && Math.abs(next.y - box.y) < 0.5) break;
+    box = next;
+  }
 }
 
 export const center = async (locator) => {

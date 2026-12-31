@@ -270,6 +270,8 @@ if (engine === 'chromium') {
     const group = periods(page);
     const from = await center(group.getByRole('button', { name: 'Ano' }));
     const to = await center(group.getByRole('button', { name: 'Semana' }));
+    const hit = await page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('.period-glass'), from);
+    expect(hit, `o dedo não caiu nas abas (${Math.round(from.x)}, ${Math.round(from.y)})`);
     const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: from.y }] });
     await touch('touchStart', from.x);
     for (let i = 1; i <= 8; i++) await touch('touchMove', from.x + ((to.x - from.x) * i) / 8);

@@ -124,7 +124,9 @@ O cron de hora em hora reveza o trabalho por causa do limite de 50 subrequisiç�
 
 ### Patrimônio total
 
-Contas + investimentos − o que já foi gasto nos cartões, só com bancos e cartões ligados ao Open Finance ([src/netWorth.ts](src/netWorth.ts)). Um gatilho em `pluggy_items` guarda o total do dia a cada sincronização, sem chamada extra do Worker; a evolução começa no dia em que a migração [20261223180000_net_worth_bank_problems.sql](supabase/migrations/20261223180000_net_worth_bank_problems.sql) é aplicada. A mesma migração anota desde quando uma conexão está com problema, para o aviso de banco parado.
+Contas + investimentos + dinheiro dos cofrinhos − o que já foi gasto nos cartões, só com bancos e cartões ligados ao Open Finance ([src/netWorth.ts](src/netWorth.ts)). Um gatilho em `pluggy_items` guarda o total do dia a cada sincronização, sem chamada extra do Worker; a evolução começa no dia em que a migração [20261223180000_net_worth_bank_problems.sql](supabase/migrations/20261223180000_net_worth_bank_problems.sql) é aplicada. A mesma migração anota desde quando uma conexão está com problema, para o aviso de banco parado.
+
+**Cofrinho.** O valor das reservas vem na própria leitura das contas, quando o banco informa (`bankData.reservedBalances`), e fica fora do saldo disponível e da sobra do mês. Uma leitura sem a informação mantém o último valor, com a data, e o total aparece como incompleto até o banco informar de novo. A soma supõe a reserva fora do saldo; a que o banco também manda como CDB não é somada de novo. Aplique a migração [20261231120000_guarded_money.sql](supabase/migrations/20261231120000_guarded_money.sql) (conferência e volta em [supabase/manual](supabase/manual)); sem ela o app continua funcionando, só sem o cofrinho na soma.
 
 ### Resumo mensal
 

@@ -3,12 +3,13 @@ import { accountCents, bankFeeOf, bankNameFor, billsDueDay, dayOf, invoiceMonthF
 import { inferCategory } from "../frontend/merchants.ts";
 import { descriptionKey, loadRules } from "./categorize.ts";
 import type { Pluggy, PluggyBill, PluggyItem } from "./pluggy.ts";
+import { reserveFields, type StoredReserve } from "./reserves.ts";
 import { syncInvestments } from "./investments.ts";
 import type { SyncStage } from "./syncErrors.ts";
 import { DatabaseError, errorDetail } from "./connections.ts";
 import type { SubrequestBudget } from "./notifications.ts";
 
-type Link = { pluggy_account_id: string; account_id: string | null; card_id: string | null; synced_at?: string | null };
+type Link = { pluggy_account_id: string; account_id: string | null; card_id: string | null; synced_at?: string | null } & StoredReserve;
 type CardDays = {
   id: string; closing_day: number | null; due_day: number | null;
   closing_day_source?: string | null; due_day_source?: string | null; bills_read_at?: string | null; last_bill_due_on?: string | null;
@@ -92,7 +93,7 @@ async function orphanCards(db: SupabaseClient, userId: string, bankId: string) {
  * holds the accounts and cards that another connection still linked also feeds.
  */
 async function linkAccounts(db: SupabaseClient, userId: string, item: PluggyItem, accounts: PluggyAccount[]) {
-  const { data, error } = await db.from("pluggy_accounts").select("pluggy_account_id, account_id, card_id, synced_at, item_id").eq("user_id", userId);
+  const { data, error } = await db.from("pluggy_accounts").select("*").eq("user_id", userId);
   fail(error);
   const stored = data as (Link & { item_id: string })[];
   const links = new Map<string, Link>(stored.filter((link) => link.item_id === item.id).map((link) => [link.pluggy_account_id, link]));
@@ -593,6 +594,7 @@ export async function syncItem(
       limit: cents(account.creditData?.creditLimit),
       available: cents(account.creditData?.availableCreditLimit),
       synced: done.has(account.id),
+      ...reserveFields(item, account, links.get(account.id)!, new Date().toISOString()),
     })),
     p_cycles: cycles,
     p_arrived: arrived,

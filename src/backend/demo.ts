@@ -17,7 +17,8 @@ export function createDemoService(): FinanceService {
   // As if Open Finance had brought the account balance.
   const accounts: Account[] = [
     { id: 'conta', name: 'Banco Inter', balance: 482350, balanceSyncedAt: new Date().toISOString() },
-    { id: 'reserva', name: 'Nubank', balance: 1250000, balanceSyncedAt: new Date().toISOString() },
+    { id: 'reserva', name: 'Nubank', balance: 1250000, balanceSyncedAt: new Date().toISOString(),
+      reserve: { cents: 184000, counted: 184000, at: new Date().toISOString() } },
   ];
   const cards: Card[] = [
     { id: 'cartao', name: 'Cartão principal', accountId: 'conta', dueDay: 24, closingDay: 17, creditLimit: 800000, availableLimit: 512340, billBalance: 287660, connected: true },
@@ -89,6 +90,8 @@ export function createDemoService(): FinanceService {
         accounts: 1732350 - back * 2600 + (15 - day) * 7300,
         investments: invested.findLast((point) => point.date <= date)?.value ?? 0,
         cards: 130000 + ((day + 12) % 30) * 6100,
+        // The app only started seeing the money set aside a few days ago.
+        ...(back <= 12 && { reserved: 184000 }),
       };
     });
   }
@@ -285,6 +288,7 @@ export function createDemoService(): FinanceService {
         cashOut: cash.reduce((sum, entry) => sum + Math.max(0, -entry.amount), 0),
         invested: investments.reduce((total, investment) => total + investment.value, 0),
         netWorthHistory: netWorthHistory(),
+        reserveArrivals: netWorthHistory().filter((point) => point.reserved).slice(0, 1).map(({ date }) => ({ date, value: 184000 })),
         recent: confirmed.slice(0, 6),
         upcoming,
         installments: all.filter((entry) => (entry.installmentCount ?? 0) > 1 && isExpense(entry)),

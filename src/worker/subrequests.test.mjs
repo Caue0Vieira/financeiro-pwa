@@ -467,16 +467,15 @@ for (const [banks, cards, perAccount, abroad] of [[6, 6, 100], [2, 0, 6000], [6,
   });
 }
 
-// Fora do orçamento do Worker ficam a conferência do diagnóstico do administrador (1 por agendamento) e a gravação de
+// Fora do orçamento do Worker fica a gravação de
 // sync_errors (1 por sincronização que falhou: duas tentativas da fila e a do horário). Aqui elas também são contadas.
 const evenHour = '2026-12-29T15:00:00Z'; // 12h em São Paulo
 const contributionHour = '2027-01-04T15:00:00Z'; // o mesmo, na primeira segunda-feira do mês (aviso de aporte)
 
-/** O agendamento como em produção com o administrador configurado e o diagnóstico já feito. */
+/** O agendamento como em produção com o administrador configurado. */
 async function cronEnvironment(shape) {
   const env = await environment(shape);
   env.env.ADMIN_EMAILS = 'dono@example.test';
-  await env.supabase.query("insert into public.notification_log(user_id,kind,ref) values ($1,'diag_cofrinho','000 inicio')", [owner]);
   return env;
 }
 
@@ -534,3 +533,24 @@ for (const [name, shape, start] of [
     t.diagnostic(`${name}: ${runs} rodada(s), pior ${worst} chamadas`);
   });
 }
+
+test('o dinheiro guardado vem na leitura das contas: nenhuma chamada a mais', async () => {
+  const held = { hasReservedBalance: true, reservedBalances: [{ name: 'Reserva ficticia', availableAmounts: [{ amount: 250, currencyCode: 'BRL' }] }] };
+  const calls = [];
+  for (const bankData of [undefined, held]) {
+    const env = await environment({ perAccount: 30, ai: false });
+    const handle = env.pluggy.handle.bind(env.pluggy);
+    env.pluggy.handle = (url) => {
+      const body = handle(url);
+      if (url.pathname !== '/accounts') return body;
+      return { results: body.results.map((account) => (account.type === 'BANK' ? { ...account, bankData } : account)) };
+    };
+    await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } });
+    const again = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+    env.within('sincronizar', again);
+    calls.push(again.calls);
+    assert.equal(await env.count('select count(*)::int n from public.pluggy_accounts where reserved_parts is not null'), bankData ? 2 : 0);
+    await env.close();
+  }
+  assert.equal(calls[1], calls[0]);
+});

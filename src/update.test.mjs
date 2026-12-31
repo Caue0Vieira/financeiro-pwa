@@ -158,13 +158,15 @@ test("a screen's file is gone: one reload when a new version replaced it, none o
 });
 
 test("typed text and form choices are kept; empty fields, filters and closed screens are not", () => {
-  const field = (change) => ({ type: "text", value: "", isConnected: true, form: null, ...change });
+  const field = ({ asked = null, ...change }) => ({ type: "text", value: "", isConnected: true, form: null, getAttribute: () => asked, ...change });
   assert.ok(keepsTyping(field({ value: "mercado" })));
   assert.ok(keepsTyping(field({ type: "textarea", value: "posso comprar", form: {} })));
   assert.ok(keepsTyping(field({ type: "select-one", value: "x", form: {} })));
   assert.ok(!keepsTyping(field({ type: "textarea", value: " ", form: {} })));
   assert.ok(!keepsTyping(field({ type: "month", value: "2026-12" })));
   assert.ok(!keepsTyping(field({ value: "mercado", isConnected: false })));
+  // Safari on a computer has no month picker and calls the field a text one.
+  assert.ok(!keepsTyping(field({ asked: "month", value: "2026-11" })));
 });
 
 test("sending holds the update until a moment after the answer; reading does not", async (t) => {

@@ -46,11 +46,14 @@ export const sendingFetch: typeof fetch = async (input, init) => {
   }
 };
 
-type Field = Pick<HTMLInputElement, "type" | "value" | "isConnected"> & { form: unknown };
+type Field = Pick<HTMLInputElement, "type" | "value" | "isConnected" | "getAttribute"> & { form: unknown };
 const notText = /^(checkbox|radio|month|date|file|range|color|select-one|select-multiple)$/;
-/** Text left in a field, or any choice made in a form that was not sent. Filters outside a form lose nothing. */
+/**
+ * Text left in a field, or any choice made in a form that was not sent. Filters outside a form lose nothing.
+ * Goes by the type written in the page: a browser without a month or date picker calls those "text".
+ */
 export const keepsTyping = (field: Field): boolean =>
-  field.isConnected && (notText.test(field.type) ? Boolean(field.form) : field.value.trim() !== "");
+  field.isConnected && (notText.test(field.getAttribute("type") ?? field.type) ? Boolean(field.form) : field.value.trim() !== "");
 
 type Attempt = { files: string; at: number };
 

@@ -72,7 +72,7 @@ async function setup(t, { pluggy = () => undefined, admin = 'dono@example.test',
     return other ? new Response('corpo SECRETO', { status: other }) : Response.json({ results: accounts[url.searchParams.get('itemId')] ?? [] });
   };
   t.after(() => { globalThis.fetch = real.fetch; console.error = real.error; return supabase.db.close(); });
-  const env = { SUPABASE_URL: 'http://supabase.ficticio', SUPABASE_SERVICE_ROLE_KEY: 'service-ficticia', PLUGGY_CREDENTIALS_KEY: key, ADMIN_EMAILS: admin };
+  const env = { SUPABASE_URL: 'http://supabase.ficticio', SUPABASE_SERVICE_ROLE_KEY: 'service-ficticia', PLUGGY_CREDENTIALS_KEY: key, ADMIN_EMAILS: admin ?? undefined };
   const cron = async (hour) => {
     calls.length = 0;
     const pending = [];
@@ -154,7 +154,7 @@ test('pior caso, seis conexões recusadas com 401 e tentadas de novo: cabe em 50
   assert.equal((await env.text()).match(/falha=401/g)?.length, 6);
 });
 
-for (const [name, options] of [['sem conseguir marcar o início', { refuse: (request) => request.method === 'POST' }], ['sem administrador configurado', { admin: undefined }],
+for (const [name, options] of [['sem conseguir marcar o início', { refuse: (request) => request.method === 'POST' }], ['sem administrador configurado', { admin: null }],
   ['com administrador sem conta', { admin: 'outra@example.test' }]]) {
   test(`${name}, nada é lido`, async (t) => {
     const env = await setup(t, { admin: 'dono@example.test', ...options });

@@ -265,10 +265,10 @@ export default function Assistant({ data, commands, showNotice }: Props) {
         const [forecast] = forecasts;
         const frequency = forecast.cadence === "monthly" ? "por mês" : "por ano";
         const scenarios = forecasts.map((scenario) => {
-          const first = `Início em ${shortMonth(scenario.firstMonth)} · ${money(scenario.firstSurplus)} de sobra prevista.`;
-          const next = `${shortMonth(scenario.nextMonth)}: ${money(scenario.nextSurplus)} de sobra estimada.`;
+          const first = `Início em ${shortMonth(scenario.firstMonth)} · ${money(scenario.firstSurplus)} de sobra no mês.`;
+          const next = `${shortMonth(scenario.nextMonth)}: ${money(scenario.nextSurplus)} de sobra no mês, estimada.`;
           const goal = scenario.monthlyGoal > 0
-            ? `\nDepois de reservar ${money(scenario.monthlyGoal)} para sua meta mensal, o saldo seria ${money(scenario.firstSurplus - scenario.monthlyGoal)} em ${shortMonth(scenario.firstMonth)} e ${money(scenario.nextSurplus - scenario.monthlyGoal)} em ${shortMonth(scenario.nextMonth)}.`
+            ? `\nDepois de reservar ${money(scenario.monthlyGoal)} para sua meta mensal, a sobra seria ${money(scenario.firstSurplus - scenario.monthlyGoal)} em ${shortMonth(scenario.firstMonth)} e ${money(scenario.nextSurplus - scenario.monthlyGoal)} em ${shortMonth(scenario.nextMonth)}.`
             : "";
           return `${first}\n${next}${goal}`;
         });
@@ -347,7 +347,7 @@ export default function Assistant({ data, commands, showNotice }: Props) {
       try {
         const current = data.month === contribution.month ? data : await commands.dashboard(contribution.month);
         const estimate = contributionForecast(current, contribution.amount);
-        const intro = `Em ${shortMonth(contribution.month)}, a sobra prevista é ${money(estimate.surplus)}.`;
+        const intro = `Em ${shortMonth(contribution.month)}, a sobra do mês é ${money(estimate.surplus)}.`;
         const result = contribution.amount === undefined
           ? `O orçamento comporta até ${money(estimate.available)} para aporte, reservando ${money(estimate.goal)} para a meta mensal.`
           : `Um aporte de ${money(contribution.amount)} deixaria ${money(estimate.afterContribution)} de sobra. Depois de reservar ${money(estimate.goal)} para a meta mensal, restariam ${money(estimate.afterGoal)}.`;

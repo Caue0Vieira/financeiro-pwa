@@ -77,9 +77,9 @@ export function monthPdf(month: string, entries: readonly Entry[], names: Names,
   pdf.text(left, y, `Cintila · gerado em ${brDate(generatedOn)} · valores em reais`, { size: 9, gray: 0.4 });
   y += 26;
 
-  for (const [label, value] of [["Entradas", totals.income], ["Saídas", totals.expenses], ["Saldo", totals.balance]] as const) {
+  for (const [label, value] of [["Entradas", totals.income], ["Saídas", totals.expenses], ["Sobra", totals.balance]] as const) {
     pdf.text(left, y, label, { size: 11 });
-    pdf.text(left + 200, y, money(value), { size: 11, bold: label === "Saldo", align: "right" });
+    pdf.text(left + 200, y, money(value), { size: 11, bold: label === "Sobra", align: "right" });
     y += 16;
   }
   y += 10;

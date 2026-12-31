@@ -270,7 +270,7 @@ export function financialSummary(data: Dashboard) {
   const openInvoices = data.invoices.filter((invoice) => invoiceAmounts(invoice).left > 0);
   const lines = [
     `RESUMO FINANCEIRO (mês ${data.month}, valores do app)`,
-    `Recebido no mês: ${brl(data.received)} de ${brl(data.expectedIncome)} esperados. Gastos no mês: ${brl(data.expenses)}. Ainda a pagar: ${brl(data.toPay)}${failed(data, "invoices") ? " (sem as faturas)" : ""}. Sobra prevista: ${brl(data.projectedSurplus)}.`,
+    `Recebido no mês: ${brl(data.received)} de ${brl(data.expectedIncome)} esperados. Gastos no mês: ${brl(data.expenses)}. Ainda a pagar: ${brl(data.toPay)}${failed(data, "invoices") ? " (sem as faturas)" : ""}. Sobra do mês (entradas menos gastos; não é o saldo do banco): ${brl(data.projectedSurplus)}.`,
     data.budget > 0 ? `Orçamento de gastos do mês: ${brl(data.budget)}${data.budgetSource?.kind === "estimate" ? " (referência calculada pelo app, não definida pelo usuário)" : ""}.` : `Sem orçamento de gastos definido.`,
     data.goal > 0 ? `Meta mensal de economia: ${brl(data.goal)}.` : `Sem meta mensal de economia.`,
     history.months

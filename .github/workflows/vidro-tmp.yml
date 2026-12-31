@@ -1,0 +1,63 @@
+name: Vidro (prova temporária)
+
+# Prova de navegador de dev4/vidro no runner. Sai da branch antes de o PR ser entregue.
+# Modo demonstração, dados inventados, nenhum segredo.
+on:
+  push:
+    branches: [dev4/vidro]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vidro-prova-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prova:
+    name: clique ${{ matrix.engine }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    env:
+      PROOF_TOOLS: .proof-tools
+      # O antes: o SHA bloqueado na revisão.
+      BASE: 69446072ace946ebaf39f73ba2fdeb3ff49981b0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - run: npm ci
+
+      - name: Builds (novo, chave desligada e bloqueado)
+        run: |
+          assets=.cloudflare/output/v1/workers/default/assets
+          npx vite build --mode demo
+          cp -r $assets dist-depois
+          sed -i.bak 's/export const liquidGlass = true;/export const liquidGlass = false;/' src/frontend/glass/config.ts
+          grep -q 'liquidGlass = false' src/frontend/glass/config.ts
+          npx vite build --mode demo
+          cp -r $assets dist-off
+          git checkout src/frontend/glass/config.ts
+          rm src/frontend/glass/config.ts.bak
+          git worktree add ../antes $BASE
+          (cd ../antes && npm ci && npx vite build --mode demo)
+          cp -r ../antes/$assets dist-antes
+
+      - name: Navegador
+        run: |
+          npm install --prefix .proof-tools --no-audit --no-fund playwright@1.66.1 pngjs@7.0.0
+          node .proof-tools/node_modules/playwright/cli.js install --with-deps ${{ matrix.engine }}
+
+      - name: Clique atrasado e chave desligada
+        run: node .github/vidro-proof/click.mjs ${{ matrix.engine }}

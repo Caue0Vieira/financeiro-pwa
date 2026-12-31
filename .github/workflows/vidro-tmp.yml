@@ -1,0 +1,95 @@
+name: Vidro (prova temporária)
+
+# Prova de navegador de dev4/vidro no runner. Sai da branch antes de o PR ser entregue.
+# Modo demonstração, dados inventados, nenhum segredo.
+on:
+  push:
+    branches: [dev4/vidro]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vidro-prova-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prova:
+    name: ${{ matrix.part }} ${{ matrix.engine }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { engine: chromium, part: barra, os: ubuntu-latest }
+          - { engine: webkit, part: barra, os: ubuntu-latest }
+          - { engine: webkit, part: barra, os: macos-latest }
+    env:
+      PROOF_TOOLS: .proof-tools
+      # O antes: a master de hoje.
+      BASE: eecb4cd99d522e73593f0ebe4711902f9d0473e5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - run: npm ci
+
+      - name: Builds (depois, antes e com a chave desligada)
+        run: |
+          assets=.cloudflare/output/v1/workers/default/assets
+          npx vite build --mode demo
+          cp -r $assets dist-depois
+          sed -i.bak 's/export const liquidGlass = true;/export const liquidGlass = false;/' src/frontend/glass/config.ts
+          grep -q 'liquidGlass = false' src/frontend/glass/config.ts
+          npx vite build --mode demo
+          cp -r $assets dist-off
+          git checkout src/frontend/glass/config.ts
+          rm src/frontend/glass/config.ts.bak
+          git worktree add ../antes $BASE
+          (cd ../antes && npm ci && npx vite build --mode demo)
+          cp -r ../antes/$assets dist-antes
+          for d in dist-antes dist-depois dist-off; do echo "== $d"; ls $d/assets | grep -E '\.js$' | wc -l; ls -l $d/assets | grep -E 'runtime-|index-' || true; done
+
+      - name: Navegador
+        run: |
+          npm install --prefix .proof-tools --no-audit --no-fund playwright@1.66.1 pngjs@7.0.0
+          node .proof-tools/node_modules/playwright/cli.js install --with-deps ${{ matrix.engine }}
+
+      - name: Barra com texto atrás
+        if: matrix.part == 'barra'
+        run: node .github/vidro-proof/bar.mjs ${{ matrix.engine }}
+
+      - name: Fluxos
+        if: matrix.part == 'telas'
+        run: node .github/vidro-proof/flows.mjs ${{ matrix.engine }}
+
+      - name: Prints, contraste e vídeo
+        if: always() && matrix.part == 'telas'
+        run: node .github/vidro-proof/look.mjs ${{ matrix.engine }}
+
+      - name: 40 aberturas frias
+        if: matrix.part == 'frio'
+        run: node .github/vidro-proof/measure.mjs ${{ matrix.engine }} 40
+
+      - name: Aberturas com o processador 4x mais lento
+        if: matrix.part == 'lento'
+        run: node .github/vidro-proof/measure.mjs chromium 15 4
+
+      - name: Peso e processador na rolagem
+        if: matrix.part == 'custo'
+        run: node .github/vidro-proof/cost.mjs
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: vidro-${{ matrix.part }}-${{ matrix.engine }}-${{ matrix.os }}
+          path: vidro-out
+          retention-days: 7

@@ -156,7 +156,7 @@ console.log(JSON.stringify({ ...report, rows: undefined }, null, 1));
 for (const r of rows) console.log([r.build, r.theme, r.screen, r.state, r.failure ?? `sharp ${r.sharp} range ${r.range}${r.isBehind ? '' : ' (texto fora da barra)'}${r.state === 'toque' ? ` lens ${r.lens}` : ''}`].join(' | '));
 await browser.close();
 // The check: after the change, nothing behind the bar keeps an edge sharp enough to be a letter.
-const readable = rows.filter((r) => r.build === 'depois' && (r.failure || r.sharp > 1.15));
+const readable = rows.filter((r) => r.build === 'depois' && (r.failure || r.sharp > 1.05));
 console.log(`texto legível atrás da barra (depois): ${readable.length} de ${rows.filter((r) => r.build === 'depois').length}`);
 if (readable.length) process.exitCode = 1;
 for (const server of Object.values(servers)) server.close();

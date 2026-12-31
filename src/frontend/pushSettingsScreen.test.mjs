@@ -70,7 +70,7 @@ function mount(props) {
   };
   return {
     amount: () => all(tree, (p) => p.name === "largeExpenseMin")[0],
-    switches: () => all(tree, (p) => p.role === "switch"),
+    switches: () => all(tree, (p, type) => type?.name === "GlassSwitch"),
     button: (label) => all(tree, (p, type) => type === "button" && [p.children].flat().includes(label))[0],
     text: () => JSON.stringify(tree),
     leave: () => effects.forEach((cleanup) => cleanup?.()),
@@ -120,13 +120,13 @@ test("sair e voltar com uma gravação sem resposta abre na hora, sem segunda fi
   push.update = (endpoint, preferences) => { push.sent.push(preferences); return new Promise(() => {}); };
   const first = mount(props);
   await settle();
-  first.switches()[0].onChange({ target: { checked: false } });
+  first.switches()[0].onChange(false);
   first.leave();
   const second = mount(props);
   await settle();
   assert.equal(second.switches()[0].checked, false);
   assert.equal(push.reads, 1, "não lê por cima do que está a caminho");
-  second.switches()[1].onChange({ target: { checked: false } });
+  second.switches()[1].onChange(false);
   assert.equal(push.sent.length, 1);
   t.mock.timers.tick(waitLimit);
   await settle();
@@ -174,7 +174,7 @@ test("desativar não espera a gravação parada, e falha no servidor é sucesso"
   push.remove = async () => { throw new Error("falha fictícia"); };
   const screen = mount(props);
   await settle();
-  screen.switches()[0].onChange({ target: { checked: false } });
+  screen.switches()[0].onChange(false);
   screen.button("Desativar").onClick();
   await settle();
   assert.equal(signal.aborted, true);

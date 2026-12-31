@@ -613,6 +613,10 @@
     --amount-fit: calc((100cqw - var(--card-w) - var(--card-gap) - 30px) / (var(--amount-chars, 9) * .58));
     font-size: min(clamp(1.4rem, 6.45vw, 1.82rem), 9cqw, var(--amount-fit));
   }
+  /* The explanation runs under the card art, across the whole card: the card keeps its height. */
+  :root[data-theme] .home-balance { padding-bottom: 9px; }
+  :root[data-theme] .home-confirmed { margin-top: 2px; }
+  :root[data-theme] .home-explain { width: 100cqw; margin-top: 2px; }
 
   /* The phone layout flattened these lists (no padding, no background). As glass cards
      they need breathing room so rows, icons and text stay inside the rim. */

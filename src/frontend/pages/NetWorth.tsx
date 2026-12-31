@@ -1,7 +1,8 @@
 import { useState } from "react";
+import type { PanelDashboard } from "../../backend/panel";
 import type { Dashboard, NetWorthPoint } from "../../contracts";
 import { shiftMonth, todayInSaoPaulo } from "../../date";
-import { netWorth, netWorthSeries, pointTotal } from "../../netWorth";
+import { netWorth, netWorthGaps, netWorthSeries, pointTotal } from "../../netWorth";
 import { staleLabel } from "../../investments/totals";
 import { HistoryChart } from "../components/HistoryChart";
 import { Icon, PageHeading, type IconName } from "../components/common";
@@ -13,7 +14,7 @@ const ranges = [[1, "1M"], [3, "3M"], [6, "6M"], [12, "1A"], [0, "Tudo"]] as con
 const signed = (value: number) => `${value > 0 ? "+" : ""}${money(value)}`;
 
 /** Everything the user has minus what the cards owe, how it moved and what moved it. */
-export default function NetWorth({ data, navigate }: { data: Dashboard; navigate: (page: Page) => void }) {
+export default function NetWorth({ data, navigate }: { data: Dashboard & Pick<PanelDashboard, "banks">; navigate: (page: Page) => void }) {
   const [range, setRange] = useState<(typeof ranges)[number][0]>(3);
   const now = netWorth(data);
   if (!now) {
@@ -32,6 +33,8 @@ export default function NetWorth({ data, navigate }: { data: Dashboard; navigate
   const first = series[0];
   const evolved = series.length > 1;
   const change = now.total - pointTotal(first);
+  const gaps = netWorthGaps(data.banks);
+  const listed = (names: string[]) => new Intl.ListFormat("pt-BR").format(names);
   const parts: { icon: IconName; label: string; detail: string; value: number; before: number; page: Page }[] = [
     { icon: "bank", label: "Contas", detail: "Saldo informado pelos bancos", value: now.accounts, before: first.accounts, page: "cards" },
     { icon: "chart", label: "Investimentos", detail: staleLabel(data.investments, money, dateLabel) || "Valor atual da carteira", value: now.investments, before: first.investments, page: "investments" },
@@ -52,6 +55,13 @@ export default function NetWorth({ data, navigate }: { data: Dashboard; navigate
             </p>
           )}
         </header>
+        {(gaps.investments.length > 0 || gaps.pots.length > 0) && (
+          <p className="networth-gaps">
+            <strong>Total incompleto.</strong>
+            {gaps.investments.length > 0 && ` O app não recebe os investimentos de ${listed(gaps.investments)}.`}
+            {gaps.pots.length > 0 && ` O dinheiro nos cofrinhos do ${listed(gaps.pots)} não entra.`}
+          </p>
+        )}
         <HistoryChart series={values} name="Patrimônio"
           empty="A evolução aparece a partir de amanhã: o app guarda o total de cada dia quando os bancos atualizam." />
       </section>

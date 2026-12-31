@@ -88,7 +88,7 @@ export function summaryPrompt(numbers: MonthlySummaryNumbers, month: string) {
   const brl = (cents: number) => `R$ ${(cents / 100).toFixed(2).replace('.', ',')}`;
   const lines = [
     `Mês: ${monthLabel(month)}.`,
-    `Entradas: ${brl(numbers.income)}. Saídas: ${brl(numbers.expenses)}. Saldo: ${brl(numbers.balance)}.`,
+    `Entradas: ${brl(numbers.income)}. Saídas: ${brl(numbers.expenses)}. Sobra do mês: ${brl(numbers.balance)}.`,
     numbers.growth.length
       ? `Categorias que mais cresceram: ${numbers.growth.map((item) => `${item.category} (de ${brl(item.previous)} para ${brl(item.amount)})`).join('; ')}.`
       : 'Nenhuma categoria cresceu em relação ao mês anterior.',

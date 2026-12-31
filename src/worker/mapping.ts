@@ -179,8 +179,26 @@ function isOwnTransfer(tx: PluggyTransaction, owner: string | null | undefined) 
   return holder.split(" ").length >= 2 && ` ${plain(tx.description)} `.includes(` ${holder} `);
 }
 
-const isYield = (tx: PluggyTransaction) =>
+const isYield = (tx: Pick<PluggyTransaction, "category" | "description">) =>
   /proceeds interests|dividends/i.test(tx.category ?? "") || /^rendimentos?\b/.test(plain(tx.description));
+
+// Matched against plain(): no accents, digits or punctuation ("Tesouro IPCA+" is "tesouro ipca").
+const treasury = /\btesouro ?(direto|selic|ipca|prefixado|pre|igp|renda|educa|reserva)\b|\b(debito|credito) online td\b|\btd\b.*\b(selic|ipca|prefixado|igp)\b|\b(aplicacao|resgate|vencimento)( de| do| no| em)? (td|tesouro)\b/;
+const treasuryCharge = /\b(taxa|tarifa|custodia|iof|imposto|darf|gru|nacional)\b/;
+// "com juros semestrais" is part of a bond's name; any other "juros" is the interest it paid.
+const treasuryInterest = /\bcupom\b|(?<!\bcom )\bjuros\b/;
+
+/**
+ * A Tesouro Direto purchase or redemption: the money stays with the user. Banks write "Td" or
+ * "Tesouro" with the bond; a merchant with only one of those words in its name is not one. Fees and
+ * taxes charged for it are spending, and the interest a bond pays is income.
+ */
+export function isTreasuryMove(tx: Pick<PluggyTransaction, "description" | "amount" | "category">) {
+  const text = plain(tx.description);
+  if (!treasury.test(text)) return false;
+  if (tx.amount > 0 && /\b(resgate|vencimento|venda)\b/.test(text)) return true;
+  return !treasuryCharge.test(text) && !(tx.amount > 0 && (isYield(tx) || treasuryInterest.test(text)));
+}
 
 /** Cents of the account's currency: in another currency, `amount` is in that one and this is what left the account. */
 export const accountCents = (tx: Pick<PluggyTransaction, "amount" | "amountInAccountCurrency">) =>
@@ -200,6 +218,8 @@ export function mapTransaction(
     dueDay: number | null;
     purchasesNegative: boolean;
     categorize: (description: string) => string;
+    /** The category the user taught for this description, when there is one. */
+    learned?: (description: string) => string | undefined;
     /** São Paulo calendar day; card transactions after it are future installments. */
     today?: string;
   },
@@ -245,6 +265,9 @@ export function mapTransaction(
   // Neither income nor expense: the money stays with the user.
   if (isReserve(tx)) return { ...base, amount_cents, kind: "transfer", category: "Cofrinho" };
   if (isOwnTransfer(tx, account.owner)) return { ...base, amount_cents, kind: "transfer", category: "Transferências" };
+  if (isTreasuryMove(tx) && (context.learned?.(tx.description) ?? "Investimentos") === "Investimentos") {
+    return { ...base, amount_cents, kind: "investment", category: "Investimentos" };
+  }
   if (income && isYield(tx)) return { ...base, amount_cents, kind: "income", category: "Rendimentos" };
   const name = category(tx, context.categorize, income);
   return {

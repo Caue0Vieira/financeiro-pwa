@@ -467,16 +467,15 @@ for (const [banks, cards, perAccount, abroad] of [[6, 6, 100], [2, 0, 6000], [6,
   });
 }
 
-// Fora do orçamento do Worker ficam a conferência do diagnóstico do administrador (1 por agendamento) e a gravação de
+// Fora do orçamento do Worker fica a gravação de
 // sync_errors (1 por sincronização que falhou: duas tentativas da fila e a do horário). Aqui elas também são contadas.
 const evenHour = '2026-12-29T15:00:00Z'; // 12h em São Paulo
 const contributionHour = '2027-01-04T15:00:00Z'; // o mesmo, na primeira segunda-feira do mês (aviso de aporte)
 
-/** O agendamento como em produção com o administrador configurado e o diagnóstico já feito. */
+/** O agendamento como em produção com o administrador configurado. */
 async function cronEnvironment(shape) {
   const env = await environment(shape);
   env.env.ADMIN_EMAILS = 'dono@example.test';
-  await env.supabase.query("insert into public.notification_log(user_id,kind,ref) values ($1,'diag_cofrinho','000 inicio')", [owner]);
   return env;
 }
 

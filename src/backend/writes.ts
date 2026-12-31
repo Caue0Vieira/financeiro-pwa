@@ -1,4 +1,5 @@
 import type { FinanceService } from "../contracts";
+import { holdUpdate } from "../update.ts";
 import type { PanelService } from "./panel";
 
 /**
@@ -8,9 +9,11 @@ import type { PanelService } from "./panel";
 export function watchWrites<S extends FinanceService>(service: S, onWrite: () => void): S {
   const writes = <A extends unknown[], R>(write: (...args: A) => Promise<R>) => async (...args: A): Promise<R> => {
     onWrite();
+    const release = holdUpdate();
     try {
       return await write(...args);
     } finally {
+      release();
       onWrite();
     }
   };

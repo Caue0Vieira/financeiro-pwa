@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Dashboard, Entry, EntryKind, FinanceService, ImportRow } from "../../contracts";
 import { Icon } from "../components/common";
 import { FileField } from "../components/Field";
@@ -19,6 +19,7 @@ import {
   type InvoiceMapping,
   type StatementImport,
 } from "../../imports/parsers";
+import { holdUpdate } from "../../update";
 import "./import.css";
 import { ImportDone } from "../nix/scenes/PageScenes";
 type Props = {
@@ -106,6 +107,8 @@ export default function ImportView({ data, month, loadHistoryPage, confirmImport
   const [notice, setNotice] = useState("");
   const [imported, setImported] = useState(false);
   const [busy, setBusy] = useState(false);
+  const working = busy || rows.length > 0 || (file !== undefined && !imported);
+  useEffect(() => (working ? holdUpdate() : undefined), [working]);
   let headers: string[] = [];
   try {
     headers = text && type === "invoice" ? (parseDelimited(text, delimiter)[0] ?? []) : [];

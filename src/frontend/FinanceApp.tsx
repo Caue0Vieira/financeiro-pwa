@@ -12,8 +12,9 @@ import { MobileNav, Sidebar } from "./components/Navigation";
 import { NixNavigation } from "./components/AskNix";
 import { Bell } from "./components/Bell";
 import { PartError } from "./components/BankNumbers";
+import { currentMonth } from "../date";
 import { linkTarget } from "../notices";
-import { holdUpdate, reloadApp, rememberScreen } from "../update";
+import { forgetPlace, holdUpdate, placeKept, reloadApp, rememberPlace } from "../update";
 import { screenLink } from "./sections";
 import { ReviewCard } from "./components/ReviewCard";
 import { observeGoals } from "./nix/goals";
@@ -138,7 +139,9 @@ export default function FinanceApp({
   const trail = useRef<Page[]>(opened?.bill ? ["commitments"] : []);
   const [modal, setModal] = useState<EditModal>();
   const [notice, setNotice] = useState<Notice>();
-  const [balanceVisible, setBalanceVisible] = useState(true);
+  /** Set when the app reloaded itself: read before the first drawing, so a hidden balance never shows. */
+  const [kept] = useState(() => placeKept(window.history));
+  const [balanceVisible, setBalanceVisible] = useState(!kept?.hidden);
   const [editorError, setEditorError] = useState("");
   const [busy, setBusy] = useState(false);
   const main = useRef<HTMLElement>(null);
@@ -200,7 +203,8 @@ export default function FinanceApp({
   // "Novo gasto" (manifest shortcut) opens the entry editor straight away.
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("novo") === "gasto") openEditor({ type: "entry", kind: "expense" });
-    if (window.location.search) window.history.replaceState(window.history.state, "", window.location.pathname);
+    if (window.location.search || kept) forgetPlace(window.history, window.location.pathname);
+    if (kept?.month && !opened?.bill) onMonth(kept.month);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -330,7 +334,9 @@ export default function FinanceApp({
   }
   // An update reloads the app by itself: on this screen, and not while "Já paguei" waits to be written.
   const link = screenLink(page, linkPages, { bill: billRef, summaries: planningTab === "analytics" });
-  useEffect(() => rememberScreen(link), [link]);
+  // Only a month that was chosen: the current one may be another by the time the app opens again.
+  const chosenMonth = selectedMonth === currentMonth() ? undefined : selectedMonth;
+  useEffect(() => rememberPlace({ link, hidden: !balanceVisible, month: chosenMonth }), [link, balanceVisible, chosenMonth]);
   useEffect(() => (answered.size ? holdUpdate() : undefined), [answered]);
   // Going back to an invoice after choosing another month elsewhere asks for its month again.
   useEffect(() => {

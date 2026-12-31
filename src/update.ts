@@ -150,16 +150,40 @@ export function createUpdater(env: UpdateEnv) {
   };
 }
 
-/** Link of the screen on the page, for the reload to come back to it. */
-let screen: string | undefined;
-export function rememberScreen(link: string): () => void {
-  screen = link;
-  return () => { screen = undefined; };
+/** What the reload gives back: the screen, whether the balance was hidden (never a value) and the month chosen. */
+export type Place = { link: string; hidden: boolean; month?: string };
+
+let place: Place | undefined;
+export function rememberPlace(now: Place): () => void {
+  place = now;
+  return () => { place = undefined; };
+}
+
+// Kept in the history entry: it goes through the reload, and an app closed and opened again starts without it.
+const placeKey = "cintila-volta";
+type History = Pick<globalThis.History, "state" | "replaceState">;
+
+export function keepPlace(history: History, { link, hidden, month }: Place) {
+  history.replaceState({ ...history.state, [placeKey]: { hidden, month } }, "", link);
+}
+
+/** What this opening gives back; undefined when nobody reloaded the app. In doubt, the balance stays hidden. */
+export function placeKept(history: History): Omit<Place, "link"> | undefined {
+  const kept = history.state?.[placeKey];
+  if (kept === undefined) return undefined;
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(kept?.month) ? kept.month as string : undefined;
+  return { hidden: kept?.hidden !== false, month };
+}
+
+/** Used once: from here on the app opens as always, without the link that brought it. */
+export function forgetPlace(history: History, path: string) {
+  const { [placeKey]: _used, ...state } = history.state ?? {};
+  history.replaceState(state, "", path);
 }
 
 /** The only way the app reloads itself: an opening of its own for updates belongs here. */
 export function reloadApp() {
-  if (screen) history.replaceState(history.state, "", screen);
+  if (place) keepPlace(history, place);
   location.reload();
 }
 

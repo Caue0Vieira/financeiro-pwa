@@ -90,7 +90,7 @@ for (const [build] of Object.entries(builds)) {
         if (!text) await page.evaluate(worst);
         // The line of text goes right behind the bar's names.
         // The one on this screen: the other panel of a swiped page holds the same names off to the side.
-        const matches = page.getByText(text);
+        const matches = page.getByText(text ?? 'Início');
         const onScreen = await matches.evaluateAll((nodes) => nodes.findIndex((n) => {
           const r = n.getBoundingClientRect();
           return r.width > 0 && r.left >= 0 && r.right <= 390;

@@ -220,7 +220,7 @@ test("as outras telas não mudam com o olho fechado: a mesma linha mostra o valo
   assert.doesNotMatch(html, /amount-hidden/);
 });
 
-test("olho fechado: o guardado some também no Patrimônio e em Contas; os outros valores dessas telas seguem", async () => {
+test("olho fechado: o cofrinho some também no Patrimônio e em Contas; os outros valores dessas telas seguem", async () => {
   const { default: NetWorth } = await vite.ssrLoadModule("/src/frontend/pages/NetWorth.tsx");
   const { default: Cards } = await vite.ssrLoadModule("/src/frontend/pages/Cards.tsx");
   const { addDays, todayInSaoPaulo } = await vite.ssrLoadModule("/src/date.ts");
@@ -237,10 +237,11 @@ test("olho fechado: o guardado some também no Patrimônio e em Contas; os outro
   for (const [name, screen] of Object.entries(screens)) {
     const render = (hidden) => inBrowser(undefined, () => renderToStaticMarkup(screen(hidden))).replace(/\s| /g, " ");
     const open = render(false);
-    assert.match(open, /Guardado/, name);
+    assert.match(open, /Cofrinho/, name);
+    assert.doesNotMatch(open, /guardado/i, name);
     assert.match(open, /765,43/, name);
     const closed = render(true);
-    assert.match(closed, /Guardado/, name);
+    assert.match(closed, /Cofrinho/, name);
     assert.doesNotMatch(closed, /765,43/, name);
     assert.match(closed, /5\.555,55/, name);
   }

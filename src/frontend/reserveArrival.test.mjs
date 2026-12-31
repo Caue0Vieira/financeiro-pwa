@@ -1,4 +1,4 @@
-// O guardado que o app passa a ver não é ganho nem perda, em nenhum período, no Patrimônio e no cartão do Início.
+// O cofrinho que o app passa a ver não é ganho nem perda, em nenhum período, no Patrimônio e no cartão do Início.
 // Dados fictícios.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -28,7 +28,7 @@ const arrived = (back, value) => ({ date: day(back), value });
 
 /** Nothing really moved in any of them: history, banks now, arrivals of the banks still here, notes on screen. */
 const cases = {
-  "o banco com o guardado saiu do app": [[point(20, 100000), point(10, 100000, 50000)], [bank("Alfa", 100000)], [], 0],
+  "o banco com o cofrinho saiu do app": [[point(20, 100000), point(10, 100000, 50000)], [bank("Alfa", 100000)], [], 0],
   "o banco informou que não havia e depois a pessoa guardou": [
     [point(20, 100000), point(10, 100000, 0)], [bank("Alfa", 50000, 50000)], [arrived(10, 0)], 0],
   "um segundo banco passa a informar": [
@@ -60,7 +60,9 @@ for (const [name, scene] of Object.entries(cases)) {
     const page = text(renderToStaticMarkup(createElement(NetWorth, { data, navigate() {} })));
     assert.match(page, /R\$\s0,00 desde/);
     assert.doesNotMatch(page, /[+-]R\$\s[\d.,]+ desde/);
-    assert.equal(page.match(/O salto de/g)?.length ?? 0, scene[3], "uma frase por chegada");
+    assert.equal(page.match(/O salto de \d{2} de \S+ é o cofrinho \(R\$\s[\d.,]+\), que o app passou a ver\. Não é ganho\./g)?.length ?? 0,
+      scene[3], "uma frase por chegada");
+    assert.doesNotMatch(page, /guardado/i);
     const card = text(renderToStaticMarkup(createElement(NetWorthCard, { data, onOpen() {} })));
     assert.match(card, /R\$\s0,00 desde/);
   });
@@ -73,7 +75,7 @@ test("um período que começa depois da chegada conta as mudanças como qualquer
 
 test("\"De onde vem\" soma a mesma variação do total", () => {
   const page = text(renderToStaticMarkup(createElement(NetWorth, { data: dataOf(cases["guardou mais depois da chegada"]), navigate() {} })));
-  // Contas -100 e Guardado +100 sobre o que chegou.
+  // Contas -100 e Cofrinho +100 sobre o que chegou.
   assert.match(page, /-R\$\s100,00/);
   assert.match(page, /\+R\$\s100,00/);
 });
@@ -82,7 +84,7 @@ test("um valor que o banco deixou de mandar aparece como incompleto, sem pedir n
   const data = { ...dataOf(cases["guardou mais depois da chegada"]),
     banks: [{ itemId: "b", name: "Banco Alfa", accountIds: [], bankUpdatedAt: null, stale: [], old: true }] };
   const page = text(renderToStaticMarkup(createElement(NetWorth, { data, navigate() {} })));
-  assert.match(page, /Total incompleto\..*O guardado do Banco Alfa não veio agora: vale o último\./);
+  assert.match(page, /Total incompleto\..*O cofrinho do Banco Alfa não veio agora: vale o último valor\./);
   assert.doesNotMatch(page, /[Rr]econect|[Aa]tualize/);
-  assert.match(text(renderToStaticMarkup(createElement(NetWorthCard, { data, onOpen() {} }))), /Incompleto: guardado antigo/);
+  assert.match(text(renderToStaticMarkup(createElement(NetWorthCard, { data, onOpen() {} }))), /Incompleto: cofrinho desatualizado/);
 });

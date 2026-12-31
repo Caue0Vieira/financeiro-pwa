@@ -19,15 +19,12 @@ export function AppIconPicker({ onChange }: { onChange?: (label: string) => void
               onChange?.(icon.label);
             }}
           >
-            <img src={iconPath(icon.id)} alt="" width={56} height={56} loading="lazy" />
+            <img src={iconPath(icon.id)} alt="" width={52} height={52} loading="lazy" />
             <span>{icon.label}</span>
           </button>
         ))}
       </div>
-      <p className="subtle">
-        Muda na hora no app e na aba do navegador. Na tela inicial, o Android e o Chrome atualizam o ícone sozinhos
-        em até um dia (podem pedir confirmação). No iPhone, remova o app da tela inicial e adicione de novo.
-      </p>
+      <p>A cor muda na hora no app. No iPhone, para trocar o ícone da tela de início, remova o app e adicione de novo.</p>
     </div>
   );
 }

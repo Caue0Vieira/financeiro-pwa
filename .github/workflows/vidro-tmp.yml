@@ -30,7 +30,7 @@ jobs:
     env:
       PROOF_TOOLS: .proof-tools
       # O antes: a master de hoje.
-      BASE: eecb4cd99d522e73593f0ebe4711902f9d0473e5
+      BASE: f850bf65b86c0fd4b33fe6b22c3c790d4a1a6c75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

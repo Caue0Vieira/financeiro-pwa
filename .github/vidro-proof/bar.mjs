@@ -77,6 +77,8 @@ const scenes = [
 ];
 const rows = [];
 let why = null;
+// The glass rules against the order of the sheets in the build: what the page really computes.
+const css = [];
 for (const [build] of Object.entries(builds)) {
   for (const theme of ['light', 'dark']) {
     for (const [screen, path, text, current] of scenes) {
@@ -86,6 +88,19 @@ for (const [build] of Object.entries(builds)) {
         await page.waitForTimeout(3000);
         if (build === 'depois') await glass(page);
         const nav = tabbar(page);
+        if (build === 'depois') css.push({ screen, theme, ...(await page.evaluate(() => {
+          const of = (selector, ...names) => {
+            const el = document.querySelector(selector);
+            return el && Object.fromEntries(names.map((n) => [n, getComputedStyle(el)[n]]));
+          };
+          return {
+            bar: of('nav.tabbar', 'backgroundColor', 'position', 'borderTopLeftRadius'),
+            knob: of('.gswitch-input', 'width', 'height', 'appearance', 'backgroundColor'),
+            group: of('.cfg-switches', 'overflowX'),
+            track: of('.period-glass', 'borderTopLeftRadius', 'backgroundColor', 'paddingTop'),
+            pill: of('.period-glass > [aria-pressed="true"]', 'backgroundColor', 'backgroundImage', 'borderTopLeftRadius', 'boxShadow'),
+          };
+        })) });
         let bar = await nav.boundingBox();
         if (!text) await page.evaluate(worst);
         // The line of text goes right behind the bar's names.
@@ -150,9 +165,18 @@ for (const [build] of Object.entries(builds)) {
     }
   }
 }
-const report = { browser: `${engine} ${browser.version()} on ${process.platform}`, built, why, barePage: await bare(), rows };
+const wrong = css.flatMap(({ screen, theme, bar, knob, group, track, pill }) => {
+  const bad = [];
+  if (bar.position !== 'fixed' || bar.backgroundColor === 'rgba(0, 0, 0, 0)') bad.push('barra');
+  if (screen === 'avisos' && (knob?.width !== '64px' || knob.height !== '28px' || group?.overflowX !== 'clip')) bad.push('interruptores');
+  if (screen === 'analise' && (track?.borderTopLeftRadius !== '999px' || track.paddingTop !== '2px' || pill?.borderTopLeftRadius !== '999px' || pill.backgroundImage !== 'none' || pill.boxShadow !== 'none')) bad.push('abas');
+  return bad.map((what) => `${screen} ${theme}: ${what}`);
+});
+const report = { css, wrong, browser: `${engine} ${browser.version()} on ${process.platform}`, built, why, barePage: await bare(), rows };
 save(`barra-${name}.json`, report);
 console.log(JSON.stringify({ ...report, rows: undefined }, null, 1));
+console.log(`CSS do vidro fora do esperado: ${wrong.length ? wrong.join('; ') : 'nada'}`);
+if (wrong.length || !css.length) process.exitCode = 1;
 for (const r of rows) console.log([r.build, r.theme, r.screen, r.state, r.failure ?? `sharp ${r.sharp} range ${r.range}${r.isBehind ? '' : ' (texto fora da barra)'}${r.state === 'toque' ? ` lens ${r.lens}` : ''}`].join(' | '));
 await browser.close();
 // The check: after the change, nothing behind the bar keeps an edge sharp enough to be a letter.

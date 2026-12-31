@@ -13,8 +13,8 @@ test('the guarded money migration applies, checks out, comes back and applies ag
     read('./migrations/20261231120000_guarded_money.sql'), read('./manual/guarded_money_down.sql'), read('./manual/guarded_money_check.sql'),
   ]);
   const checked = async () => Object.values((await mock.db.query(check)).rows[0]);
-  const before = [0, 0, false, false, false];
-  const after = [4, 1, true, true, true];
+  const before = [0, 0, 0, false, false, false];
+  const after = [6, 1, 2, true, true, true];
   const item = '11111111-1111-4111-8111-111111111111';
   try {
     await mock.query("insert into public.pluggy_items(user_id,item_id,connector_name) values ($1,$2,'Banco Fictício')", [owner, item]);
@@ -32,6 +32,13 @@ test('the guarded money migration applies, checks out, comes back and applies ag
     await settle();
     await mock.query('select public.record_net_worth($1)', [owner]);
     assert.equal((await mock.query('select reserved_cents::int as r from public.net_worth_snapshots'))[0].r, 500);
+    const arrival = async () => (await mock.query(
+      'select reserve_arrived_cents::int as value, reserve_arrived_on is not null as dated from public.pluggy_items'))[0];
+    assert.deepEqual(await arrival(), { value: 500, dated: true });
+    // Only the first day is kept.
+    await mock.query("update public.pluggy_accounts set reserved_parts = '{900}'");
+    await mock.query('select public.record_net_worth($1)', [owner]);
+    assert.deepEqual(await arrival(), { value: 500, dated: true });
 
     await mock.db.exec(down);
     assert.deepEqual(await checked(), before);

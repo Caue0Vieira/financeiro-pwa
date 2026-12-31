@@ -1,7 +1,7 @@
 import type { Dashboard } from "../../contracts";
 import { shiftMonth, todayInSaoPaulo } from "../../date";
 import type { PanelDashboard } from "../../backend/panel";
-import { netWorth, netWorthGaps, netWorthSeries, pointTotal, reserveArrival } from "../../netWorth";
+import { netWorth, netWorthChange, netWorthGaps, netWorthSeries } from "../../netWorth";
 import { staleTotal } from "../../investments/totals";
 import { dateLabel, money } from "../format";
 import { Amount, useAmountsHidden } from "./Amount";
@@ -16,17 +16,15 @@ export function NetWorthCard({ data, onOpen }: { data: Dashboard & Pick<PanelDas
   const today = todayInSaoPaulo();
   const series = netWorthSeries(data.netWorthHistory, now, today, shiftMonth(today.slice(0, 7), -1) + today.slice(7));
   // Money set aside that started counting inside the month is left out of the change and of the line.
-  const arrival = reserveArrival(series);
-  const change = now.total - pointTotal(series[0]) - (arrival?.value ?? 0);
+  const moved = netWorthChange(series, data.reserveArrivals);
+  const change = moved.change;
   const stale = staleTotal(data.investments);
   const gaps = netWorthGaps(data.banks);
   // Short: the card keeps one line. The screen it opens says which banks.
-  const missing = gaps.investments.length && gaps.pots.length ? "faltam dados"
-    : gaps.investments.length ? "sem investimentos" : gaps.pots.length ? "sem cofrinhos" : "";
-  const line = series.length > 1 && linePoints(series.map((point) => ({
-    date: point.date,
-    value: pointTotal(point) - (arrival && point.reserved !== undefined ? arrival.value : 0),
-  })), 96, 4, 36);
+  const kinds = [gaps.investments.length && "sem investimentos", gaps.pots.length && "sem cofrinhos", gaps.old.length && "guardado antigo"]
+    .filter(Boolean);
+  const missing = kinds.length > 1 ? "faltam dados" : kinds[0];
+  const line = series.length > 1 && linePoints(moved.line, 96, 4, 36);
   return (
     <button className="panel networth-card" onClick={onOpen}>
       <span className="networth-card-text">

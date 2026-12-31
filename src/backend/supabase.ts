@@ -100,6 +100,7 @@ const historyIncomplete = (rows: { account_id: string | null; card_id?: string |
 type ReserveRow = {
   item_id: string; account_id: string | null; total_cents: number | string | null; counted_cents: number | string | null;
   reserved_at: string | null; missing: boolean;
+  stale: boolean; arrived_on: string | null; arrived_cents: number | string | null;
 };
 
 function withReserve(account: Account, rows: ReserveRow[]): Account {
@@ -113,6 +114,7 @@ function withReserve(account: Account, rows: ReserveRow[]): Account {
       cents: told.reduce((sum, row) => sum + Number(row.total_cents), 0),
       counted: told.reduce((sum, row) => sum + Number(row.counted_cents), 0),
       ...(at && { at }),
+      ...(told.some((row) => row.stale) && { stale: true }),
     },
   };
 }
@@ -1081,7 +1083,7 @@ export function createSupabaseService(
         // This month's own value (zero included) or the newest one before it.
         db.from("monthly_budgets").select("month, amount_cents").lte("month", first(month))
           .order("month", { ascending: false }).limit(1),
-        db.from("bank_reserves").select("item_id, account_id, total_cents, counted_cents, reserved_at, missing"),
+        db.from("bank_reserves").select("item_id, account_id, total_cents, counted_cents, reserved_at, missing, stale, arrived_on, arrived_cents"),
       ]);
       const reserveRows = (reserves.error ? [] : reserves.data ?? []) as ReserveRow[];
       fail(error);
@@ -1308,7 +1310,8 @@ export function createSupabaseService(
           // month's ones: adding both would count them twice.
           const pots = mine.some((row) => row.missing)
             || (!mine.some((row) => row.total_cents != null) && moneyInPots(bank.accountIds, past ?? entries));
-          return { ...bank, lastEntryOn: lastEntries.get(bank.itemId) ?? null, ...(pots && { pots: true }) };
+          return { ...bank, lastEntryOn: lastEntries.get(bank.itemId) ?? null, ...(pots && { pots: true }),
+            ...(mine.some((row) => row.stale) && { old: true }) };
         }),
         month,
         profile: { name: profile[0]?.name ?? "", avatarUrl },
@@ -1332,6 +1335,7 @@ export function createSupabaseService(
           date: x.snapshot_on, accounts: Number(x.accounts_cents), investments: Number(x.investments_cents), cards: Number(x.cards_cents),
           ...(x.reserved_cents != null && { reserved: Number(x.reserved_cents) }),
         })).reverse(),
+        reserveArrivals: reserveRows.flatMap((row) => (row.arrived_on ? [{ date: row.arrived_on, value: Number(row.arrived_cents) }] : [])),
         recent: confirmed.slice(0, 8),
         upcoming: entries.filter((e) => e.status === "planned"),
         // Card installments belong to the month of their invoice, not of the purchase date.

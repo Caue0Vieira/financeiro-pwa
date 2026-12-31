@@ -1,12 +1,21 @@
 -- Dinheiro guardado no banco (cofrinhos que o Open Finance informa à parte do saldo).
 -- Para voltar: supabase/manual/guarded_money_down.sql. Para conferir: supabase/manual/guarded_money_check.sql.
+begin;
 alter table public.pluggy_accounts
   add column reserved_parts bigint[],
   add column reserved_at timestamptz,
   add column has_reserve boolean,
-  add column reserved_in_balance boolean not null default false;
+  add column reserved_in_balance boolean not null default false,
+  add column reserved_jump bigint,
+  add column reserved_stale boolean not null default false;
 comment on column public.pluggy_accounts.reserved_parts is 'Valor de cada reserva na última leitura que informou valor; vazio = nenhuma.';
 comment on column public.pluggy_accounts.reserved_in_balance is 'O saldo que o banco manda passou a já contar as reservas.';
+comment on column public.pluggy_accounts.reserved_jump is 'Salto do saldo sem lançamento, do tamanho das reservas, que sustenta (ou ainda pode sustentar) a marca acima.';
+comment on column public.pluggy_accounts.reserved_stale is 'A última leitura não informou as reservas: o valor é o anterior.';
+alter table public.pluggy_items
+  add column reserve_arrived_on date,
+  add column reserve_arrived_cents bigint;
+comment on column public.pluggy_items.reserve_arrived_on is 'Primeiro dia em que o guardado desta conexão entrou no patrimônio: ele já existia, não é ganho.';
 alter table public.net_worth_snapshots add column reserved_cents bigint;
 
 -- Quanto das reservas ainda não está somado nos investimentos. A reserva que o banco também manda como CDB
@@ -39,7 +48,8 @@ end $$;
 revoke all on function public.reserve_outside(bigint[], bigint[]) from public, anon;
 grant execute on function public.reserve_outside(bigint[], bigint[]) to authenticated, service_role;
 
--- Por conexão: o total que o banco informou, o que entra no patrimônio e se há reserva sem valor.
+-- Por conexão: o total que o banco informou, o que entra no patrimônio, se há reserva sem valor ou com valor
+-- antigo, e o que chegou no primeiro dia.
 -- security_invoker: valem as regras de linha das tabelas, cada pessoa só vê o que é dela.
 create view public.bank_reserves with (security_invoker = true) as
 select a.user_id, a.item_id, (min(a.account_id::text))::uuid as account_id,
@@ -53,8 +63,12 @@ select a.user_id, a.item_id, (min(a.account_id::text))::uuid as account_id,
       where i.user_id = a.user_id and i.pluggy_item_id = a.item_id and not i.closed and i.value_cents > 0
         and i.pluggy_subtype = 'CDB')) end as counted_cents,
   min(a.reserved_at) filter (where a.reserved_parts is not null) as reserved_at,
-  coalesce(bool_or(a.has_reserve and a.reserved_parts is null), false) as missing
+  coalesce(bool_or(a.has_reserve and a.reserved_parts is null), false) as missing,
+  bool_or(a.reserved_stale) as stale,
+  min(i.reserve_arrived_on) as arrived_on,
+  min(i.reserve_arrived_cents) as arrived_cents
 from public.pluggy_accounts a
+join public.pluggy_items i on i.user_id = a.user_id and i.item_id = a.item_id
 where a.account_id is not null
 group by a.user_id, a.item_id;
 revoke all on public.bank_reserves from public, anon, authenticated;
@@ -77,6 +91,13 @@ language sql volatile security invoker set search_path = '' as $$
     investments_cents = excluded.investments_cents,
     cards_cents = excluded.cards_cents,
     reserved_cents = excluded.reserved_cents;
+  -- O dia e o valor com que o guardado de cada conexão passou a ser conhecido (zero também conta).
+  update public.pluggy_items i set
+    reserve_arrived_on = (now() at time zone 'America/Sao_Paulo')::date,
+    reserve_arrived_cents = r.counted_cents
+  from public.bank_reserves r
+  where r.user_id = p_user and i.user_id = p_user and i.item_id = r.item_id
+    and i.reserve_arrived_on is null and r.counted_cents is not null;
 $$;
 
 -- A sincronização grava o dinheiro guardado junto com o saldo, sem chamada a mais.
@@ -99,8 +120,16 @@ begin
       -- Dinheiro guardado: grava só o que esta leitura disse; o resto fica como estava, com a data.
       begin
         if entry ? 'has_reserve' then
-          update public.pluggy_accounts set has_reserve = (entry->>'has_reserve')::boolean,
-            reserved_in_balance = coalesce((entry->>'in_balance')::boolean, reserved_in_balance)
+          update public.pluggy_accounts set has_reserve = (entry->>'has_reserve')::boolean
+          where pluggy_account_id = entry->>'pluggy_account_id' and user_id = p_user;
+        end if;
+        if entry ? 'in_balance' then
+          update public.pluggy_accounts set reserved_in_balance = (entry->>'in_balance')::boolean,
+            reserved_jump = (entry->>'jump')::bigint
+          where pluggy_account_id = entry->>'pluggy_account_id' and user_id = p_user;
+        end if;
+        if entry ? 'stale' then
+          update public.pluggy_accounts set reserved_stale = (entry->>'stale')::boolean
           where pluggy_account_id = entry->>'pluggy_account_id' and user_id = p_user;
         end if;
         if entry ? 'reserved' then
@@ -162,3 +191,4 @@ begin
   end;
   return jsonb_build_object('matches', matches, 'errors', errors);
 end $$;
+commit;

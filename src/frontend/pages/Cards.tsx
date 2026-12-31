@@ -216,8 +216,10 @@ export default function Cards({
                 <Icon name="piggy" size={14} />
                 <span>
                   Guardado: <HideAmounts hidden={hidden}><Amount text={money(account.reserve.cents)} /></HideAmounts>
-                  {account.reserve.counted === account.reserve.cents ? ", fora do saldo" : ", sem somar de novo no patrimônio"}
-                  {account.reserve.at ? `. Informado ${bankMoment(account.reserve.at)}.` : "."}
+                  {account.reserve.counted === account.reserve.cents ? ", fora do saldo"
+                    : !account.reserve.counted ? ", sem somar de novo no patrimônio"
+                    : <>; só <HideAmounts hidden={hidden}><Amount text={money(account.reserve.counted)} /></HideAmounts> soma ao patrimônio, o resto já está nele</>}
+                  {account.reserve.at ? `. ${account.reserve.stale ? "Último valor informado" : "Informado"} ${bankMoment(account.reserve.at)}.` : "."}
                 </span>
               </p>
             )}

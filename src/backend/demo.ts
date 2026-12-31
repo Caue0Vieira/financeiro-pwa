@@ -288,6 +288,7 @@ export function createDemoService(): FinanceService {
         cashOut: cash.reduce((sum, entry) => sum + Math.max(0, -entry.amount), 0),
         invested: investments.reduce((total, investment) => total + investment.value, 0),
         netWorthHistory: netWorthHistory(),
+        reserveArrivals: netWorthHistory().filter((point) => point.reserved).slice(0, 1).map(({ date }) => ({ date, value: 184000 })),
         recent: confirmed.slice(0, 6),
         upcoming,
         installments: all.filter((entry) => (entry.installmentCount ?? 0) > 1 && isExpense(entry)),

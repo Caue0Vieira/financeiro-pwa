@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { PanelDashboard } from "../../backend/panel";
 import type { Dashboard, NetWorthPoint } from "../../contracts";
 import { shiftMonth, todayInSaoPaulo } from "../../date";
-import { netWorth, netWorthGaps, netWorthSeries, pointTotal, reserveArrival } from "../../netWorth";
+import { netWorth, netWorthChange, netWorthGaps, netWorthSeries, pointTotal } from "../../netWorth";
 import { staleLabel } from "../../investments/totals";
 import { Amount, HideAmounts } from "../components/Amount";
 import { HistoryChart } from "../components/HistoryChart";
@@ -39,8 +39,10 @@ export default function NetWorth({ data, navigate, hidden = false }: {
   const series = netWorthSeries(data.netWorthHistory, now, today, range ? shiftMonth(today.slice(0, 7), -range) + today.slice(7) : "");
   const first = series[0];
   const evolved = series.length > 1;
-  const arrival = reserveArrival(series);
-  const change = now.total - pointTotal(first) - (arrival?.value ?? 0);
+  const { change, arrived, total: newlySeen } = netWorthChange(series, data.reserveArrivals);
+  // What a bank had set aside when the app first saw it counts as already there, so the parts add up to the change.
+  const kept = now.reserved ?? 0;
+  const keptBefore = evolved ? (first.reserved ?? 0) + newlySeen : kept;
   const reserving = data.accounts.filter((account) => account.reserve?.counted);
   const toldAt = reserving.map((account) => account.reserve!.at).filter((at): at is string => !!at).sort()[0];
   const gaps = netWorthGaps(data.banks);
@@ -48,10 +50,10 @@ export default function NetWorth({ data, navigate, hidden = false }: {
   const parts: { icon: IconName; label: string; detail: string; value: number; before: number; page: Page }[] = [
     { icon: "bank", label: "Contas", detail: "Saldo informado pelos bancos", value: now.accounts, before: first.accounts, page: "cards" },
     { icon: "chart", label: "Investimentos", detail: staleLabel(data.investments, money, dateLabel) || "Valor atual da carteira", value: now.investments, before: first.investments, page: "investments" },
-    ...(now.reserved ? [{
+    ...(kept || keptBefore ? [{
       icon: "piggy" as const, label: "Guardado",
-      detail: `${listed(reserving.map(({ name }) => name))}${toldAt ? `, ${bankMoment(toldAt)}` : ""}`,
-      value: now.reserved, before: first.reserved ?? now.reserved, page: "cards" as const,
+      detail: reserving.length ? `${listed(reserving.map(({ name }) => name))}${toldAt ? `, ${bankMoment(toldAt)}` : ""}` : "Nada guardado agora",
+      value: kept, before: keptBefore, page: "cards" as const,
     }] : []),
     { icon: "card", label: "Cartões", detail: "Já gasto e ainda não pago, com parcelas futuras", value: -now.cards, before: -first.cards, page: "cards" },
   ];
@@ -70,20 +72,21 @@ export default function NetWorth({ data, navigate, hidden = false }: {
             </p>
           )}
         </header>
-        {(gaps.investments.length > 0 || gaps.pots.length > 0) && (
+        {(gaps.investments.length > 0 || gaps.pots.length > 0 || gaps.old.length > 0) && (
           <p className="networth-gaps">
             <strong>Total incompleto.</strong>
             {gaps.investments.length > 0 && ` O app não recebe os investimentos de ${listed(gaps.investments)}.`}
             {gaps.pots.length > 0 && ` O dinheiro nos cofrinhos do ${listed(gaps.pots)} não entra.`}
+            {gaps.old.length > 0 && ` O guardado do ${listed(gaps.old)} não veio agora: vale o último.`}
           </p>
         )}
         <HistoryChart series={values} name="Patrimônio"
           empty="A evolução aparece a partir de amanhã: o app guarda o total de cada dia quando os bancos atualizam." />
-        {arrival && evolved && (
-          <p className="portfolio-note">
-            O salto de {dateLabel(arrival.date)} é o guardado (<HideAmounts hidden={hidden}><Amount text={money(arrival.value)} /></HideAmounts>), que o app passou a ver. Não é ganho.
+        {arrived.map(({ date, value }) => (
+          <p className="portfolio-note" key={date}>
+            O salto de {dateLabel(date)} é o guardado (<HideAmounts hidden={hidden}><Amount text={money(value)} /></HideAmounts>), que o app passou a ver. Não é ganho.
           </p>
-        )}
+        ))}
       </section>
       {data.netWorthHistory.some(({ date }) => date < today) && (
         <div className="segmented period-tabs networth-tabs" role="group" aria-label="Período do patrimônio">

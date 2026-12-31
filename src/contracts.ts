@@ -47,7 +47,7 @@ export interface Account {
    * told no value. `counted` is what net worth adds: less than `cents` when the balance or the
    * investments already hold it. `at`: when the bank last told the value.
    */
-  reserve?: { cents: number; counted: number; at?: string };
+  reserve?: { cents: number; counted: number; at?: string; stale?: boolean };
 }
 export interface Card {
   id: string;
@@ -300,6 +300,8 @@ export interface EntrySearch {
 /** Net worth stored at the end of a day; cents. */
 /** `reserved`: money set aside at the banks; absent on days the app didn't know it. */
 export interface NetWorthPoint { date: string; accounts: number; investments: number; cards: number; reserved?: number }
+/** What one bank connection had set aside on the day it started counting. */
+export interface ReserveArrival { date: string; value: number }
 export interface Dashboard {
   month: string;
   profile: Profile;
@@ -328,6 +330,8 @@ export interface Dashboard {
   invested: number;
   /** One point per day since the app started to store them (src/netWorth.ts), oldest first. */
   netWorthHistory: NetWorthPoint[];
+  /** One per connection still in the account that told a value. */
+  reserveArrivals?: ReserveArrival[];
   recent: Entry[];
   upcoming: Entry[];
   /** This month's installments of purchases split in parts (card invoice or account), planned or confirmed. */

@@ -229,7 +229,8 @@ test("olho fechado: o guardado some também no Patrimônio e em Contas; os outro
   // Yesterday knew nothing of it: the note about the step is on screen too.
   const history = [{ date: addDays(todayInSaoPaulo(), -1), accounts: 400000, investments: 0, cards: 0 }];
   const screens = {
-    networth: (hidden) => createElement(NetWorth, { data: { ...data, netWorthHistory: history }, navigate() {}, hidden }),
+    networth: (hidden) => createElement(NetWorth, {
+      data: { ...data, netWorthHistory: history, reserveArrivals: [{ date: todayInSaoPaulo(), value: 76543 }] }, navigate() {}, hidden }),
     cards: (hidden) => createElement(Cards, { data, cards: data.cards, commands: { refresh: nothing }, openEditor() {}, navigate() {},
       showNotice() {}, openBill() {}, hidden }),
   };

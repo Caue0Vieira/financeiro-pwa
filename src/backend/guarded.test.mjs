@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addDays } from '../date.ts';
-import { netWorth, netWorthGaps, netWorthSeries, pointTotal, reserveArrival } from '../netWorth.ts';
+import { netWorth, netWorthChange, netWorthGaps, netWorthSeries } from '../netWorth.ts';
 import { todayInSaoPaulo, withPanel } from './fakePanel.mjs';
 
 const today = todayInSaoPaulo();
@@ -66,6 +66,7 @@ test('the reserve shows on its bank, counts once in the net worth and stays out 
   // Beta gave no value: nothing is made up, and only it is still said to be missing.
   assert.equal(beta.reserve, undefined);
   assert.deepEqual(gaps.pots, ['Banco Beta']);
+  assert.deepEqual(gaps.old, []);
 
   const without = await shown({ parts: null });
   assert.equal(without.alfa.reserve, undefined);
@@ -109,13 +110,23 @@ test('the day the reserve starts counting is a step, not a gain', async () => {
   const { data, worth } = await shown({}, async ({ mock, owner }) => {
     await mock.query(`insert into public.net_worth_snapshots(user_id, snapshot_on, accounts_cents, investments_cents, cards_cents)
       values ($1,$2,12000,0,0)`, [owner, addDays(today, -1)]);
+    // The sync's snapshot records what each connection brought the first time.
+    await mock.query('select public.record_net_worth($1)', [owner]);
   });
   const series = netWorthSeries(data.netWorthHistory, worth, today);
   assert.equal(series[0].reserved, undefined, 'no history is made up');
-  assert.deepEqual(reserveArrival(series), { date: today, value: 70000 });
-  assert.equal(worth.total - pointTotal(series[0]) - reserveArrival(series).value, 3000, 'only what the accounts moved');
-  // Once the whole series knows the reserve, its changes count like any other.
-  assert.equal(reserveArrival([{ ...series[1], date: addDays(today, -1) }, series[1]]), null);
+  // Only the connection that told a value has arrived.
+  assert.deepEqual(data.reserveArrivals, [{ date: today, value: 70000 }]);
+  assert.equal(netWorthChange(series, data.reserveArrivals).change, 3000, 'only what the accounts moved');
+});
+
+test('a value the bank stopped sending stays, and the total is said to be incomplete', async () => {
+  const { alfa, worth, gaps } = await shown({}, async ({ mock }) => {
+    await mock.query("update public.pluggy_accounts set reserved_stale = true where item_id = 'item-alfa'");
+  });
+  assert.deepEqual([alfa.reserve.counted, alfa.reserve.stale], [70000, true]);
+  assert.equal(worth.total, 85000);
+  assert.deepEqual(gaps.old, ['Banco Alfa']);
 });
 
 test('the app keeps working on a database without the migration', async () => {

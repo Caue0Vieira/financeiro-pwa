@@ -32,8 +32,8 @@ async function gaps(status, moves, { invested = 0 } = {}) {
   return found;
 }
 
-const nothing = { investments: [], pots: [] };
-const both = { investments: ['Banco Alfa'], pots: ['Banco Alfa'] };
+const nothing = { investments: [], pots: [], old: [] };
+const both = { investments: ['Banco Alfa'], pots: ['Banco Alfa'], old: [] };
 
 test('the panel tells which bank brings no investments and which keeps money in savings pots', async () => {
   assert.deepEqual(await gaps('reconnect', [[0, -5000]]), both);
@@ -49,5 +49,5 @@ test('a savings pot that was emptied again is not a gap', async () => {
 
 test('money left in a savings pot long ago is still said, together with the investments that do not come', async () => {
   assert.deepEqual(await gaps('reconnect', [[120, -5000], [1, 2000]]), both);
-  assert.deepEqual(await gaps('error', [[120, -5000]]), { investments: [], pots: ['Banco Alfa'] });
+  assert.deepEqual(await gaps('error', [[120, -5000]]), { investments: [], pots: ['Banco Alfa'], old: [] });
 });

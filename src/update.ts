@@ -5,6 +5,8 @@
  * changed, it reloads by itself, never while that would lose something.
  */
 
+import { coverReload } from "./opening.ts";
+
 /** At most one look a minute; a reload that didn't bring the version waits longer to be tried again. */
 export const checkEvery = 60_000;
 const reloadEvery = 10 * 60_000;
@@ -226,13 +228,13 @@ export function forgetPlace(memory: Memory): boolean {
   }
 }
 
-/** The only way the app reloads itself: an opening of its own for updates belongs here. */
+/** The only way the app reloads itself, under the opening. */
 export function reloadApp() {
   if (place) {
     keepPlace(session, place);
     history.replaceState(history.state, "", place.link);
   }
-  location.reload();
+  setTimeout(() => location.reload(), coverReload(session));
 }
 
 let updater: ReturnType<typeof createUpdater> | undefined;
@@ -252,7 +254,8 @@ async function get(path: string, init?: RequestInit) {
 /** Starts watching. Only for the published app: in development there are no versions. */
 export function watchUpdates() {
   // Read now: the screens opened later add files of their own to the page.
-  const running = filesOf(document.head.innerHTML);
+  // The whole page: the styles and the opening's script are in the body, after the opening.
+  const running = filesOf(document.documentElement.innerHTML);
   if (!running.length) return;
 
   const edited = new Set<Field>();

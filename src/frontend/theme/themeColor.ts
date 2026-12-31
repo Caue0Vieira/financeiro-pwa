@@ -1,3 +1,5 @@
+import { isOpening } from "../../opening.ts";
+
 /**
  * The colour around the page (browser bar, clock area of the installed app): the page's background,
  * or the top of the gradient on the phone's Início (`--home-top`, styles/home.css).
@@ -14,6 +16,8 @@ export function plainColor(color: string) {
 
 export function paintThemeColor(home = onHome) {
   onHome = home;
+  // The opening has its own colour up to the edge; main.tsx paints again once it is gone.
+  if (isOpening()) return;
   const root = document.documentElement;
   let color = getComputedStyle(root).backgroundColor;
   if (home && window.matchMedia("(max-width: 820px)").matches) {

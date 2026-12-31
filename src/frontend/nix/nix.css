@@ -14,12 +14,11 @@
 .nx .d1 { fill: var(--a-200); }
 .nx .d2 { fill: var(--a-900); }
 .nx .cb { fill: var(--nx-cable); }
-.nx :is(.zc, .wv) { fill: var(--nx-wave); }
+.nx .zc { fill: var(--nx-wave); }
 .nx .ck { fill: var(--accent); }
 .nx .icp { fill: var(--nx-icon); }
 .nx .spk { fill: #5ee6a8; }
 
-@keyframes nx-fade-in { from { opacity: 0; } }
 @keyframes nx-fade-out { to { opacity: 0; } }
 @keyframes nx-on { from { opacity: 0; } }
 @keyframes nx-off { from { opacity: 1; } }
@@ -28,5 +27,5 @@
 
 /* Reduced motion: a still, readable frame; scene changes become plain fades handled in JS. */
 @media (prefers-reduced-motion: reduce) {
-  .nx, .nx *, .nix-gate, .nix-gate * { animation: none !important; transition: none !important; }
+  .nx, .nx * { animation: none !important; transition: none !important; }
 }

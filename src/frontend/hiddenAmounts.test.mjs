@@ -84,6 +84,9 @@ const home = (hidden, changes = {}) => inBrowser(hidden, () => renderToStaticMar
 /** Reais written anywhere in the page: text, labels or attributes. */
 const amounts = (html) => html.match(/R\$[^<"]*|\d[\d.]*,\d{2}(?!\d)/g) ?? [];
 
+/** A connection that brings no investments and keeps money in a savings pot. */
+const incomplete = { itemId: "b1", name: "Banco Exemplo", accountIds: [], bankUpdatedAt: null, stale: [], investments: "reconnect", pots: true };
+
 const states = {
   "tudo na tela, com pagamento a confirmar": {},
   "resumo do mês passado": { matches: [] },
@@ -94,6 +97,7 @@ const states = {
   "sobra e mês negativos": { projectedSurplus: -444444, received: 0 },
   "partes que não vieram": { failedParts: ["banks", "invoices"] },
   "sem histórico de patrimônio": { netWorthHistory: [] },
+  "patrimônio incompleto": { matches: [], banks: [incomplete] },
 };
 const changesOf = (state) => typeof states[state] === "function" ? states[state]() : states[state];
 
@@ -118,6 +122,61 @@ test("olho fechado: não dá para saber se o mês sobrou ou faltou, nem ler a li
   assert.doesNotMatch(html, /Sobrou|Faltou/);
   assert.doesNotMatch(html, /<polyline/);
   assert.match(home(false, { matches: [] }), /Faltou.*<polyline/);
+});
+
+test("olho fechado: Sobra do mês e o aviso de patrimônio incompleto continuam, sem valor", () => {
+  const html = home(true, { matches: [], banks: [incomplete] });
+  assert.match(html, /Sobra do mês/);
+  assert.match(html, /Incompleto: faltam dados/);
+  assert.deepEqual(amounts(html), []);
+});
+
+/** An element that answers like WebKit: "auto" until it is laid out again after each change. */
+function fakeRoom(run) {
+  const names = ["document", "getComputedStyle", "ResizeObserver"];
+  const had = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
+  const set = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  let laidOut = false, resized;
+  const changes = (target) => new Proxy(target, {
+    set: (object, key, value) => { laidOut = false; object[key] = value; return true; },
+    deleteProperty: (object, key) => { laidOut = false; return delete object[key]; },
+  });
+  const element = {
+    onScreen: true, style: changes({ width: "" }), dataset: changes({}),
+    get offsetWidth() { return this.onScreen ? 8 : 0; },
+    getBoundingClientRect() { laidOut = true; },
+  };
+  set("document", { fonts: { addEventListener() {}, removeEventListener() {} } });
+  // Ten pixels a character, in a font of twenty: half an em each.
+  set("getComputedStyle", () => ({ width: laidOut && element.onScreen ? `${(element.dataset.measure ?? "0").length * 10}px` : "auto", fontSize: "20px" }));
+  set("ResizeObserver", class { constructor(callback) { resized = callback; } observe() {} disconnect() { resized = () => {}; } });
+  try {
+    run(element, () => resized());
+  } finally {
+    names.forEach((name, index) => had[index] ? Object.defineProperty(globalThis, name, had[index]) : delete globalThis[name]);
+  }
+}
+
+test("largura do valor escondido: medida mesmo quando o WebKit ainda não montou a caixa, e o valor não fica na página", async () => {
+  const { keepRoom } = await vite.ssrLoadModule("/src/frontend/components/Amount.tsx");
+  fakeRoom((element) => {
+    keepRoom(element, "R$ 12,34");
+    assert.equal(element.style.width, "4em");
+    assert.deepEqual({ ...element.dataset }, {});
+  });
+});
+
+test("largura do valor escondido: o que não aparece nesta tela é medido quando passa a aparecer, já com o valor novo", async () => {
+  const { keepRoom } = await vite.ssrLoadModule("/src/frontend/components/Amount.tsx");
+  fakeRoom((element, resize) => {
+    keepRoom(element, "R$ 12,34")();
+    element.onScreen = false;
+    keepRoom(element, "R$ 1.234,56");
+    assert.equal(element.style.width, "");
+    element.onScreen = true;
+    resize();
+    assert.equal(element.style.width, "5.5em");
+  });
 });
 
 test("olho fechado: revisão da semana", async () => {

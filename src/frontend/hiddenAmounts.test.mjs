@@ -13,13 +13,14 @@ const nothing = async () => {};
 
 /** Lends the first render what a browser would give it; `hidden` is what a reload of the app leaves behind. */
 function inBrowser(hidden, run) {
-  const names = ["window", "localStorage"];
+  const names = ["window", "localStorage", "sessionStorage"];
   const had = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
   const set = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   const listens = { addEventListener() {}, removeEventListener() {} };
-  const state = hidden === undefined ? null : { "cintila-volta": { hidden } };
-  set("window", { ...listens, location: new URL("http://localhost/"), history: { state }, matchMedia: () => ({ ...listens, matches: false }) });
+  const kept = hidden === undefined ? null : JSON.stringify({ hidden });
+  set("window", { ...listens, location: new URL("http://localhost/"), matchMedia: () => ({ ...listens, matches: false }) });
   set("localStorage", { getItem: () => null, setItem() {}, removeItem() {} });
+  set("sessionStorage", { getItem: (key) => key === "cintila-volta" ? kept : null, setItem() {}, removeItem() {} });
   try {
     return run();
   } finally {

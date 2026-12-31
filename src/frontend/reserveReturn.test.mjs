@@ -90,7 +90,9 @@ test("religado com outro valor mostra só a diferença", async () => {
 // Removido e não religado: o dinheiro saiu da soma, como o saldo de um banco removido. Antes da chegada a queda é
 // do saldo; depois dela, do saldo e do cofrinho.
 test("removido e não religado sai da soma junto com o saldo", async () => {
-  const data = await scene([...history, [0, remove("um")]]);
+  // Another connection with nothing in it keeps the Patrimônio on screen.
+  const [first, ...rest] = history;
+  const data = await scene([[...first, link("outro", 0)], ...rest, [0, remove("um")]]);
   assert.equal(netWorth(data).total, 0);
   assert.deepEqual(data.reserveArrivals, []);
   assert.deepEqual(changes(data), [-150000, -150000, -150000, -100000, -100000]);

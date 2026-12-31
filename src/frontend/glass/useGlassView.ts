@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { afterOpening } from "../../opening";
 import type { GlassViewHandle, GlassViewSpec } from "./lib/runtime";
 import { liquidGlass } from "./config";
 
@@ -8,7 +9,7 @@ type Runtime = Awaited<ReturnType<typeof import("./lib/runtime").getGlassRuntime
 const quiet = 1200;
 let runtime: Promise<Runtime> | undefined;
 
-/** Resolves after the page has loaded and nobody has touched or scrolled it for a moment. */
+/** Resolves after the page has loaded, the opening has left and nobody has touched or scrolled for a moment. */
 function idle() {
   return new Promise<void>((resolve) => {
     const touches = ["pointerdown", "scroll", "keydown", "wheel"] as const;
@@ -22,10 +23,12 @@ function idle() {
       // Safari has no requestIdleCallback: the quiet moment is enough there.
       timer = window.setTimeout(() => (window.requestIdleCallback ? window.requestIdleCallback(done, { timeout: 2000 }) : done()), quiet);
     }
-    const start = () => {
-      for (const type of touches) window.addEventListener(type, wait, { capture: true, passive: true });
-      wait();
-    };
+    const start = () =>
+      // The glass must not set itself up under the opening's animation.
+      afterOpening(() => {
+        for (const type of touches) window.addEventListener(type, wait, { capture: true, passive: true });
+        wait();
+      });
     if (document.readyState === "complete") start();
     else window.addEventListener("load", start, { once: true });
   });

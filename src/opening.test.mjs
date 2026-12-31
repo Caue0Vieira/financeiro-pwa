@@ -27,22 +27,28 @@ function before({ dark = false, theme, reload = false } = {}) {
   return { attributes, color, session };
 }
 
+const globals = ["document", "window", "requestAnimationFrame", "MutationObserver"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
+/** Every test file runs in this same process: nothing of the page may stay behind. */
+function leavePage() {
+  for (const [name, had] of globals) {
+    if (had) Object.defineProperty(globalThis, name, had);
+    else delete globalThis[name];
+  }
+}
+
 /** A page with the opening (or not), as far as opening.ts looks at it. */
 function page(t, { drawn = true, script = true } = {}) {
   const self = { drawn, asked: 0, frames: [], marks: new Map(), added: [], color: undefined, changed: undefined };
-  const element = { remove: () => { self.drawn = false; self.changed?.(); }, cloneNode: () => ({ className: "" }) };
+  const element = { remove: () => { self.drawn = false; self.changed?.(); }, cloneNode: () => ({ className: "", remove: () => { self.added = []; } }) };
   self.document = {
-    getElementById: () => (self.drawn ? element : null), body: { append: (node) => self.added.push(node) }, querySelector: () => ({ setAttribute: (_name, value) => { self.color = value; } }),
+    getElementById: () => (self.drawn ? element : self.added[0] ?? null), body: { append: (node) => self.added.push(node) }, querySelector: () => ({ setAttribute: (_name, value) => { self.color = value; } }),
     documentElement: { dataset: { theme: "dark" }, setAttribute: (name, value) => self.marks.set(name, value) },
   };
-  const old = { document: globalThis.document, window: globalThis.window, frame: globalThis.requestAnimationFrame, observer: globalThis.MutationObserver };
   globalThis.document = self.document;
   globalThis.window = script ? { aberturaCintila: { pronto: () => { self.asked++; } } } : {};
   globalThis.requestAnimationFrame = (run) => self.frames.push(run);
   globalThis.MutationObserver = class { constructor(run) { this.run = run; } observe() { self.changed = this.run; } disconnect() { self.changed = undefined; } };
-  t.after(() => {
-    Object.assign(globalThis, { document: old.document, window: old.window, requestAnimationFrame: old.frame, MutationObserver: old.observer });
-  });
+  t.after(leavePage);
   return self;
 }
 
@@ -105,6 +111,17 @@ test("the reload goes under the still opening; still opening, the new page opens
   assert.equal(phone.added[0].className, "ac-parada");
   assert.deepEqual([kept.get("ac-troca"), phone.marks.has("data-ac-troca"), phone.color], ["1", true, "#070f0f"]);
   assert.doesNotThrow(() => coverReload({ setItem() { throw new Error("blocked"); } }));
+});
+
+test("a reload just after the opening left keeps its cover until the page goes", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const phone = page(t);
+  keepOpening();
+  endOpening();
+  phone.drawn = false;
+  coverReload({ setItem() {}, removeItem() {} });
+  t.mock.timers.tick(3_000);
+  assert.equal(phone.added.length, 1);
 });
 
 test("leaves as soon as there is something to show; a slow dashboard opens on the skeleton", () => {

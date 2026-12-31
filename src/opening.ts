@@ -40,13 +40,13 @@ export function afterFirstDrawing(page: Document, limit = 300): Promise<void> {
   });
 }
 
-const remove = () => drawn()?.remove();
-
 /** The app has something to show. Without the opening's script (it failed to download), it just goes. */
 export function endOpening() {
-  if (!window.aberturaCintila) return remove();
+  // This one, not whatever is there later: a reload right after may have its own over the app (coverReload).
+  const opening = drawn();
+  if (!window.aberturaCintila) return opening?.remove();
   window.aberturaCintila.pronto();
-  setTimeout(remove, outWithin);
+  setTimeout(() => opening?.remove(), outWithin);
 }
 
 /** Runs `then` once the opening has left the page; at once when there is none. */

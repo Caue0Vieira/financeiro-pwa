@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { checkEvery, createUpdater, filesOf, heldUpdates, holdUpdate, keepsTyping, sendingFetch } from "./update.ts";
+import { checkEvery, createUpdater, filesOf, forgetPlace, heldUpdates, holdUpdate, keepPlace, keepsTyping, placeKept, sendingFetch } from "./update.ts";
 import { screenLink } from "./frontend/sections.ts";
 
 const page = (js, css = "index-a.css") => `<!doctype html><link rel="icon" href="/icons/favicon.svg?v=6">
@@ -196,6 +196,36 @@ test("the reload comes back to the same screen, or to the one it belongs to", ()
   assert.equal(screenLink("import", pages), "/");
   assert.equal(screenLink("bill", pages, { bill: { cardId: "c 1", month: "2026-12" } }), "/?abrir=commitments&cartao=c+1&mes=2026-12");
   assert.equal(screenLink("analytics", pages, { summaries: true }), "/?abrir=analytics&aba=resumos");
+});
+
+/** The browser's history entry: its state goes through a reload as a copy. */
+function tab(state = null) {
+  return { state, url: "/", replaceState(next, _title, url) { this.state = structuredClone(next); this.url = url; } };
+}
+
+test("the reload gives back the hidden balance and the month chosen, once, and keeps no value", () => {
+  const history = tab({ other: 1 });
+  keepPlace(history, { link: "/?abrir=goals", hidden: true, month: "2026-11" });
+  assert.equal(history.url, "/?abrir=goals");
+  assert.deepEqual(history.state, { other: 1, "cintila-volta": { hidden: true, month: "2026-11" } });
+  assert.deepEqual(placeKept(history), { hidden: true, month: "2026-11" });
+  forgetPlace(history, "/");
+  assert.deepEqual([history.url, history.state], ["/", { other: 1 }]);
+  assert.equal(placeKept(history), undefined);
+});
+
+test("a balance on screen comes back on screen; opened by hand, nothing is given back", () => {
+  const history = tab();
+  assert.equal(placeKept(history), undefined);
+  keepPlace(history, { link: "/", hidden: false });
+  assert.deepEqual(placeKept(history), { hidden: false, month: undefined });
+});
+
+test("in doubt, the balance opens hidden", () => {
+  for (const strange of [null, "x", 0, {}, { hidden: "false" }, { month: "2026-11" }]) {
+    assert.equal(placeKept(tab({ "cintila-volta": strange })).hidden, true, JSON.stringify(strange));
+  }
+  assert.equal(placeKept(tab({ "cintila-volta": { hidden: true, month: "2026-13" } })).month, undefined);
 });
 
 test("the app reloads itself in a single place", async () => {

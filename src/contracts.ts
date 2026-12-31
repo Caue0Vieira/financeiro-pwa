@@ -452,7 +452,8 @@ export interface FinanceService {
   investmentHistory(): Promise<{ valuations: InvestmentValuation[]; flows: Flow[] }>;
   mutate(action: Action): Promise<void>;
   confirmImport(payload: ImportPayload): Promise<ImportResult>;
-  saveProfile(name: string, avatar?: File | null): Promise<void>;
+  /** Without `name` the stored one stays. `signal` cancels a write that took too long. */
+  saveProfile(name: string | undefined, avatar?: File | null, signal?: AbortSignal): Promise<void>;
   changePassword(current: string, next: string): Promise<void>;
   /** Open Finance through Pluggy; only with a real account (absent in the demo). */
   bankConnections?: BankConnections;
@@ -592,9 +593,11 @@ export interface PushNotifications {
   /** VAPID public key (base64url); null when the server can't send (demo or keys not set). */
   publicKey(): Promise<string | null>;
   /** Preferences saved for this device's endpoint, or null when it isn't subscribed. */
-  preferences(endpoint: string): Promise<PushPreferences | null>;
-  save(subscription: PushSubscriptionKeys, preferences: PushPreferences): Promise<void>;
-  remove(endpoint: string): Promise<void>;
+  preferences(endpoint: string, signal?: AbortSignal): Promise<PushPreferences | null>;
+  save(subscription: PushSubscriptionKeys, preferences: PushPreferences, signal?: AbortSignal): Promise<void>;
+  /** Changes the preferences of a saved subscription; never creates one. */
+  update(endpoint: string, preferences: PushPreferences, signal?: AbortSignal): Promise<void>;
+  remove(endpoint: string, signal?: AbortSignal): Promise<void>;
   /** Sends a test notification to this device. */
   test(endpoint: string): Promise<void>;
 }

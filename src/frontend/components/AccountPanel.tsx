@@ -1,20 +1,31 @@
 import { useEffect, useState } from "react";
 import type { AccountAdmin } from "../../contracts";
+import { Icon } from "./common";
 import { Field } from "./Field";
 
 type Notice = (message: string, kind?: "success" | "error") => void;
 
-/** Perfil → Convidar pessoas (only for admins): makes a one-time link to send by any app. */
-export function InvitePanel({ account, showNotice }: { account: AccountAdmin; showNotice: Notice }) {
-  const [admin, setAdmin] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<{ email: string; link: string; kind: "invite" | "recovery" } | null>(null);
+const admins = new WeakMap<AccountAdmin, boolean>();
 
+/** Whether this account invites others. Kept once answered, so Perfil does not move when opened again. */
+export function useIsAdmin(account: AccountAdmin | undefined) {
+  const [admin, setAdmin] = useState(() => Boolean(account && admins.get(account)));
   useEffect(() => {
     let active = true;
-    account.isAdmin().then((value) => { if (active) setAdmin(value); }).catch(() => undefined);
+    account?.isAdmin().then((value) => {
+      admins.set(account, value);
+      if (active) setAdmin(value);
+    }).catch(() => undefined);
     return () => { active = false; };
   }, [account]);
+  return admin;
+}
+
+/** Perfil → Convidar pessoas (only for admins): makes a one-time link to send by any app. */
+export function InvitePanel({ account, showNotice }: { account: AccountAdmin; showNotice: Notice }) {
+  const admin = useIsAdmin(account);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<{ email: string; link: string; kind: "invite" | "recovery" } | null>(null);
 
   if (!admin) return null;
   const message = result && (result.kind === "invite"
@@ -35,12 +46,9 @@ export function InvitePanel({ account, showNotice }: { account: AccountAdmin; sh
   }
 
   return (
-    <div className="account-invite">
-      <p className="subtle">
-        Gere um link para a pessoa criar a senha dela. Se o e-mail já tiver conta, o link serve para criar uma senha nova.
-        Cada pessoa vê só os próprios dados.
-      </p>
+    <>
       <form
+        className="panel cfg-card"
         onSubmit={async (event) => {
           event.preventDefault();
           const email = String(new FormData(event.currentTarget).get("email")).trim();
@@ -55,79 +63,77 @@ export function InvitePanel({ account, showNotice }: { account: AccountAdmin; sh
           }
         }}
       >
+        <p>
+          Gere um link para a pessoa criar a senha dela. Se o e-mail já tiver conta, o link serve para criar uma senha nova.
+          Cada pessoa vê só os próprios dados.
+        </p>
         <div className="form-grid">
-          <Field label="E-mail da pessoa" name="email" type="email" autoComplete="off" required full />
+          <Field label="E-mail da pessoa" name="email" type="email" autoComplete="off" placeholder="nome@exemplo.com" required full />
         </div>
-        <div className="form-actions">
-          <button className="button" disabled={busy}>{busy ? "Gerando…" : "Gerar link"}</button>
-        </div>
+        <button className="button" disabled={busy}>{busy ? "Gerando…" : "Gerar link"}</button>
       </form>
       {result && message && (
-        <div className="account-invite-result" role="status">
+        <section className="panel cfg-card" role="status">
+          <h2>Link pronto</h2>
           <p>
             {result.kind === "invite" ? "Convite" : "Link de nova senha"} para <strong>{result.email}</strong>. Envie só para essa
             pessoa: quem abrir o link entra na conta.
           </p>
-          <div className="form-actions">
-            <button type="button" className="button" onClick={() => void share()}>
-              {"share" in navigator ? "Enviar link" : "Copiar link"}
-            </button>
-          </div>
-        </div>
+          <button type="button" className="button" onClick={() => void share()}>
+            <Icon name="share" size={17} /> {"share" in navigator ? "Enviar link" : "Copiar link"}
+          </button>
+        </section>
       )}
-    </div>
+    </>
   );
 }
 
 /** Perfil → Segurança → Excluir conta: asks for the password and a typed confirmation. */
-export function DeleteAccount({ account }: { account: AccountAdmin }) {
-  const [open, setOpen] = useState(false);
+export function DeleteAccount({ account, onExport, onCancel }: { account: AccountAdmin; onExport: () => void; onCancel: () => void }) {
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  if (!open) {
-    return (
-      <div className="form-actions account-delete">
-        <button type="button" className="button danger" onClick={() => setOpen(true)}>Excluir minha conta</button>
-      </div>
-    );
-  }
+  const confirmed = confirm.trim().toUpperCase() === "EXCLUIR";
   return (
-    <form
-      className="account-delete"
-      aria-describedby="account-delete-warning"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        const form = new FormData(event.currentTarget);
-        if (String(form.get("confirm")).trim().toUpperCase() !== "EXCLUIR") {
-          setError("Digite EXCLUIR para confirmar.");
-          return;
-        }
-        setBusy(true);
-        setError("");
-        try {
-          await account.remove(String(form.get("password")));
-          // The session ends with the account; the app goes back to the login.
-        } catch (failure) {
-          setError(failure instanceof Error ? failure.message : "Não foi possível excluir a conta.");
-          setBusy(false);
-        }
-      }}
-    >
-      <p id="account-delete-warning" className="account-delete-warning">
-        Isto apaga para sempre os seus lançamentos, cartões, metas, investimentos, comprovantes e conexões com bancos.
-        Não dá para desfazer. Se quiser guardar uma cópia, use <strong>Exportar dados</strong> antes.
-      </p>
-      <div className="form-grid">
-        <Field label="Sua senha" name="password" type="password" autoComplete="current-password" required full />
-        <Field label="Digite EXCLUIR para confirmar" name="confirm" autoComplete="off" autoCapitalize="characters" required full />
-      </div>
-      {error && <p className="account-delete-error" role="alert">{error}</p>}
-      <div className="form-actions">
-        <button type="button" className="button secondary" disabled={busy} onClick={() => { setOpen(false); setError(""); }}>
-          Cancelar
+    <>
+      <section className="panel cfg-card">
+        <p id="account-delete-warning">
+          Isto apaga para sempre os seus lançamentos, cartões, metas, investimentos, comprovantes e conexões com bancos.{" "}
+          <strong>Não dá para desfazer.</strong>
+        </p>
+        <button type="button" className="button secondary" disabled={busy} onClick={onExport}>
+          <Icon name="deposit" size={17} /> Exportar uma cópia antes
         </button>
-        <button className="button danger" disabled={busy}>{busy ? "Excluindo…" : "Excluir conta para sempre"}</button>
-      </div>
-    </form>
+      </section>
+      <form
+        className="panel cfg-card"
+        aria-describedby="account-delete-warning"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          if (!password || !confirmed) {
+            setError("Digite EXCLUIR para confirmar.");
+            return;
+          }
+          setBusy(true);
+          setError("");
+          try {
+            await account.remove(password);
+            // The session ends with the account; the app goes back to the login.
+          } catch (failure) {
+            setError(failure instanceof Error ? failure.message : "Não foi possível excluir a conta.");
+            setBusy(false);
+          }
+        }}
+      >
+        <div className="form-grid">
+          <Field label="Sua senha" name="password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required full />
+          <Field label="Digite EXCLUIR para confirmar" name="confirm" autoComplete="off" autoCapitalize="characters" value={confirm} onChange={(event) => setConfirm(event.target.value)} required full />
+        </div>
+        {error && <p className="account-delete-error" role="alert">{error}</p>}
+        <button className="button danger" disabled={busy || !password || !confirmed}>{busy ? "Excluindo…" : "Excluir conta para sempre"}</button>
+        <button type="button" className="button secondary" disabled={busy} onClick={onCancel}>Cancelar</button>
+      </form>
+    </>
   );
 }

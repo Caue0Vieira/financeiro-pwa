@@ -1,70 +1,77 @@
 import { Icon } from "./common";
 
-/** Step-by-step for connecting banks through the Pluggy Passport (personal API access, free), shown in Ajuda e suporte. */
+/** Step-by-step for connecting banks through the Pluggy Passport (personal API access, free), a screen of Ajuda e suporte. */
 export function OpenFinanceGuide({ onOpenConnections }: { onOpenConnections: () => void }) {
   return (
-    <div className="open-finance-guide">
-      <h3>Conectar seus bancos (Open Finance)</h3>
-      <p className="subtle">
-        As compras do cartão e as movimentações da conta entram sozinhas, já na fatura certa. Usa o Pluggy Passport, que é
-        grátis para uso pessoal (só das suas contas).
-      </p>
-      <ol>
-        <li>
-          Em <strong>passport.pluggy.ai</strong>, entre e conecte os seus bancos na <strong>Carteira</strong>. Cada banco
-          precisa ficar conectado; se aparecer "Reconexão necessária", atualize a conexão no Passport e depois toque em{" "}
-          <strong>Sincronizar</strong> aqui.
-        </li>
-        <li>
-          Abra <strong>Acesso via API</strong> e ative o acesso. Escolha os bancos em <strong>Conexões na API</strong>:
-          conexões novas não entram sozinhas, marque cada uma que quiser usar.
-        </li>
-        <li>
-          Copie o <strong>Client ID</strong>, toque em <strong>Gerar novo secret</strong> e copie o secret (ele aparece uma
-          vez só). Cole os dois em <strong>Open Finance → Configuração → Sua aplicação da Pluggy</strong>.
-        </li>
-        <li>
-          Em <strong>Conexões na API</strong>, espere aparecer <strong>Disponível na API</strong> e copie o{" "}
-          <strong>itemId</strong> de cada banco. Ele tem o formato <code>00000000-0000-0000-0000-000000000000</code>.
-        </li>
-        <li>
-          Na tela <strong>Open Finance → Configuração</strong> (no menu lateral ou em <strong>Mais</strong>, no celular),
-          cole o itemId em <strong>Vincular conexão do Passport</strong> e toque em <strong>Vincular</strong>. Repita para
-          cada banco.
-        </li>
-        <li>
-          Opcional, para as compras chegarem na hora: em <strong>Open Finance → Configuração</strong>, copie a URL do
-          webhook (se o campo estiver vazio, toque em <strong>Gerar</strong>). No Passport, abra <strong>Webhooks</strong> →{" "}
-          <strong>Adicionar webhook</strong> e cole a URL.
-        </li>
-      </ol>
-      <p className="subtle">
-        Depois disso, os dados atualizam sozinhos uma vez por dia pela Pluggy. <strong>Sincronizar</strong> traz na hora o
-        que a Pluggy já tem.
-      </p>
-      <details className="form-details">
-        <summary>Se algo der errado</summary>
-        <ul>
+    <>
+      <section className="panel cfg-card">
+        <p>
+          As compras do cartão e as movimentações da conta entram sozinhas. Usa o Pluggy Passport, grátis para uso pessoal.
+        </p>
+        <ol className="cfg-steps">
           <li>
-            <strong>"Conexão não encontrada"</strong>: o itemId foi copiado errado, o banco não está marcado em Conexões na
-            API ou o Client ID é de outra aplicação.
+            <span>
+              Em <strong>passport.pluggy.ai</strong>, entre e conecte os seus bancos na <strong>Carteira</strong>. Se aparecer
+              "Reconexão necessária", atualize no Passport e toque em <strong>Sincronizar</strong> aqui.
+            </span>
           </li>
           <li>
-            <strong>Banco com "Precisa reconectar"</strong>: reconecte o banco no Passport, confira que ele continua marcado
-            em Conexões na API e toque em Sincronizar. Se o itemId mudar, vincule o novo.
+            <span>
+              Abra <strong>Acesso via API</strong>, ative o acesso e marque cada banco em <strong>Conexões na API</strong>.
+              Conexões novas não entram sozinhas.
+            </span>
           </li>
           <li>
-            <strong>Trocou o secret</strong>: gere o secret novo no Passport e salve a aplicação de novo; o webhook continua o
-            mesmo.
+            <span>
+              Copie o <strong>Client ID</strong>, toque em <strong>Gerar novo secret</strong> e copie o secret (aparece uma vez
+              só). Cole os dois em <strong>Open Finance → Configuração</strong>.
+            </span>
           </li>
           <li>
-            <strong>Compras que não aparecem</strong>: transações pendentes entram só depois de confirmadas pelo banco.
+            <span>
+              Em <strong>Conexões na API</strong>, espere aparecer <strong>Disponível na API</strong> e copie o{" "}
+              <strong>itemId</strong> de cada banco.
+            </span>
           </li>
-        </ul>
-      </details>
-      <button type="button" className="button secondary" onClick={onOpenConnections}>
-        <Icon name="bank" size={15} /> Abrir Open Finance
+          <li>
+            <span>
+              Em <strong>Open Finance → Configuração</strong>, cole o itemId em <strong>Vincular conexão do Passport</strong> e
+              toque em <strong>Vincular</strong>. Repita para cada banco.
+            </span>
+          </li>
+          <li>
+            <span>
+              Opcional, para as compras chegarem na hora: em <strong>Open Finance → Configuração</strong>, copie a URL do
+              webhook (se o campo estiver vazio, toque em <strong>Gerar</strong>). No Passport, abra <strong>Webhooks</strong> →{" "}
+              <strong>Adicionar webhook</strong> e cole a URL.
+            </span>
+          </li>
+        </ol>
+      </section>
+      <button type="button" className="button cfg-wide" onClick={onOpenConnections}>
+        <Icon name="bank" size={17} /> Abrir Open Finance
       </button>
-    </div>
+    </>
+  );
+}
+
+const problems = [
+  ['"Conexão não encontrada"', "O itemId foi copiado errado, o banco não está marcado em Conexões na API ou o Client ID é de outra aplicação."],
+  ['"Precisa reconectar"', "Reconecte o banco no Passport, confira que ele continua marcado em Conexões na API e toque em Sincronizar. Se o itemId mudar, vincule o novo."],
+  ["Trocou o secret", "Gere o secret novo no Passport e salve a aplicação de novo. O webhook continua o mesmo."],
+  ["Compras que não aparecem", "Transações pendentes entram só depois de confirmadas pelo banco."],
+];
+
+/** What may go wrong with the connections, the other screen of Ajuda e suporte. */
+export function OpenFinanceProblems() {
+  return (
+    <>
+      {problems.map(([title, text]) => (
+        <section className="panel cfg-card" key={title}>
+          <h2>{title}</h2>
+          <p>{text}</p>
+        </section>
+      ))}
+    </>
   );
 }

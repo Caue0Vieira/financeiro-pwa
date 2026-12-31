@@ -74,6 +74,22 @@ test("busy: never reloads; opens the new version on the next return, even within
   assert.equal(phone.reloads, 1);
 });
 
+test("a new version waiting: still one look a minute, whatever the returns, and two events of one return ask once", async () => {
+  const phone = app({ busy: true });
+  const updater = phone.open();
+  await Promise.all([updater.check(), updater.check()]);
+  const waited = phone.clock;
+  for (let i = 0; i < 5; i++) {
+    phone.clock = waited + i;
+    await updater.check();
+  }
+  assert.equal(phone.asked, 1);
+  phone.clock = waited + checkEvery;
+  await updater.check();
+  assert.equal(phone.asked, 2);
+  assert.equal(phone.reloads, 0);
+});
+
 test("busy only for a moment: waits and reloads", async () => {
   const phone = app({ busy: true });
   phone.onWait = () => { phone.busy = false; };
@@ -200,34 +216,49 @@ test("the reload comes back to the same screen, or to the one it belongs to", ()
   assert.equal(screenLink("analytics", pages, { summaries: true }), "/?abrir=analytics&aba=resumos");
 });
 
-/** The browser's history entry: its state goes through a reload as a copy. */
-function tab(state = null) {
-  return { state, url: "/", replaceState(next, _title, url) { this.state = structuredClone(next); this.url = url; } };
+/** The session storage of the page: goes through a reload, ends when the app is closed. */
+function session(kept) {
+  const items = new Map(kept === undefined ? [] : [["cintila-volta", kept]]);
+  return { items, getItem: (key) => items.get(key) ?? null, setItem: (key, value) => items.set(key, value), removeItem: (key) => items.delete(key) };
 }
+const place = { owner: "ana", link: "/?abrir=goals", hidden: true, month: "2026-11", activityMonth: "2026-10" };
 
-test("the reload gives back the hidden balance and the month chosen, once, and keeps no value", () => {
-  const history = tab({ other: 1 });
-  keepPlace(history, { link: "/?abrir=goals", hidden: true, month: "2026-11" });
-  assert.equal(history.url, "/?abrir=goals");
-  assert.deepEqual(history.state, { other: 1, "cintila-volta": { hidden: true, month: "2026-11" } });
-  assert.deepEqual(placeKept(history), { hidden: true, month: "2026-11" });
-  forgetPlace(history, "/");
-  assert.deepEqual([history.url, history.state], ["/", { other: 1 }]);
-  assert.equal(placeKept(history), undefined);
+test("the reload gives back the hidden balance and the months chosen, once, and keeps no value", () => {
+  const memory = session();
+  keepPlace(memory, place);
+  assert.deepEqual(JSON.parse(memory.items.get("cintila-volta")), { owner: "ana", hidden: true, month: "2026-11", activityMonth: "2026-10" });
+  assert.deepEqual(placeKept(memory, "ana"), { hidden: true, month: "2026-11", activityMonth: "2026-10" });
+  assert.equal(forgetPlace(memory), true);
+  assert.equal(placeKept(memory, "ana"), undefined);
+  assert.equal(forgetPlace(memory), false);
 });
 
 test("a balance on screen comes back on screen; opened by hand, nothing is given back", () => {
-  const history = tab();
-  assert.equal(placeKept(history), undefined);
-  keepPlace(history, { link: "/", hidden: false });
-  assert.deepEqual(placeKept(history), { hidden: false, month: undefined });
+  const memory = session();
+  assert.equal(placeKept(memory, "ana"), undefined);
+  keepPlace(memory, { owner: "ana", link: "/", hidden: false });
+  assert.deepEqual(placeKept(memory, "ana"), { hidden: false, month: undefined, activityMonth: undefined });
+});
+
+test("what one account left is never given to another", () => {
+  const memory = session();
+  keepPlace(memory, place);
+  assert.equal(placeKept(memory, "bia"), undefined);
 });
 
 test("in doubt, the balance opens hidden", () => {
-  for (const strange of [null, "x", 0, {}, { hidden: "false" }, { month: "2026-11" }]) {
-    assert.equal(placeKept(tab({ "cintila-volta": strange })).hidden, true, JSON.stringify(strange));
+  for (const strange of ["{cortado", "null", "0", '"x"', "{}", '{"hidden":"false"}', '{"month":"2026-11"}', '{"owner":"ana"}']) {
+    assert.equal(placeKept(session(strange), "ana").hidden, true, strange);
   }
-  assert.equal(placeKept(tab({ "cintila-volta": { hidden: true, month: "2026-13" } })).month, undefined);
+  assert.equal(placeKept(session('{"owner":"ana","hidden":true,"month":"2026-13"}'), "ana").month, undefined);
+});
+
+test("a device that keeps nothing opens as always, without failing", () => {
+  const blocked = () => { throw new Error("SecurityError"); };
+  const memory = { getItem: blocked, setItem: blocked, removeItem: blocked };
+  keepPlace(memory, place);
+  assert.equal(placeKept(memory, "ana"), undefined);
+  assert.equal(forgetPlace(memory), false);
 });
 
 test("the app reloads itself in a single place", async () => {

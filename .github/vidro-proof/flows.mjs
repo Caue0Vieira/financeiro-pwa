@@ -27,7 +27,11 @@ async function check(name, path, options, work) {
 const current = (page) => tabbar(page).locator('.tabbar-row [aria-current="page"]').textContent();
 const lensUp = (locator) => locator.evaluate((el) => el.dataset.lens === 'up');
 const shown = (locator) => locator.evaluate((el) => getComputedStyle(el).display !== 'none');
-const settle = (page) => page.waitForTimeout(1600);
+// The runner draws in software, a few frames a second at times: wait for the lens itself.
+const settle = async (page) => {
+  await page.waitForTimeout(600);
+  await page.waitForFunction(() => !document.querySelector('[data-lens]'), null, { timeout: 10000 }).catch(() => {});
+};
 const wide = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const ready = async (page) => expect((await glass(page)) !== null, 'glass was never set up');
 const periods = (page) => page.getByRole('group', { name: 'Período da análise' });
@@ -147,7 +151,8 @@ await check('interruptor: toque, rótulo, teclado e arrasto alternam uma vez', '
     });
   }
   const before = await input.isChecked();
-  await drag(page, ends[before ? 1 : 0], ends[before ? 1 : 0].x > ends[0].x ? ends[1] : ends[0], { wait: 100 });
+  const knob = ends[before ? 1 : 0];
+  await drag(page, knob, { x: knob.x + (before ? -6 : 6), y: knob.y }, { wait: 100 });
   await page.waitForTimeout(1400);
   expect((await input.isChecked()) === before, 'arrasto que não sai do lado alternou');
   await input.tap();
@@ -193,11 +198,7 @@ const cssWorks = async (page) => {
   expect((await current(page)) === 'Perfil', 'o toque não navegou');
 };
 await check('sem WebGL2: fica o CSS', '/', { init: noWebgl }, cssWorks);
-await check('pedaço do vidro não carrega: fica o CSS', '/', {}, async (page, { ctx }) => {
-  await ctx.route('**/assets/runtime-*.js', (route) => route.abort());
-  await page.reload({ waitUntil: 'load' });
-  await cssWorks(page);
-});
+await check('pedaço do vidro não carrega: fica o CSS', '/', { block: '**/assets/runtime-*.js' }, cssWorks);
 await check('WebGL perdido: fica o CSS e o vidro volta sozinho', '/', {}, async (page) => {
   await ready(page);
   await page.waitForTimeout(500);
@@ -255,6 +256,19 @@ await check('1440: barra escondida, abas e interruptor', '/?abrir=analytics', { 
   await page.waitForTimeout(500);
   expect((await pressed(page)) === 'Mês', 'clique não escolheu');
 });
+if (engine === 'chromium') {
+  await check('arrastar o dedo nas abas de período não troca para Orçamento', '/?abrir=analytics', {}, async (page, { cdp }) => {
+    const group = periods(page);
+    const from = await center(group.getByRole('button', { name: 'Ano' }));
+    const to = await center(group.getByRole('button', { name: 'Semana' }));
+    const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: from.y }] });
+    await touch('touchStart', from.x);
+    for (let i = 1; i <= 8; i++) await touch('touchMove', from.x + ((to.x - from.x) * i) / 8);
+    await touch('touchEnd');
+    await settle(page);
+    expect((await page.getByRole('tab', { name: 'Análise' }).getAttribute('aria-selected')) === 'true', 'voltou para Orçamento');
+  });
+}
 if (off) {
   await check('chave desligada: nada da lib é baixado', '/', { base: off.url }, async (page) => {
     await page.waitForTimeout(5000);

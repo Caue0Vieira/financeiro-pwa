@@ -15,13 +15,19 @@ concurrency:
 
 jobs:
   prova:
-    name: navegador ${{ matrix.engine }}
+    name: ${{ matrix.part }} ${{ matrix.engine }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        engine: [chromium, webkit]
+        include:
+          - { engine: chromium, part: telas }
+          - { engine: webkit, part: telas }
+          - { engine: chromium, part: frio }
+          - { engine: webkit, part: frio }
+          - { engine: chromium, part: lento }
+          - { engine: chromium, part: custo }
     env:
       PROOF_TOOLS: .proof-tools
       # O antes: a base do #44.
@@ -60,27 +66,28 @@ jobs:
           node .proof-tools/node_modules/playwright/cli.js install --with-deps ${{ matrix.engine }}
 
       - name: Fluxos
+        if: matrix.part == 'telas'
         run: node .github/vidro-proof/flows.mjs ${{ matrix.engine }}
 
       - name: Prints, contraste e vídeo
-        if: always()
+        if: always() && matrix.part == 'telas'
         run: node .github/vidro-proof/look.mjs ${{ matrix.engine }}
 
       - name: 40 aberturas frias
-        if: always()
+        if: matrix.part == 'frio'
         run: node .github/vidro-proof/measure.mjs ${{ matrix.engine }} 40
 
       - name: Aberturas com o processador 4x mais lento
-        if: always() && matrix.engine == 'chromium'
-        run: node .github/vidro-proof/measure.mjs chromium 40 4
+        if: matrix.part == 'lento'
+        run: node .github/vidro-proof/measure.mjs chromium 15 4
 
       - name: Peso e processador na rolagem
-        if: always() && matrix.engine == 'chromium'
+        if: matrix.part == 'custo'
         run: node .github/vidro-proof/cost.mjs
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: vidro-${{ matrix.engine }}
+          name: vidro-${{ matrix.part }}-${{ matrix.engine }}
           path: vidro-out
           retention-days: 7

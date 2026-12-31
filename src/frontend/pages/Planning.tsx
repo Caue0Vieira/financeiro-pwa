@@ -222,7 +222,8 @@ export default function Planning({
           data-moving={moving || undefined}
           onPointerDown={(event) => {
             swiped.current = false;
-            if (!event.isPrimary || event.pointerType === "mouse") {
+            // A control that takes the finger for itself (the period tabs) does not swipe the page.
+            if (!event.isPrimary || event.pointerType === "mouse" || (event.target as Element).closest("[data-own-gestures]")) {
               drag.current = undefined;
               return;
             }

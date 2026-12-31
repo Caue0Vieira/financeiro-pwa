@@ -70,4 +70,5 @@
   .period-glass > .lens-glass { border-color: #066046; }
 }
 .period-glass[data-lens] > .lens-glass { display: block; }
-.period-glass[data-lens] > button:not(:focus-visible) { background: transparent; color: transparent; box-shadow: none; }
+/* The canvas draws the names while it is up; the buttons stay where they are, clear. */
+.period-glass[data-lens] > button:not(:focus-visible) { background: transparent !important; color: transparent !important; box-shadow: none !important; transition: none !important; }

@@ -112,12 +112,13 @@ function probe() {
   if (!window.PushManager) window.PushManager = function PushManager() {};
 }
 
-export async function open(browser, base, path = '/', { width = 390, height = 844, theme = 'light', scale = 3, rate = 0, init, ...context } = {}) {
+export async function open(browser, base, path = '/', { width = 390, height = 844, theme = 'light', scale = 3, rate = 0, init, block, ...context } = {}) {
   const phone = width < 821;
   const ctx = await browser.newContext({
     viewport: { width, height }, deviceScaleFactor: phone ? scale : 1, hasTouch: phone, isMobile: phone,
-    locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', colorScheme: theme, ...context,
+    locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', colorScheme: theme, ...(block ? { serviceWorkers: 'block' } : {}), ...context,
   });
+  if (block) await ctx.route(block, (route) => route.abort());
   await ctx.addInitScript(probe);
   if (init) await ctx.addInitScript(init);
   const page = await ctx.newPage();
@@ -131,6 +132,11 @@ export async function open(browser, base, path = '/', { width = 390, height = 84
   }
   await page.goto(base + path, { waitUntil: 'load' });
   await page.locator('.app-shell:not([aria-busy="true"])').first().waitFor({ timeout: 30000 }).catch(() => {});
+  // The period tabs live on the second tab of "Orçamento e Análise".
+  if (path.includes('analytics')) {
+    await page.getByRole('tab', { name: 'Análise' }).click({ timeout: 30000 });
+    await page.getByRole('group', { name: 'Período da análise' }).waitFor({ timeout: 30000 });
+  }
   return { ctx, page, log, cdp };
 }
 

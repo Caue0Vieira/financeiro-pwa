@@ -54,9 +54,17 @@ for (let i = 0; i < opens; i++) {
     }
     await ctx.close();
   }
-  if (i % 10 === 9) console.log(`${engine}: ${i + 1}/${opens}`);
+  if (i % 5 === 4) {
+    console.log(`${engine}: ${i + 1}/${opens}`);
+    report();
+  }
 }
+await browser.close();
+for (const server of Object.values(servers)) server.close();
+console.log(JSON.stringify(report(), null, 1));
 
+// Written as it goes: a run cut short still leaves what it measured.
+function report() {
 const summary = {};
 for (const build of Object.keys(builds)) {
   const mine = rows.filter((r) => r.build === build && !r.failure);
@@ -80,6 +88,5 @@ for (const build of Object.keys(builds)) {
   };
 }
 save(`aberturas-${engine}${rate ? `-cpu${rate}x` : ''}.json`, { summary, rows });
-console.log(JSON.stringify(summary, null, 1));
-await browser.close();
-for (const server of Object.values(servers)) server.close();
+return summary;
+}

@@ -6,11 +6,11 @@ Só o desenhador pequeno da lib (o dos controles Switch, Slider e Checkbox) e o 
 
 | Arquivo | Origem | O que mudou |
 |---|---|---|
-| `runtime.ts` | `controls/glass/runtime.ts` | Nunca espera o shader compilar (`compiled()`); sem observadores de rolagem, de cursor e de teclado; observa só `data-theme`. O shader não foi tocado. |
+| `runtime.ts` | `controls/glass/runtime.ts` | Nunca espera o shader compilar (`compiled()`); com o contexto perdido volta ao CSS na hora; sem observadores de rolagem, de cursor e de teclado; observa só `data-theme`. O shader não foi tocado. |
 | `physics.ts` | `controls/glass/physics.ts` | Sem as molas de hover. |
 | `tokens.ts` | `controls/glass/tokens.ts` | Igual. |
 | `tabBarMotion.ts` | `glass-tab-bar-motion.ts` | Igual (traz o próprio aviso MIT no cabeçalho). |
 | `draw.ts` | `controls/glass/draw.ts` | Só `roundRect`, `drawTrack` e `scaleOptics`. |
 | `engine.ts` | trechos de `engine.ts` | Só `Spring`, `stepSpring`, `clamp` e `LIGHT`. |
 
-`../switchDraw` e `../useTabLens` são do Cintila e seguem as medidas do `Switch.tsx` e do `glass-tab-bar.tsx` da lib.
+`../GlassSwitch`, `../useTabLens` e `../useGlassView` são do Cintila e seguem as medidas do `Switch.tsx` e do `glass-tab-bar.tsx` da lib.

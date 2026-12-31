@@ -44,9 +44,6 @@ export type GlassViewHandle = {
   dispose: () => void
 }
 
-/** How long a lost context may take to come back (ms) before the controls show their CSS look. */
-const GONE_AFTER = 1000
-
 const SHADER_DPR_REF = 2.27 // device px per design unit of the hero slider on a typical laptop
 
 type View = {
@@ -610,11 +607,9 @@ async function createRuntime(first?: GlassViewSpec) {
 
   // A lost context takes the program and every texture with it. When it comes back they are
   // made again and every view is drawn again; until then the canvases keep their last picture,
-  // and a control that waits longer than GONE_AFTER shows its CSS look, which can still change.
+  // and the controls show their CSS look, which can still change.
   let gone = false
-  let goneTimer = 0
   const setGone = (next: boolean) => {
-    clearTimeout(goneTimer)
     if (gone === next) return
     gone = next
     for (const v of views) v.onGone(gone)
@@ -622,8 +617,7 @@ async function createRuntime(first?: GlassViewSpec) {
   glCanvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault()
     alive = false
-    clearTimeout(goneTimer)
-    goneTimer = window.setTimeout(() => setGone(true), GONE_AFTER)
+    setGone(true)
   })
   glCanvas.addEventListener('webglcontextrestored', async () => {
     for (const v of views) {
@@ -877,6 +871,8 @@ async function createRuntime(first?: GlassViewSpec) {
   let unseen: CanvasRenderingContext2D | null = null
 
   function render(v: View, refresh: boolean) {
+    // With no context nothing is asked of the control: it stays in its CSS look.
+    if (!alive) return
     const spec = v.spec()
     resizeLayers(v, spec)
     const theme = themeOf(v.canvas)

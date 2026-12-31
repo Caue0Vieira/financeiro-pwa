@@ -134,7 +134,7 @@ function drawItems(ctx: CanvasRenderingContext2D, items: Item[], color: string) 
   }
 }
 
-type Values = { scene: number; x: number; y: number; w: number; h: number; up: number; look: string };
+type Values = { scene: number; x: number; y: number; w: number; h: number; up: number };
 
 type Options = {
   look: "bar" | "pill";
@@ -220,11 +220,13 @@ export function useTabLens<H extends HTMLElement>({ look, selected, pick }: Opti
       const x = room[look].x + at.lens.x;
       const y = now.middle;
       const up = saturate(at.up);
-      paint(layer, { scene: version.current, x, y, w, h, up, look });
+      paint(layer, { scene: version.current, x, y, w, h, up });
       // The style sheet shows the canvas with this: with its first picture, in the same frame.
       if (host.current) host.current.dataset.lens = "up";
       const size = { w: w / unit, h: h / unit };
-      const optics = { ...scaleOptics(sliderOptics, size.h / 120), refraction: size.h * 0.28, cornerRadius: 999 };
+      // The slider's optics at this size, bending and shading less: here there are names to read.
+      const base = scaleOptics(sliderOptics, size.h / 120);
+      const optics = { ...base, refraction: size.h * 0.17, topReflection: base.topReflection * 0.5, innerShading: base.innerShading * 0.6, cornerRadius: 999 };
       const lens = pressedLens(at.up, size, size, 0, optics);
       // At rest the lens is not there at all, so lifting it never jumps from the CSS pill.
       return {

@@ -116,6 +116,10 @@
   .tabbar-item[aria-current="page"] { color: var(--tab-on); font-weight: 700; }
   .tabbar-item[aria-current="page"] svg { transform: scale(1.06); }
   .tabbar-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  /* Dragged without the glass (glass/useTabLens.ts): the selected ink goes with the finger, as the pill does. */
+  .tabbar[data-drag] .tabbar-item[aria-current="page"]:not([data-over]) { color: var(--tab-text); font-weight: 600; }
+  .tabbar[data-drag] .tabbar-item[aria-current="page"]:not([data-over]) svg { transform: none; }
+  .tabbar .tabbar-item[data-over]:not(.tabbar-add) { color: var(--tab-on); font-weight: 700; }
 
   /* Centre action: same rhythm as the tabs, with an accent orb. */
   .tabbar-add-orb {

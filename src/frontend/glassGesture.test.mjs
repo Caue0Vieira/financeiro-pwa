@@ -1,4 +1,4 @@
-// O clique que o iPhone manda dezenas de ms depois de um arrasto não pode desfazer o arrasto.
+// Gestos: o clique atrasado do iPhone não desfaz o arrasto, e a barra arrasta mesmo sem o vidro.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { createServer } from "vite";
@@ -14,7 +14,7 @@ const hooks = {
   load: (id) => (id === "\0virtual:hooks"
     ? `export const useRef = (initial) => globalThis.gestoDeTeste.useRef(initial);
        export const useEffect = () => {};`
-    : id === "\0virtual:vista" ? "export const useGlassView = () => ({ current: { invalidate() {} } });" : undefined),
+    : id === "\0virtual:vista" ? "export const useGlassView = () => ({ get current() { return globalThis.gestoDeTeste.vista; } });" : undefined),
 };
 
 let vite;
@@ -46,7 +46,7 @@ function gesture(t, run) {
   for (const [name, value] of Object.entries(fake)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   const refs = [];
   let at = 0;
-  globalThis.gestoDeTeste = { useRef: (initial) => (refs[at++] ??= { current: initial }) };
+  globalThis.gestoDeTeste = { useRef: (initial) => (refs[at++] ??= { current: initial }), vista: { invalidate() {} } };
   const render = (component) => {
     at = 0;
     return component();
@@ -147,4 +147,91 @@ test("abas: teclado e toque novo passam", (t) => gesture(t, (render) => {
   assert.equal(click(0), false);
   window.dispatchEvent(new Event("pointerdown"));
   assert.equal(click(), false);
+}));
+
+/** The bar with no glass: five items of 70 px, the third an action ("Novo"), the first chosen. */
+function plainBar(render, look = "bar") {
+  globalThis.gestoDeTeste.vista = null;
+  const picked = [];
+  const marks = [];
+  const box = (left, width) => ({ getBoundingClientRect: () => ({ left, top: 0, width, height: 60, bottom: 60 }) });
+  const nodes = [0, 1, 2, 3, 4].map((i) => {
+    const attrs = new Set();
+    return { ...box(i * 70, 70), dataset: { lensItem: i === 2 ? "off" : "" }, attrs, toggleAttribute: (name, on) => attrs[on ? "add" : "delete"](name) };
+  });
+  const lens = render(() => useTabLens({ look, selected: 0, pick: (i) => picked.push(i) }));
+  lens.host.current = { ...box(0, 350), toggleAttribute() {}, style: { setProperty: (name, value) => marks.push(value) }, querySelectorAll: () => nodes };
+  lens.canvas.current = { style: {} };
+  const over = () => nodes.findIndex((node) => node.attrs.has("data-over"));
+  const down = (x) => lens.handlers.onPointerDown(finger({ clientX: x, timeStamp: 0 }));
+  const move = (x) => lens.handlers.onPointerMove(finger({ clientX: x, timeStamp: 50 }));
+  const up = (x, more) => lens.handlers.onPointerUp(finger({ clientX: x, timeStamp: 100, ...more }));
+  const click = () => {
+    let stopped = false;
+    lens.handlers.onClickCapture({ nativeEvent: { detail: 1 }, preventDefault() { stopped = true; }, stopPropagation() {} });
+    return stopped;
+  };
+  return { picked, marks, over, down, move, up, click };
+}
+
+for (const [name, from, to, tab] of [
+  ["vizinho, 14 px", 63, 77, 1],
+  ["vizinho para trás, 14 px", 77, 63, 0],
+  ["de uma ponta à outra", 35, 315, 4],
+  ["para além da última", 315, 400, 4],
+  ["saindo do Novo", 147, 133, 1],
+]) {
+  test(`barra sem vidro: ${name}`, (t) => gesture(t, (render) => {
+    const bar = plainBar(render);
+    bar.down(from);
+    bar.move(to);
+    assert.equal(bar.over(), tab, "a marcação acompanha o dedo");
+    assert.equal(bar.marks.at(-1), String(tab));
+    bar.up(to);
+    assert.deepEqual(bar.picked, [tab]);
+    assert.deepEqual([bar.over(), bar.marks.at(-1)], [-1, "0"], "a marcação volta para a tela atual");
+    t.mock.timers.tick(40);
+    assert.equal(bar.click(), true, "o clique atrasado não desfaz");
+  }));
+}
+
+test("barra sem vidro: soltar no Novo ou longe da barra não troca", (t) => gesture(t, (render) => {
+  const bar = plainBar(render);
+  bar.down(105);
+  bar.move(175);
+  bar.up(175);
+  bar.down(35);
+  bar.move(105);
+  bar.up(105, { clientY: 200 });
+  assert.deepEqual(bar.picked, []);
+}));
+
+test("barra sem vidro: toque e dedo que escorrega dentro do Novo mantêm o clique", (t) => gesture(t, (render) => {
+  const bar = plainBar(render);
+  bar.down(35);
+  bar.up(35);
+  assert.equal(bar.click(), false);
+  bar.down(160);
+  bar.move(190);
+  bar.up(190);
+  assert.equal(bar.click(), false);
+  assert.deepEqual(bar.picked, []);
+}));
+
+test("menos movimento: a barra arrasta pela marcação em CSS", (t) => gesture(t, (render) => {
+  window.matchMedia = () => ({ matches: true });
+  const bar = plainBar(render);
+  globalThis.gestoDeTeste.vista = { invalidate() {} };
+  bar.down(63);
+  bar.move(77);
+  bar.up(77);
+  assert.deepEqual(bar.picked, [1]);
+}));
+
+test("abas de período sem vidro: só toque", (t) => gesture(t, (render) => {
+  const tabs = plainBar(render, "pill");
+  tabs.down(63);
+  tabs.move(140);
+  tabs.up(140);
+  assert.deepEqual([tabs.picked, tabs.marks], [[], []]);
 }));

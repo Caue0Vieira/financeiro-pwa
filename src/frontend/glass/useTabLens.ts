@@ -3,7 +3,7 @@ import { gestureClick } from "./gestureClick";
 import { roundRect, scaleOptics } from "./lib/draw";
 import { pressedLens, saturate, sliderOptics, type LensState } from "./lib/physics";
 import type { GlassViewSpec } from "./lib/runtime";
-import { createTabBarMotion, type TabBarFrame, type TabBarSize } from "./lib/tabBarMotion";
+import { createTabBarMotion, type TabBarFrame, type TabBarSize, type TabSlot } from "./lib/tabBarMotion";
 import { useGlassView } from "./useGlassView";
 
 /** CSS px per design unit of the lens (the lib's shader measures in design units). */
@@ -66,6 +66,16 @@ function hexOf(color: string) {
   return `#${[...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 }
 
+/** Where each item of the row is, from the row's left. */
+const slotsOf = (nodes: HTMLElement[], box: DOMRect): TabSlot[] =>
+  nodes.map((node) => {
+    const rect = node.getBoundingClientRect();
+    return { x: rect.left - box.left + rect.width / 2, w: rect.width, off: node.dataset.lensItem === "off" };
+  });
+
+/** The item nearest to a point of the row. */
+const nearest = (slots: TabSlot[], x: number) => slots.reduce((best, slot, i) => (Math.abs(slot.x - x) < Math.abs(slots[best].x - x) ? i : best), 0);
+
 /** Reads the row once, at the press: only its own icons and names, never anything behind it. */
 function readScene(host: HTMLElement, canvas: HTMLCanvasElement, look: "bar" | "pill"): Scene | null {
   const box = host.getBoundingClientRect();
@@ -105,10 +115,7 @@ function readScene(host: HTMLElement, canvas: HTMLCanvasElement, look: "bar" | "
     motion: {
       w: box.width,
       h: first.height + 8,
-      slots: nodes.map((node) => {
-        const rect = node.getBoundingClientRect();
-        return { x: rect.left - box.left + rect.width / 2, w: rect.width, off: node.dataset.lensItem === "off" };
-      }),
+      slots: slotsOf(nodes, box),
     },
     ink: getComputedStyle(host).color,
     inkOn: style.color,
@@ -157,7 +164,8 @@ type Options = {
 /**
  * The glass lens of a row of tabs: it lifts under a press, follows the finger and lands on a tab,
  * with the motion of the lib's GlassTabBar. At rest nothing of it shows and nothing runs: the row is
- * plain HTML and CSS, with its own roles and keyboard. Items are marked `data-lens-item` ("off" for
+ * plain HTML and CSS, with its own roles and keyboard. With no glass to draw (switched off, still
+ * loading, lost, less motion) the bar takes the same drag and its CSS marking follows the finger. Items are marked `data-lens-item` ("off" for
  * an action that is never selected) and the row's direct child `<canvas>` takes the handlers' host.
  */
 export function useTabLens<H extends HTMLElement>({ look, selected, pick }: Options) {
@@ -167,7 +175,8 @@ export function useTabLens<H extends HTMLElement>({ look, selected, pick }: Opti
   const version = useRef(0);
   const motion = useRef<ReturnType<typeof createTabBarMotion>>(null);
   const frame = useRef<TabBarFrame>(null);
-  const gesture = useRef<{ id: number; x: number; y: number; time: number; dragging: boolean; box: DOMRect }>(null);
+  /** `plain`: a drag with no glass, on the items as they were at the press. */
+  const gesture = useRef<{ id: number; x: number; y: number; time: number; dragging: boolean; box: DOMRect; plain?: { slots: TabSlot[]; from: number; over: number } }>(null);
   const tail = useRef(gestureClick()).current;
 
   const finish = () => {
@@ -272,17 +281,34 @@ export function useTabLens<H extends HTMLElement>({ look, selected, pick }: Opti
   const onRow = (event: PointerEvent, box: DOMRect) =>
     event.clientY > box.top - cancelDistance && event.clientY < box.bottom + cancelDistance;
 
+  /** The CSS marking of a plain drag: the pill and the selected ink on that item; -1, back on the page's. */
+  const mark = (over: number) => {
+    const row = host.current;
+    if (!row) return;
+    row.toggleAttribute("data-drag", over >= 0);
+    row.querySelectorAll("[data-lens-item]").forEach((node, i) => node.toggleAttribute("data-over", i === over));
+    row.style.setProperty("--slot", String(over >= 0 ? over : selected));
+  };
+
   const end = (event: PointerEvent, choose: boolean) => {
     const current = gesture.current;
     const moving = motion.current;
-    if (!current || !moving || current.id !== event.pointerId) return;
+    if (!current || current.id !== event.pointerId) return;
+    const { plain } = current;
+    if (!plain && !moving) return;
     gesture.current = null;
-    const over = moving.over;
-    const picked = choose && onRow(event, current.box) && !scene.current?.motion.slots[over]?.off;
-    moving.release(picked);
-    view.current?.invalidate();
+    const over = plain ? plain.over : moving!.over;
+    const off = (plain?.slots ?? scene.current?.motion.slots)?.[over]?.off;
+    const picked = choose && onRow(event, current.box) && !off;
+    if (plain) mark(-1);
+    else {
+      moving!.release(picked);
+      view.current?.invalidate();
+    }
     // A quick tap is chosen by the item's own click.
-    if (!current.dragging && event.timeStamp - current.time <= holdTime) return;
+    if (!current.dragging && !(picked && event.timeStamp - current.time > holdTime)) return;
+    // A finger that slid without leaving "Novo" still means to press it.
+    if (off && over === plain?.from) return;
     tail.expect();
     if (picked) pick(over);
   };
@@ -292,8 +318,17 @@ export function useTabLens<H extends HTMLElement>({ look, selected, pick }: Opti
     canvas,
     handlers: {
       onPointerDown(event: PointerEvent<H>) {
-        if (!view.current || !event.isPrimary || event.button !== 0 || !canvas.current || !host.current) return;
-        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        if (!event.isPrimary || event.button !== 0 || !canvas.current || !host.current) return;
+        if (!view.current || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          // Period tabs are tapped, as before the glass.
+          if (look !== "bar") return;
+          const box = host.current.getBoundingClientRect();
+          const slots = slotsOf([...host.current.querySelectorAll<HTMLElement>("[data-lens-item]")], box);
+          if (!box.width || !slots.length) return;
+          const from = nearest(slots, event.clientX - box.left);
+          gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, dragging: false, box, plain: { slots, from, over: from } };
+          return;
+        }
         // Pressed again while the glass is still up: the same lens goes on from where it is.
         if (!motion.current) {
           const read = readScene(host.current, canvas.current, look);
@@ -319,8 +354,12 @@ export function useTabLens<H extends HTMLElement>({ look, selected, pick }: Opti
           current.dragging = true;
           event.currentTarget.setPointerCapture(event.pointerId);
         }
-        motion.current?.move(local(event, current.box));
-        view.current?.invalidate();
+        const { plain } = current;
+        if (plain) mark((plain.over = nearest(plain.slots, event.clientX - current.box.left)));
+        else {
+          motion.current?.move(local(event, current.box));
+          view.current?.invalidate();
+        }
       },
       onPointerUp(event: PointerEvent<H>) {
         end(event, true);

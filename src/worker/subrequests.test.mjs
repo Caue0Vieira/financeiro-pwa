@@ -533,3 +533,24 @@ for (const [name, shape, start] of [
     t.diagnostic(`${name}: ${runs} rodada(s), pior ${worst} chamadas`);
   });
 }
+
+test('o dinheiro guardado vem na leitura das contas: nenhuma chamada a mais', async () => {
+  const held = { hasReservedBalance: true, reservedBalances: [{ name: 'Reserva ficticia', availableAmounts: [{ amount: 250, currencyCode: 'BRL' }] }] };
+  const calls = [];
+  for (const bankData of [undefined, held]) {
+    const env = await environment({ perAccount: 30, ai: false });
+    const handle = env.pluggy.handle.bind(env.pluggy);
+    env.pluggy.handle = (url) => {
+      const body = handle(url);
+      if (url.pathname !== '/accounts') return body;
+      return { results: body.results.map((account) => (account.type === 'BANK' ? { ...account, bankData } : account)) };
+    };
+    await env.invoke('/api/pluggy/items', { body: { itemId: items[0] } });
+    const again = await env.invoke(`/api/pluggy/items/${items[0]}/sync`);
+    env.within('sincronizar', again);
+    calls.push(again.calls);
+    assert.equal(await env.count('select count(*)::int n from public.pluggy_accounts where reserved_parts is not null'), bankData ? 2 : 0);
+    await env.close();
+  }
+  assert.equal(calls[1], calls[0]);
+});

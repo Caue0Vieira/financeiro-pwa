@@ -57,6 +57,14 @@ function shapeOf(svg: SVGSVGElement): Path2D {
   return path;
 }
 
+/** The lib's shader takes its backdrop colour only as hex; the theme's is a color-mix. */
+function hexOf(color: string) {
+  const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, 1, 1);
+  return `#${[...ctx.getImageData(0, 0, 1, 1).data.slice(0, 3)].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
 /** Reads the row once, at the press: only its own icons and names, never anything behind it. */
 function readScene(host: HTMLElement, canvas: HTMLCanvasElement, look: "bar" | "pill"): Scene | null {
   const box = host.getBoundingClientRect();
@@ -85,7 +93,8 @@ function readScene(host: HTMLElement, canvas: HTMLCanvasElement, look: "bar" | "
   const style = getComputedStyle(canvas);
   const width = box.width + pad.x * 2;
   const height = box.height + pad.top + pad.bottom;
-  canvas.style.cssText = `left:${-pad.x}px;top:${-pad.top}px;width:${width}px;height:${height}px`;
+  const surface = look === "bar" ? `;--glass-surface:${hexOf(style.borderBottomColor)}` : "";
+  canvas.style.cssText = `left:${-pad.x}px;top:${-pad.top}px;width:${width}px;height:${height}px${surface}`;
   return {
     items,
     width,

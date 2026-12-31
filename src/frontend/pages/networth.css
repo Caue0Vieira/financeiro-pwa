@@ -2,6 +2,7 @@
 .networth-tabs button { font-size: .79rem; }
 .networth-parts { max-width: 850px; }
 .networth-parts .portfolio-value small { color: var(--muted); }
+.networth-gaps { margin: 0 0 10px; color: var(--warning); font-size: .8rem; line-height: 1.4; }
 
 @media (max-width: 820px) {
   .networth-tabs { display: flex; flex-wrap: nowrap; }

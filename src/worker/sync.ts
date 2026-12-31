@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { accountCents, bankFeeOf, bankNameFor, billsDueDay, dayOf, invoiceMonthFor, mapTransaction, officialBills, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount, type PluggyTransaction } from "./mapping.ts";
+import { accountCents, bankFeeOf, bankNameFor, billsDueDay, dayOf, invoiceMonthFor, isTreasuryMove, mapTransaction, officialBills, purchasesAreNegative, saoPauloDate, spreadInstallments, type PluggyAccount, type PluggyTransaction } from "./mapping.ts";
 import { inferCategory } from "../frontend/merchants.ts";
 import { descriptionKey, loadRules } from "./categorize.ts";
 import type { Pluggy, PluggyBill, PluggyItem } from "./pluggy.ts";
@@ -191,6 +191,45 @@ function bankDataAt(item: PluggyItem) {
     .flatMap((product) => item.statusDetail?.[product]?.lastUpdatedAt ?? []);
   return [item.lastUpdatedAt ?? [], late].flat().sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
 }
+
+/**
+ * Tesouro Direto purchases and redemptions stored as spending or income before they were recognised,
+ * however old. A category the user taught stays. The old value is kept in data_fixes and marked done
+ * once written, so undoing a correction holds and one that failed halfway is tried again. Costs one
+ * request while there is nothing to correct, and `treasuryRequests` when there is.
+ */
+async function correctTreasuryMoves(db: SupabaseClient, userId: string, learned: (description: string) => string | undefined) {
+  const { data, error } = await db.from("transactions").select("id, description, amount_cents, kind, category, category_source")
+    .eq("user_id", userId).eq("source", "pluggy").is("card_id", null).in("kind", ["expense", "income"])
+    .filter("description", "imatch", "\\m(td|tesouro)");
+  fail(error);
+  type Stored = { id: string; description: string; amount_cents: number; kind: string; category: string; category_source: string | null };
+  const found = ((data ?? []) as Stored[]).filter((row) => (row.category_source === "ai" || automaticCategories.has(row.category))
+    && (learned(row.description) ?? "Investimentos") === "Investimentos"
+    && isTreasuryMove({ description: row.description, amount: row.amount_cents }));
+  if (!found.length) return;
+  const before = await db.from("data_fixes").select("row_id, new").eq("user_id", userId).eq("fix", "treasury").in("row_id", found.map((row) => row.id));
+  fail(before.error);
+  const corrected = new Set((before.data ?? []).filter((fix) => (fix.new as { done?: boolean }).done).map((fix) => fix.row_id as string));
+  const rows = found.filter((row) => !corrected.has(row.id));
+  if (!rows.length) return;
+  const to = { kind: "investment", category: "Investimentos", category_source: null };
+  // One row per entry (keep_first_fix): the second insert only replaces `new`.
+  const note = async (value: object) => fail((await db.from("data_fixes").insert(rows.map((row) => ({
+    user_id: userId,
+    fix: "treasury",
+    row_id: row.id,
+    old: { kind: row.kind, category: row.category, category_source: row.category_source },
+    new: value,
+  })))).error);
+  await note(to);
+  // Only while still as read: a category chosen in the meantime stays.
+  fail((await db.from("transactions").update(to).eq("user_id", userId).in("id", rows.map((row) => row.id))
+    .in("category", [...new Set(rows.map((row) => row.category))])).error);
+  await note({ ...to, done: true });
+}
+/** Reading the candidates and their past corrections, noting, writing and marking. */
+const treasuryRequests = 5;
 
 /**
  * Recognises paid invoices and recurring bills in what the bank sent (see match_bank_data). Never
@@ -407,7 +446,7 @@ export async function syncItem(
 
       const purchasesNegative = account.type === "CREDIT" && purchasesAreNegative(transactions);
       const mapped = transactions
-        .map((tx) => mapTransaction(tx, account, { closingDay, dueDay, purchasesNegative, categorize, today }))
+        .map((tx) => mapTransaction(tx, account, { closingDay, dueDay, purchasesNegative, categorize, learned, today }))
         .filter((row) => row !== null);
 
       const since = marginOf(dateFrom);
@@ -611,6 +650,13 @@ export async function syncItem(
   if (investments.held) {
     warnings.push(`${investments.held === 1 ? "1 investimento ficou" : `${investments.held} investimentos ficaram`} fora da soma para não contar em dobro: `
       + "o banco pode estar repetindo o que já está na carteira sem atualização. Nada foi apagado.");
+  }
+  // Last, so it only takes requests nothing else needed. Never fails the sync: the next one tries again.
+  if (!budget || budget.left >= treasuryRequests) {
+    await correctTreasuryMoves(db, userId, learned).catch((failure) => {
+      console.error("sync treasury", itemId, errorDetail(failure));
+      report?.("sync", failure);
+    });
   }
   return {
     inserted,

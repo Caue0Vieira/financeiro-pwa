@@ -14,21 +14,7 @@ export type PluggyItem = {
   /** When the bank last sent data. */
   lastUpdatedAt?: string | null;
   /** Per product, present on partial updates and warnings. */
-  statusDetail?: Record<string, { isUpdated?: boolean; lastUpdatedAt?: string | null; warnings?: ({ code?: string } | null)[] | null } | null> | null;
-  error?: { code?: string } | null;
-  consentExpiresAt?: string | null;
-  /** When the bank last listed what the consent covers; null when it never did. */
-  resourcesCollectedAt?: string | null;
-  hasResourcesPendingAuthorization?: boolean | null;
-};
-
-/** What the user allowed the connection to collect. */
-export type PluggyConsent = {
-  products?: string[] | null;
-  openFinancePermissionsGranted?: string[] | null;
-  createdAt?: string | null;
-  expiresAt?: string | null;
-  revokedAt?: string | null;
+  statusDetail?: Record<string, { isUpdated?: boolean; lastUpdatedAt?: string | null } | null> | null;
 };
 
 /** Official card invoice (Open Finance). */
@@ -107,9 +93,6 @@ export function pluggyClient(clientId: string, clientSecret: string, request: ty
         .then(({ id }) => id),
     deleteWebhook: (webhookId: string) => call<unknown>(`/webhooks/${encodeURIComponent(webhookId)}`, { method: "DELETE" }),
     item: (itemId: string) => call<PluggyItem>(`/items/${encodeURIComponent(itemId)}`),
-    /** What the bank declared for the connection's consent, resource by resource (first 500). */
-    resources: (itemId: string) => call<{ results: { type?: string; status?: string }[]; total?: number }>(`/items/${encodeURIComponent(itemId)}/resources`),
-    consents: (itemId: string) => call<{ results: PluggyConsent[] }>(`/consents?itemId=${encodeURIComponent(itemId)}`),
     /** Asks Pluggy to fetch fresh data from the bank; new transactions arrive by webhook. */
     refreshItem: (itemId: string) => call<PluggyItem>(`/items/${encodeURIComponent(itemId)}`, { method: "PATCH", body: "{}" }),
     deleteItem: (itemId: string) => call<unknown>(`/items/${encodeURIComponent(itemId)}`, { method: "DELETE" }),

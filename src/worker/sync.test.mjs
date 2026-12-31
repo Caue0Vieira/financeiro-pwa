@@ -25,7 +25,9 @@ function memoryDb(seed = {}) {
     op === 'eq' ? row[column] === value
       : op === 'in' ? value.includes(row[column])
         : op === 'gte' ? row[column] >= value
-          : op === 'lt' ? row[column] < value : true);
+          : op === 'lt' ? row[column] < value
+            : op === 'is' ? (row[column] ?? null) === value
+              : op === 'imatch' ? new RegExp(value.replaceAll('\\m', '\\b'), 'i').test(row[column]) : true);
   const from = (table) => {
     const q = { action: 'select', filters: [], returning: false, mode: 'many', range: null };
     const run = async () => {
@@ -74,6 +76,8 @@ function memoryDb(seed = {}) {
       in(column, value) { q.filters.push(['in', column, value]); return chain; },
       gte(column, value) { q.filters.push(['gte', column, value]); return chain; },
       lt(column, value) { q.filters.push(['lt', column, value]); return chain; },
+      is(column, value) { q.filters.push(['is', column, value]); return chain; },
+      filter(column, op, value) { q.filters.push([op, column, value]); return chain; },
       order() { return chain; },
       limit() { return chain; },
       range(start, end) { q.range = [start, end]; return chain; },

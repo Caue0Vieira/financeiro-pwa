@@ -86,9 +86,9 @@ export function AnalyticsSkeleton() {
 
 /** Whole app shell placeholder shown while the dashboard is loading for the first time. */
 export function AppSkeleton({ page = "home", covered = false }: {
-  /** The screen that is about to open: while the app is opening, Nix lands on his place in it. */
+  /** The screen that is about to open: a link may ask for another than Início. */
   page?: Page;
-  /** The opening cover is on top and already says what is loading. */
+  /** The opening is on top and already says what is loading. */
   covered?: boolean;
 }) {
   return (

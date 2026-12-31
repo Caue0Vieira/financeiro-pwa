@@ -13,9 +13,15 @@ import './frontend/styles/components/skeleton.css';
 import { ThemeProvider } from './frontend/theme/ThemeProvider';
 import { applyAppIcon, readAppIcon } from './frontend/theme/appIcon';
 import App from './App';
+import { coverWhileOpening } from './frontend/nix/stage';
+import { paintThemeColor } from './frontend/theme/themeColor';
+import { afterOpening, keepOpening } from './opening';
 import { watchUpdates } from './update';
 
 applyAppIcon(readAppIcon());
+keepOpening();
+coverWhileOpening();
+afterOpening(() => paintThemeColor());
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -28,7 +34,8 @@ createRoot(document.getElementById('root')!).render(
 if (import.meta.env.PROD) watchUpdates();
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('/sw.js').catch(() => {});
-  });
+  const register = () => void navigator.serviceWorker.register('/sw.js').catch(() => {});
+  // The app starts after the opening's first frame: the page may have finished loading before it.
+  if (document.readyState === 'complete') register();
+  else window.addEventListener('load', register);
 }

@@ -15,10 +15,125 @@
     <link rel="icon" type="image/png" sizes="16x16" href="/icons/favicon-16.png?v=6" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png?v=6" />
     <title>Cintila · Finanças pessoais</title>
+<script>
+/* Before the first drawing. Any change here changes its hash in public/_headers (src/opening.test.mjs says which). */
+(function(){var r=document.documentElement,d=matchMedia("(prefers-color-scheme: dark)").matches,t=null;
+try{t=localStorage.getItem("finance-theme");
+if(sessionStorage.getItem("ac-troca")){sessionStorage.removeItem("ac-troca");r.setAttribute("data-ac-troca","")}}catch(e){}
+t=t==="light"||t==="dark"?t:d?"dark":"light";r.setAttribute("data-theme",t);
+if(r.hasAttribute("data-ac-troca"))d=t==="dark";
+document.querySelector('meta[name="theme-color"]').setAttribute("content",d?"#070f0f":"#edf5f0")})()
+</script>
+<!-- The opening (src/opening.ts): the iPhone's still image, then the same drawing here, before any file of the app. -->
+<link rel="apple-touch-startup-image" media="screen and (device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/abertura/splash-1320x2868-claro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 440px) and (device-height: 956px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/abertura/splash-1320x2868-escuro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/abertura/splash-1290x2796-claro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 430px) and (device-height: 932px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/abertura/splash-1290x2796-escuro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/abertura/splash-1284x2778-claro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 428px) and (device-height: 926px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/abertura/splash-1284x2778-escuro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/abertura/splash-1260x2736-claro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 420px) and (device-height: 912px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/abertura/splash-1260x2736-escuro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/abertura/splash-1242x2688-claro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/abertura/splash-1242x2688-escuro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait) and (prefers-color-scheme: light)" href="/abertura/splash-828x1792-claro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 896px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/abertura/splash-828x1792-escuro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/abertura/splash-1242x2208-claro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 414px) and (device-height: 736px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/abertura/splash-1242x2208-escuro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/abertura/splash-1206x2622-claro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 402px) and (device-height: 874px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/abertura/splash-1206x2622-escuro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/abertura/splash-1179x2556-claro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 393px) and (device-height: 852px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/abertura/splash-1179x2556-escuro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/abertura/splash-1170x2532-claro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 390px) and (device-height: 844px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/abertura/splash-1170x2532-escuro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: light)" href="/abertura/splash-1125x2436-claro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 375px) and (device-height: 812px) and (-webkit-device-pixel-ratio: 3) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/abertura/splash-1125x2436-escuro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait) and (prefers-color-scheme: light)" href="/abertura/splash-750x1334-claro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 375px) and (device-height: 667px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/abertura/splash-750x1334-escuro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait) and (prefers-color-scheme: light)" href="/abertura/splash-640x1136-claro.png">
+<link rel="apple-touch-startup-image" media="screen and (device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2) and (orientation: portrait) and (prefers-color-scheme: dark)" href="/abertura/splash-640x1136-escuro.png">
+<style>
+/* Abertura do Cintila. Desenha e se mexe sem script; o script só faz a saída. */
+:where(html){background:#edf5f0}
+#abertura{--fundo:#edf5f0;--c:#096a54;--texto:#496159;--cy:50%;position:fixed;inset:0;z-index:2147483000;overflow:hidden;touch-action:none;animation:ac-reserva .25s ease 12s forwards}
+@media (prefers-color-scheme:dark){:where(html){background:#070f0f}#abertura{--fundo:#070f0f;--c:#c9efe0;--texto:#8aa9a9}}
+@media (display-mode:standalone) and (orientation:portrait) and (device-height:956px){#abertura{--cy:calc(100% - 478px)}}
+@media (display-mode:standalone) and (orientation:portrait) and (device-height:932px){#abertura{--cy:calc(100% - 466px)}}
+@media (display-mode:standalone) and (orientation:portrait) and (device-height:926px){#abertura{--cy:calc(100% - 463px)}}
+@media (display-mode:standalone) and (orientation:portrait) and (device-height:912px){#abertura{--cy:calc(100% - 456px)}}
+@media (display-mode:standalone) and (orientation:portrait) and (device-height:896px){#abertura{--cy:calc(100% - 448px)}}
+@media (display-mode:standalone) and (orientation:portrait) and (device-height:736px){#abertura{--cy:calc(100% - 368px)}}
+@media (display-mode:standalone) and (orientation:portrait) and (device-height:874px){#abertura{--cy:calc(100% - 437px)}}
+@media (display-mode:standalone) and (orientation:portrait) and (device-height:852px){#abertura{--cy:calc(100% - 426px)}}
+@media (display-mode:standalone) and (orientation:portrait) and (device-height:844px){#abertura{--cy:calc(100% - 422px)}}
+@media (display-mode:standalone) and (orientation:portrait) and (device-height:812px){#abertura{--cy:calc(100% - 406px)}}
+@media (display-mode:standalone) and (orientation:portrait) and (device-height:667px){#abertura{--cy:calc(100% - 333.5px)}}
+@media (display-mode:standalone) and (orientation:portrait) and (device-height:568px){#abertura{--cy:calc(100% - 284px)}}
+/* The app reloading itself on a new version (data-ac-troca): the still opening fades in over the app, and the new page
+   starts from that same frame. Both in the app's own theme, which may not be the phone's. */
+#abertura.ac-parada{animation:ac-entra .18s ease-out,ac-reserva .25s ease 12s forwards}
+@keyframes ac-entra{from{opacity:0}}
+:where(html[data-ac-troca][data-theme=light]){background:#edf5f0}
+:where(html[data-ac-troca][data-theme=dark]){background:#070f0f}
+html[data-ac-troca][data-theme=light] #abertura{--fundo:#edf5f0;--c:#096a54;--texto:#496159}
+html[data-ac-troca][data-theme=dark] #abertura{--fundo:#070f0f;--c:#c9efe0;--texto:#8aa9a9}
+#abertura.ac-vivo{animation:none}
+#abertura.ac-livre{pointer-events:none}
+#abertura *{box-sizing:border-box;margin:0;padding:0}
+#abertura div,#abertura svg{position:absolute;display:block;left:0;top:0;width:0;height:0;overflow:visible}
+#abertura .ac-letras{font-size:0;color:transparent;overflow:hidden}
+#abertura .ac-fundo{width:100%;height:100%;background:var(--fundo)}
+#abertura .ac-marca{left:calc(50% - 10.44px);top:var(--cy)}
+#abertura svg.ac-c,#abertura .ac-recorte{left:-60px;top:-60px;width:120px;height:120px}
+#abertura svg.ac-c{fill:none;stroke:var(--c);stroke-width:22.32;stroke-linecap:round}
+#abertura .ac-recorte{-webkit-clip-path:path("M99.457 20.543A55.8 55.8 0 1 0 99.457 99.457A11.16 11.16 0 0 0 83.674 83.674A33.48 33.48 0 1 1 83.674 36.326A11.16 11.16 0 0 0 99.457 20.543Z");clip-path:path("M99.457 20.543A55.8 55.8 0 1 0 99.457 99.457A11.16 11.16 0 0 0 83.674 83.674A33.48 33.48 0 1 1 83.674 36.326A11.16 11.16 0 0 0 99.457 20.543Z")}
+#abertura .ac-rastro{width:100%;height:100%;opacity:0;background:conic-gradient(from 90deg,#ffc867,#ffb23ee6 30deg,#ffb23e00 150deg,#ffb23e00)}
+#abertura .ac-ponto{left:45.36px}
+#abertura .ac-halo{left:-64px;top:-64px;width:128px;height:128px;border-radius:50%;opacity:0;background:radial-gradient(closest-side,#ffc45a99,#ffc45a00)}
+#abertura svg.ac-faisca{left:-36px;top:-44px;width:72px;height:88px}
+#abertura .ac-faisca path{stroke:var(--fundo);stroke-width:6.4;stroke-linejoin:round;paint-order:stroke}
+#abertura .ac-texto{position:absolute;left:0;right:0;top:calc(var(--cy) + 92px);text-align:center;font:500 14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--texto);opacity:0;animation:ac-surge .4s ease 3s forwards}
+/* 1ª volta: 220 a 860 ms. Depois, se o app ainda não avisou, uma ronda a cada 1,6 s. */
+#abertura .ac-orbita{animation:ac-volta .64s cubic-bezier(.55,0,.2,1) .22s,ac-ronda 1.6s cubic-bezier(.6,0,.35,1) 1.06s infinite}
+#abertura .ac-gira{animation:ac-contra .64s cubic-bezier(.55,0,.2,1) .22s,ac-ronda-contra 1.6s cubic-bezier(.6,0,.35,1) 1.06s infinite}
+#abertura .ac-rastro{animation:ac-volta .64s cubic-bezier(.55,0,.2,1) .22s,ac-luz .64s linear .22s,ac-ronda 1.6s cubic-bezier(.6,0,.35,1) 1.06s infinite,ac-luz-ronda 1.6s linear 1.06s infinite}
+#abertura .ac-faisca{animation:ac-pulso .64s ease-in-out .22s}
+#abertura .ac-halo{animation:ac-acende .64s ease-out .22s forwards}
+@keyframes ac-volta{from{transform:rotate(0deg)}to{transform:rotate(-360deg)}}
+@keyframes ac-contra{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@keyframes ac-ronda{0%{transform:rotate(0deg)}80%,100%{transform:rotate(-360deg)}}
+@keyframes ac-ronda-contra{0%{transform:rotate(0deg)}80%,100%{transform:rotate(360deg)}}
+@keyframes ac-luz{0%{opacity:0}30%,70%{opacity:1}100%{opacity:0}}
+@keyframes ac-luz-ronda{0%{opacity:0}22%,55%{opacity:.8}80%,100%{opacity:0}}
+@keyframes ac-pulso{0%{transform:scale(1)}18%{transform:scale(.72)}65%{transform:scale(.84)}100%{transform:scale(1)}}
+@keyframes ac-acende{0%{opacity:0}35%{opacity:.95}100%{opacity:.6}}
+@keyframes ac-surge{to{opacity:1}}
+@keyframes ac-respira{0%,100%{opacity:1}50%{opacity:.45}}
+@keyframes ac-reserva{to{opacity:0;visibility:hidden}}
+#abertura.ac-parada *{animation:none!important}
+@media (prefers-reduced-motion:reduce){
+#abertura .ac-orbita,#abertura .ac-rastro,#abertura .ac-gira,#abertura .ac-halo{animation:none}
+#abertura .ac-faisca{animation:ac-respira 2s ease-in-out 1.2s infinite}
+}
+</style>
+<noscript><style>#abertura{display:none}</style></noscript>
   </head>
   <body>
+<div id="abertura" role="status" aria-label="Abrindo o Cintila">
+<div class="ac-fundo"></div>
+<!-- WebKit holds the first drawing until the page has more than 200 letters (or an image): without this unseen text the screen stays empty before the opening. -->
+<div class="ac-letras" aria-hidden="true">cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila cintila</div>
+<div class="ac-marca" aria-hidden="true">
+<svg class="ac-c" viewBox="-60 -60 120 120"><path d="M31.565 -31.565A44.64 44.64 0 1 0 31.565 31.565"/></svg>
+<div class="ac-recorte"><div class="ac-rastro"></div></div>
+<div class="ac-orbita"><div class="ac-ponto"><div class="ac-halo"></div><div class="ac-gira">
+<svg class="ac-faisca" viewBox="-36 -44 72 88"><defs><linearGradient id="ac-ouro" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe9b5"/><stop offset=".55" stop-color="#ffb23e"/><stop offset="1" stop-color="#eb8715"/></linearGradient></defs><path fill="url(#ac-ouro)" d="M0 -37.44Q5.76 -5.76 28.8 0Q5.76 5.76 0 37.44Q-5.76 5.76 -28.8 0Q-5.76 -5.76 0 -37.44Z"/></svg>
+</div></div></div>
+</div>
+<p class="ac-texto">Abrindo seu painel…</p>
+</div>
+<script defer src="/assets/abertura-cintila-v1.js"></script>
     <div id="root"></div>
     <noscript>Ative o JavaScript para abrir o Cintila.</noscript>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/start.ts"></script>
   </body>
 </html>

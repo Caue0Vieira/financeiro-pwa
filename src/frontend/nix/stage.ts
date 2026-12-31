@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { afterOpening } from "../../opening";
 
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((listener) => listener());
@@ -35,7 +36,8 @@ export function useBubbleHidden(): boolean {
 /* The opening cover, and the lists still loading under it. */
 const cover = counter();
 const lists = counter();
-export const raiseCover = () => cover.hold();
+/** The opening drawn by index.html is the cover: up from the start until it leaves the page. */
+export const coverWhileOpening = () => afterOpening(cover.hold());
 export const isCovered = () => cover.held;
 
 export function useCovered(): boolean {
@@ -50,20 +52,6 @@ export function useListLoading(loading: boolean) {
 /** True while the cover is up and a list below it is still loading. */
 export function useCoverWaiting(): boolean {
   return useSyncExternalStore(subscribe, () => cover.held && lists.held, () => false);
-}
-
-/* When the opening cover's Nix started flying to his place (performance.now(), 0 = not flying). */
-let flight = 0;
-
-export function flyToBubble() {
-  flight = performance.now();
-  emit();
-  // Long enough for the flight (0.66 s) and the landing ring (0.34 s).
-  setTimeout(() => { flight = 0; emit(); }, 1100);
-}
-
-export function useBubbleFlight(): number {
-  return useSyncExternalStore(subscribe, () => flight, () => 0);
 }
 
 /** Hides the Nix that opens the chat while `active` is true, from the very first frame of the scene. */
@@ -99,7 +87,7 @@ const held: Timeline<"espera"> = [["espera", 0]];
 
 /**
  * A scene's timeline. It stays in "espera" (Nix unseen) until the opening cover is gone,
- * so there is never a second Nix under the cover's.
+ * so he does not come in unseen, under it.
  */
 export function useSceneTimeline<P extends string>(timeline: Timeline<P>, key: unknown = 0): P | "espera" {
   const covered = useCovered();

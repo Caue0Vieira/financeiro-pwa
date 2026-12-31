@@ -1,0 +1,50 @@
+// The few pieces of the lib's engine.ts that the small renderer and the tab bar motion need.
+// The engine itself (and its large shader, which froze the app for seconds) is not used.
+
+/** Damped spring. `omega` = speed (rad/s), `zeta` = damping ratio (< 1 bounces). Returns true while moving. */
+export type Spring = { x: number; v: number }
+export function stepSpring(s: Spring, target: number, { omega, zeta }: { omega: number; zeta: number }, dt: number) {
+  const d = s.x - target
+  if (zeta > 0.9995) {
+    const b = s.v + omega * d
+    const e = Math.exp(-omega * dt)
+    s.x = target + (d + b * dt) * e
+    s.v = (s.v - omega * b * dt) * e
+  } else {
+    const wd = omega * Math.sqrt(1 - zeta * zeta)
+    const b = (s.v + zeta * omega * d) / wd
+    const e = Math.exp(-zeta * omega * dt)
+    const cos = Math.cos(wd * dt)
+    const sin = Math.sin(wd * dt)
+    const x = (d * cos + b * sin) * e
+    s.x = target + x
+    s.v = e * wd * (b * cos - d * sin) - zeta * omega * x
+  }
+  // Thresholds scale with the target so pixel springs do not idle on an invisible tail.
+  const scale = Math.max(1, Math.abs(target))
+  const settled = Math.abs(s.x - target) < 5e-4 * scale && Math.abs(s.v) < 0.005 * scale
+  if (settled) {
+    s.x = target
+    s.v = 0
+  }
+  return !settled
+}
+
+export const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v))
+
+/**
+ * The white light under a press. The light and its numbers are those of Glass HQ's liquid-glass
+ * 0.0.2 (MIT, https://github.com/Glass-HQ/liquid-glass), as the lib ships them.
+ */
+export const LIGHT = {
+  on: true,
+  strength: 0.3,
+  strengthDark: 0.16,
+  press: 1,
+  size: 0.9,
+  sizeMin: 36,
+  sizeMax: 180,
+  rise: 0.24,
+  riseBounce: 0.2,
+  fade: 0.42,
+}

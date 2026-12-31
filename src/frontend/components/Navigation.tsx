@@ -1,9 +1,10 @@
 import * as m from "motion/react-m";
+import type { CSSProperties } from "react";
 import type { Profile } from "../../contracts";
 import { brandName } from "../brand";
 import { sectionOf, tabOf } from "../sections";
 import type { Page } from "../types";
-import { useGlassLens } from "../motion/lens";
+import { useTabLens } from "../glass/useTabLens";
 import { iosSpring } from "../motion/liquid";
 import { Avatar, Brand, Icon, type IconName } from "./common";
 
@@ -87,29 +88,14 @@ export function MobileNav({
   onAdd,
 }: NavigationProps & { onAdd: () => void }) {
   const activeSlot = tabSlots.findIndex((slot) => slot !== "add" && slot.id === tabOf(page));
-  const { refs, handlers } = useGlassLens({
-    activeSlot,
-    isTab: (index) => tabSlots[index] !== "add",
-    onSelect: (index) => {
+  const { host, canvas, handlers } = useTabLens<HTMLElement>({
+    look: "bar",
+    selected: activeSlot,
+    pick: (index) => {
       const slot = tabSlots[index];
       if (slot !== "add") navigate(slot.id);
     },
   });
-
-  const content = (slot: (typeof tabSlots)[number]) =>
-    slot === "add" ? (
-      <>
-        <span className="tabbar-add-orb" aria-hidden="true">
-          <Icon name="plus" size={20} />
-        </span>
-        <span aria-hidden="true">Novo</span>
-      </>
-    ) : (
-      <>
-        <Icon name={slot.icon} size={22} />
-        <span>{slot.label}</span>
-      </>
-    );
 
   return (
     <nav
@@ -117,40 +103,36 @@ export function MobileNav({
       data-page={page}
       data-own-gestures
       aria-label="Navegação principal"
-      ref={refs.bar}
+      ref={host}
+      style={{ "--slot": activeSlot } as CSSProperties}
       {...handlers}
     >
-      <div className="tabbar-row" ref={refs.row}>
+      {activeSlot >= 0 && <span className="tabbar-pill" aria-hidden="true" />}
+      <div className="tabbar-row">
         {tabSlots.map((slot) =>
           slot === "add" ? (
-            <button key="add" type="button" className="tabbar-item tabbar-add" onClick={onAdd} aria-label="Novo lançamento">
-              {content(slot)}
+            <button key="add" type="button" className="tabbar-item tabbar-add" data-lens-item="off" onClick={onAdd} aria-label="Novo lançamento">
+              <span className="tabbar-add-orb" data-lens-orb aria-hidden="true">
+                <Icon name="plus" size={20} />
+              </span>
+              <span data-lens-label aria-hidden="true">Novo</span>
             </button>
           ) : (
             <button
               key={slot.id}
               type="button"
               className="tabbar-item"
+              data-lens-item
               aria-current={tabOf(page) === slot.id ? "page" : undefined}
               onClick={() => navigate(slot.id)}
             >
-              {content(slot)}
+              <Icon name={slot.icon} size={22} />
+              <span data-lens-label>{slot.label}</span>
             </button>
           ),
         )}
       </div>
-      {/* The lens shows a magnified copy of the row; it is decoration only. */}
-      <span className="tabbar-lens" ref={refs.lens} aria-hidden="true">
-        <span className="tabbar-lens-clip">
-          <div className="tabbar-row tabbar-zoom" ref={refs.zoom}>
-            {tabSlots.map((slot) => (
-              <span key={slot === "add" ? "add" : slot.id} className={slot === "add" ? "tabbar-item tabbar-add" : "tabbar-item"}>
-                {content(slot)}
-              </span>
-            ))}
-          </div>
-        </span>
-      </span>
+      <canvas ref={canvas} className="lens-glass" aria-hidden="true" />
     </nav>
   );
 }

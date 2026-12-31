@@ -38,6 +38,7 @@ import "./styles/dashboard.css";
 import "./styles/reference.css";
 import "./styles/liquid-glass.css";
 import "./styles/tabbar.css";
+import "./styles/glass.css";
 import "./styles/screen-change.css";
 import "./styles/evo.css";
 import "./styles/home.css";

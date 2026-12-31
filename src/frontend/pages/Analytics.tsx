@@ -6,6 +6,7 @@ import { AnalyticsSkeleton } from "../components/Skeleton";
 import { SummaryHistory } from "../components/SummaryCard";
 import { WhereItGoes } from "../components/WhereItGoes";
 import type { InsightSources } from "../useInsights";
+import { useTabLens } from "../glass/useTabLens";
 import { dateLabel, money, monthName } from "../format";
 
 const periods = [
@@ -40,6 +41,11 @@ export default function Analytics({
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [activeDate, setActiveDate] = useState<string>();
+  const lens = useTabLens<HTMLDivElement>({
+    look: "pill",
+    selected: periods.findIndex(([value]) => value === period),
+    pick: (index) => setPeriod(periods[index][0]),
+  });
   const anchor = month === currentMonth() ? todayInSaoPaulo() : dateInMonth(month, 31);
 
   useEffect(() => {
@@ -84,12 +90,20 @@ export default function Analytics({
 
   return (
     <>
-      <div className="segmented period-tabs" role="group" aria-label="Período da análise">
+      <div
+        className="segmented period-tabs period-glass"
+        role="group"
+        aria-label="Período da análise"
+        data-own-gestures
+        ref={lens.host}
+        {...lens.handlers}
+      >
         {periods.map(([value, label]) => (
-          <button key={value} aria-pressed={period === value} onClick={() => setPeriod(value)}>
+          <button key={value} data-lens-item aria-pressed={period === value} onClick={() => setPeriod(value)}>
             {label}
           </button>
         ))}
+        <canvas ref={lens.canvas} className="lens-glass" aria-hidden="true" />
       </div>
       {error && (
         <div className="panel">

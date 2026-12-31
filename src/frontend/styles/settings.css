@@ -67,9 +67,6 @@
 .cfg-switches h2 { padding-bottom: 4px; font-size: 1.02rem; }
 .cfg-switches .switch-row { min-height: 60px; }
 .cfg-switches .switch-row:last-child { border-bottom: 0; }
-.cfg-switches .switch { width: 50px; height: 30px; }
-.cfg-switches .switch::after { width: 24px; height: 24px; }
-.cfg-switches .switch:checked::after { transform: translateX(20px); }
 .cfg-min { padding: 8px 0 10px; border-bottom: 1px solid var(--line); }
 .cfg-min .field { grid-template-columns: minmax(0, 1fr) 132px; align-items: center; gap: 12px; font-size: .85rem; font-weight: 700; }
 .cfg-min .field input { width: 100%; min-width: 0; min-height: 48px; font-size: 16px; font-weight: 700; text-align: right; }

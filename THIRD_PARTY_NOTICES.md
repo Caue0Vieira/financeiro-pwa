@@ -37,3 +37,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Os controles de vidro (`src/frontend/glass/lib/`) são a parte pequena da **Liquid Glass UI**
+(https://github.com/bilalgursen/liquid-glass, commit `64e8148`), sob a licença MIT. O que foi copiado e
+mudado está em `src/frontend/glass/lib/SOURCE.md`; a licença, em `src/frontend/glass/lib/LICENSE`. O
+movimento da barra (`tabBarMotion.ts`) traz no próprio arquivo o aviso MIT de Glass HQ, unzoid e ktiays,
+e a luz do toque segue a de Glass HQ (https://github.com/Glass-HQ/liquid-glass, MIT).

@@ -1,3 +1,4 @@
+import { GlassSwitch } from "../glass/GlassSwitch";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { PushNotifications, PushPreferences } from "../../contracts";
 import { defaultPreferences } from "../../notices";
@@ -287,13 +288,7 @@ export function PushSettings({
                   <strong>{label}</strong>
                   <small>{detail}</small>
                 </span>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  className="switch"
-                  checked={state.preferences[key]}
-                  onChange={(event) => change({ [key]: event.target.checked })}
-                />
+                <GlassSwitch checked={state.preferences[key]} onChange={(checked) => change({ [key]: checked })} />
               </label>
               {key === "largeExpense" && state.preferences.largeExpense && (
                 <div className="cfg-min">

@@ -1,0 +1,73 @@
+/* Switches of the notifications and the analysis period tabs. These rules are the controls at
+   rest; the lib's glass is drawn over them only while they are touched or changing (glass/). */
+
+/* The lib's Switch sizes (64 x 28, knob 37.8 x 23.8), so the glass lands exactly on it. */
+.gswitch {
+  --switch-on: var(--primary);
+  --switch-off: #c6c5c9;
+  --switch-surface: #ffffff;
+  position: relative;
+  flex: none;
+  width: 64px;
+  height: 28px;
+}
+:root[data-theme="dark"] .gswitch { --switch-off: #34353b; --switch-surface: #141c1a; }
+.gswitch-input {
+  appearance: none;
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-radius: 99px;
+  background: var(--switch-off);
+  cursor: pointer;
+  touch-action: pan-y;
+  transition: background .2s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.gswitch-input::after {
+  content: "";
+  position: absolute;
+  top: 2.1px;
+  left: 2.1px;
+  width: 37.8px;
+  height: 23.8px;
+  border-radius: 99px;
+  background: linear-gradient(#ffffff, #eff0f3);
+  box-shadow: 0 1px 3px #0000002e;
+  transition: transform .2s ease;
+}
+.gswitch-input:checked { background: var(--switch-on); }
+.gswitch-input:checked::after { transform: translateX(21.9px); }
+.gswitch-input:disabled { opacity: .4; cursor: not-allowed; }
+.gswitch-input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.gswitch-glass { position: absolute; z-index: 1; display: none; pointer-events: none; }
+.gswitch[data-lens] > .gswitch-glass { display: block; }
+.gswitch[data-lens] > .gswitch-input:not(:focus-visible) { opacity: 0; }
+/* The glass reaches past its switch: without this the page gains some px sideways. */
+.cfg-switches { overflow-x: clip; }
+@media (prefers-reduced-motion: reduce) { .gswitch-input, .gswitch-input::after { transition: none; } }
+
+/* Period tabs: a capsule, as the lens is. */
+.segmented.period-glass { position: relative; touch-action: pan-y; color: var(--page-muted, var(--muted)); }
+@media (min-width: 821px) {
+  :root[data-theme] .segmented.period-glass { width: min(100%, 340px); border-radius: 999px; }
+  :root[data-theme] .segmented.period-glass > button { border-radius: 999px; }
+}
+/* The canvas's colours are what the lens reads: the selected ink, the pill and what lies behind. */
+.period-glass > .lens-glass {
+  position: absolute;
+  z-index: 1;
+  display: none;
+  pointer-events: none;
+  color: #ffffff;
+  border: 0 solid var(--primary);
+  --glass-surface: #f3f7f8;
+}
+:root[data-theme="dark"] .period-glass > .lens-glass { --glass-surface: #151d1b; }
+@media (max-width: 820px) {
+  .period-glass > .lens-glass { border-color: #066046; }
+}
+.period-glass[data-lens] > .lens-glass { display: block; }
+.period-glass[data-lens] > button:not(:focus-visible) { background: transparent; color: transparent; box-shadow: none; }
